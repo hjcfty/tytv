@@ -53,7 +53,9 @@ import okhttp3.Response;
  *
  * 约定：
  * - LxSong.types 为斜杠分隔的可用音质，如 "128k/320k/flac/flac24bit"，无信息时为空串。
- * - LxSong.img 能从列表结果直接拿到的已填好；kw/kg 搜索结果无封面，为空串，用 pic() 补。
+ * - LxSong.img 能从列表结果直接拿到的已填好；kw 歌单详情/搜索、kg 榜单/搜索等
+ *   接口本身不带封面时为空串，用 pic() 逐首补查。所有出口的 img 都经
+ *   normalizeImgUrl 归一化（协议相对 // 补 https、http 明文升 https、{size} 换 400）。
  * - boards() 返回的 LxPlaylist.id 是纯数字 bangid，boardDetail 也接受官方的 "kw__93" 形式。
  * - songLists() 返回的 id 原样传给 songListDetail()（kw 为 "digest-8__123"、kg 为 "id_123" 形式）。
  * - songListTags()/songList() 为歌单广场分类筛选接口（Callback 主线程回调，JSONObject）；
@@ -146,12 +148,14 @@ public class LxApi {
     public static List<LxSong> search(String source, String keyword, int page, int limit) throws Exception {
         if (page < 1) page = 1;
         if (limit < 1) limit = 30;
-        if ("kw".equals(source)) return searchKw(keyword, page, limit);
-        if ("kg".equals(source)) return searchKg(keyword, page, limit);
-        if ("tx".equals(source)) return searchTx(keyword, page, limit);
-        if ("wy".equals(source)) return searchWy(keyword, page, limit);
-        if ("mg".equals(source)) return searchMg(keyword, page, limit);
-        return new ArrayList<>();
+        List<LxSong> list;
+        if ("kw".equals(source)) list = searchKw(keyword, page, limit);
+        else if ("kg".equals(source)) list = searchKg(keyword, page, limit);
+        else if ("tx".equals(source)) list = searchTx(keyword, page, limit);
+        else if ("wy".equals(source)) list = searchWy(keyword, page, limit);
+        else if ("mg".equals(source)) list = searchMg(keyword, page, limit);
+        else return new ArrayList<>();
+        return normalizeSongs(list);
     }
 
     /** 歌单广场（推荐/最热）。page 从 1 开始。 */
@@ -170,12 +174,14 @@ public class LxApi {
         if (page < 1) page = 1;
         String tag = normalizeTagId(source, tagId);
         String sort = normalizeSortId(source, sortId);
-        if ("kw".equals(source)) return songListsKw(tag, sort, page);
-        if ("kg".equals(source)) return songListsKg(tag, sort, page);
-        if ("tx".equals(source)) return songListsTx(tag, sort, page);
-        if ("wy".equals(source)) return songListsWy(tag, sort, page);
-        if ("mg".equals(source)) return songListsMg(tag, sort, page);
-        return new ArrayList<>();
+        List<LxPlaylist> list;
+        if ("kw".equals(source)) list = songListsKw(tag, sort, page);
+        else if ("kg".equals(source)) list = songListsKg(tag, sort, page);
+        else if ("tx".equals(source)) list = songListsTx(tag, sort, page);
+        else if ("wy".equals(source)) list = songListsWy(tag, sort, page);
+        else if ("mg".equals(source)) list = songListsMg(tag, sort, page);
+        else return new ArrayList<>();
+        return normalizePlaylists(list);
     }
 
     /**
@@ -268,15 +274,21 @@ public class LxApi {
     /** 歌单详情歌曲（尽量一次取全，上限约 3000 首）。id 用 songLists 返回的 id。 */
     public static List<LxSong> songListDetail(String source, String id) throws Exception {
         if (id == null || id.isEmpty()) return new ArrayList<>();
-        if ("kw".equals(source)) return songListDetailKw(id);
-        if ("kg".equals(source)) return songListDetailKg(id);
-        if ("tx".equals(source)) return songListDetailTx(id);
-        if ("wy".equals(source)) return songListDetailWy(id);
-        if ("mg".equals(source)) return songListDetailMg(id);
-        return new ArrayList<>();
+        List<LxSong> list;
+        if ("kw".equals(source)) list = songListDetailKw(id);
+        else if ("kg".equals(source)) list = songListDetailKg(id);
+        else if ("tx".equals(source)) list = songListDetailTx(id);
+        else if ("wy".equals(source)) list = songListDetailWy(id);
+        else if ("mg".equals(source)) list = songListDetailMg(id);
+        else return new ArrayList<>();
+        return normalizeSongs(list);
     }
 
-    /** 排行榜列表（官方内置榜单表，与官方 getBoards 一致，不发网络请求）。 */
+    /**
+     * 排行榜列表（官方内置榜单表，与官方 getBoards 一致，不发网络请求）。
+     * 内置表无封面字段，img 恒为空串；榜单封面由界面可视行异步调
+     * {@link #boardPic(String, String)} 补（榜单首曲封面），结果回填 img 缓存。
+     */
     public static List<LxPlaylist> boards(String source) {
         String[] raw;
         if ("kw".equals(source)) raw = BOARDS_KW;
@@ -305,12 +317,14 @@ public class LxApi {
     public static List<LxSong> boardDetail(String source, String id, int page) throws Exception {
         if (page < 1) page = 1;
         String bangid = stripBoardPrefix(id);
-        if ("kw".equals(source)) return boardDetailKw(bangid, page);
-        if ("kg".equals(source)) return boardDetailKg(bangid, page);
-        if ("tx".equals(source)) return boardDetailTx(bangid, page);
-        if ("wy".equals(source)) return slice(songListDetailWy(bangid), page, 100);
-        if ("mg".equals(source)) return slice(boardDetailMg(bangid), page, 100);
-        return new ArrayList<>();
+        List<LxSong> list;
+        if ("kw".equals(source)) list = boardDetailKw(bangid, page);
+        else if ("kg".equals(source)) list = boardDetailKg(bangid, page);
+        else if ("tx".equals(source)) list = boardDetailTx(bangid, page);
+        else if ("wy".equals(source)) list = slice(songListDetailWy(bangid), page, 100);
+        else if ("mg".equals(source)) list = slice(boardDetailMg(bangid), page, 100);
+        else return new ArrayList<>();
+        return normalizeSongs(list);
     }
 
     /** 歌词 LRC 原文，五平台尽力，无歌词返回空串。 */
@@ -324,10 +338,13 @@ public class LxApi {
         return "";
     }
 
-    /** 封面 URL。song.img 已有则直接返回，否则按平台补查；查不到返回空串。 */
+    /** 封面 URL。song.img 已有则归一化后返回，否则按平台补查；查不到返回空串。 */
     public static String pic(LxSong song) throws Exception {
         if (song == null) return "";
-        if (song.img != null && !song.img.isEmpty()) return song.img;
+        if (song.img != null && !song.img.trim().isEmpty()) {
+            song.img = normalizeImgUrl(song.img);
+            return song.img;
+        }
         if (song.source == null) return "";
         String img = "";
         if ("kw".equals(song.source)) img = picKw(song);
@@ -335,8 +352,87 @@ public class LxApi {
         else if ("tx".equals(song.source)) img = txImg(song.albumId, "");
         else if ("wy".equals(song.source)) img = picWy(song);
         else if ("mg".equals(song.source)) img = picMg(song);
-        if (img != null && !img.isEmpty()) song.img = img;
-        return img == null ? "" : img;
+        img = normalizeImgUrl(img);
+        if (!img.isEmpty()) song.img = img;
+        return img;
+    }
+
+    /**
+     * 榜单封面（同步，子线程调用）：boards() 内置表无图，这里尽力补一张。
+     * wy 先走歌单详情轻量请求拿 playlist.coverImgUrl（榜单本身即歌单）；
+     * 其余平台取榜单第一页前几首里第一张已有封面，都没有再逐首 pic() 补查
+     * （最多试 3 首，如 kg 榜单歌曲无 img）。查不到返回空串，界面走占位图。
+     * 调用方应只对可视行触发并缓存结果，避免整表逐榜发请求。
+     */
+    public static String boardPic(String source, String id) throws Exception {
+        if (source == null || id == null || id.isEmpty()) return "";
+        String bangid = stripBoardPrefix(id);
+        if ("wy".equals(source)) {
+            try {
+                JsonObject param = new JsonObject();
+                param.addProperty("id", bangid);
+                param.addProperty("n", 1);
+                param.addProperty("s", 8);
+                JsonObject root = wyEapi("/api/v3/playlist/detail", param);
+                String cover = normalizeImgUrl(str(obj(root, "playlist"), "coverImgUrl"));
+                if (!cover.isEmpty()) return cover;
+            } catch (Exception ignored) {
+                // 落到首曲封面兜底
+            }
+        }
+        List<LxSong> songs = boardDetail(source, bangid, 1);
+        if (songs == null) return "";
+        int checked = 0;
+        for (LxSong song : songs) {
+            if (song == null || checked >= 5) break;
+            checked++;
+            String img = normalizeImgUrl(song.img);
+            if (!img.isEmpty()) return img;
+        }
+        checked = 0;
+        for (LxSong song : songs) {
+            if (song == null || checked >= 3) break;
+            checked++;
+            try {
+                String img = pic(song);
+                if (!img.isEmpty()) return img;
+            } catch (Exception ignored) {
+                // 试下一首
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 封面 URL 归一化：去空白、协议相对 // 补 https、http 明文升 https
+     * （五平台封面 CDN 均支持 https，避免壳子 cleartext 策略拦截导致整片占位）、
+     * 酷狗 {size} 占位换 400（双列大封面不糊，小图 Glide 自行降采样）。
+     * 非 http(s) 的相对路径原样返回空串处理由调用方占位，避免 Glide 报错刷屏。
+     */
+    static String normalizeImgUrl(String url) {
+        if (url == null) return "";
+        String img = url.trim().replace("{size}", "400");
+        if (img.isEmpty() || "null".equals(img)) return "";
+        if (img.startsWith("//")) img = "https:" + img;
+        else if (img.startsWith("http://")) img = "https://" + img.substring(7);
+        if (!img.startsWith("https://") && !img.startsWith("http://")) return "";
+        return img;
+    }
+
+    private static List<LxSong> normalizeSongs(List<LxSong> list) {
+        if (list == null) return new ArrayList<>();
+        for (LxSong song : list) {
+            if (song != null) song.img = normalizeImgUrl(song.img);
+        }
+        return list;
+    }
+
+    private static List<LxPlaylist> normalizePlaylists(List<LxPlaylist> list) {
+        if (list == null) return new ArrayList<>();
+        for (LxPlaylist playlist : list) {
+            if (playlist != null) playlist.img = normalizeImgUrl(playlist.img);
+        }
+        return list;
     }
 
     /** 专辑搜索结果（searchAlbum 返回，albumDetail 入参）。id 为平台专辑 id/mid。 */
@@ -405,24 +501,30 @@ public class LxApi {
     public static List<Album> searchAlbum(String source, String keyword, int page, int limit) throws Exception {
         if (page < 1) page = 1;
         if (limit < 1) limit = 30;
-        if ("kw".equals(source)) return searchAlbumKw(keyword, page, limit);
-        if ("kg".equals(source)) return searchAlbumKg(keyword, page, limit);
-        if ("tx".equals(source)) return searchAlbumTx(keyword, page, limit);
-        if ("wy".equals(source)) return searchAlbumWy(keyword, page, limit);
-        if ("mg".equals(source)) return searchAlbumMg(keyword, page, limit);
-        return new ArrayList<>();
+        List<Album> list;
+        if ("kw".equals(source)) list = searchAlbumKw(keyword, page, limit);
+        else if ("kg".equals(source)) list = searchAlbumKg(keyword, page, limit);
+        else if ("tx".equals(source)) list = searchAlbumTx(keyword, page, limit);
+        else if ("wy".equals(source)) list = searchAlbumWy(keyword, page, limit);
+        else if ("mg".equals(source)) list = searchAlbumMg(keyword, page, limit);
+        else return new ArrayList<>();
+        for (Album album : list) album.img = normalizeImgUrl(album.img);
+        return list;
     }
 
     /** 歌手搜索分类。page 从 1 开始。 */
     public static List<Singer> searchSinger(String source, String keyword, int page, int limit) throws Exception {
         if (page < 1) page = 1;
         if (limit < 1) limit = 30;
-        if ("kw".equals(source)) return searchSingerKw(keyword, page, limit);
-        if ("kg".equals(source)) return searchSingerKg(keyword, page, limit);
-        if ("tx".equals(source)) return searchSingerTx(keyword, page, limit);
-        if ("wy".equals(source)) return searchSingerWy(keyword, page, limit);
-        if ("mg".equals(source)) return searchSingerMg(keyword, page, limit);
-        return new ArrayList<>();
+        List<Singer> list;
+        if ("kw".equals(source)) list = searchSingerKw(keyword, page, limit);
+        else if ("kg".equals(source)) list = searchSingerKg(keyword, page, limit);
+        else if ("tx".equals(source)) list = searchSingerTx(keyword, page, limit);
+        else if ("wy".equals(source)) list = searchSingerWy(keyword, page, limit);
+        else if ("mg".equals(source)) list = searchSingerMg(keyword, page, limit);
+        else return new ArrayList<>();
+        for (Singer singer : list) singer.img = normalizeImgUrl(singer.img);
+        return list;
     }
 
     /** 专辑内歌曲（尽量一次取全）。 */
@@ -434,12 +536,14 @@ public class LxApi {
     /** 专辑内歌曲。id 用 searchAlbum 返回的 Album.id（或歌曲的 albumId）。 */
     public static List<LxSong> albumDetail(String source, String albumId) throws Exception {
         if (albumId == null || albumId.isEmpty()) return new ArrayList<>();
-        if ("kw".equals(source)) return albumDetailKw(albumId);
-        if ("kg".equals(source)) return albumDetailKg(albumId);
-        if ("tx".equals(source)) return albumDetailTx(albumId);
-        if ("wy".equals(source)) return albumDetailWy(albumId);
-        if ("mg".equals(source)) return albumDetailMg(albumId);
-        return new ArrayList<>();
+        List<LxSong> list;
+        if ("kw".equals(source)) list = albumDetailKw(albumId);
+        else if ("kg".equals(source)) list = albumDetailKg(albumId);
+        else if ("tx".equals(source)) list = albumDetailTx(albumId);
+        else if ("wy".equals(source)) list = albumDetailWy(albumId);
+        else if ("mg".equals(source)) list = albumDetailMg(albumId);
+        else return new ArrayList<>();
+        return normalizeSongs(list);
     }
 
     /**
@@ -461,10 +565,12 @@ public class LxApi {
         if (singerId == null || singerId.isEmpty()) return new ArrayList<>();
         if (page < 1) page = 1;
         if (limit < 1) limit = 30;
-        if ("kw".equals(source)) return singerSongsKw(singerId, page, limit);
-        if ("kg".equals(source)) return singerSongsKg(singerId, page, limit);
-        if ("wy".equals(source)) return singerSongsWy(singerId, page, limit);
-        return new ArrayList<>();
+        List<LxSong> list;
+        if ("kw".equals(source)) list = singerSongsKw(singerId, page, limit);
+        else if ("kg".equals(source)) list = singerSongsKg(singerId, page, limit);
+        else if ("wy".equals(source)) list = singerSongsWy(singerId, page, limit);
+        else return new ArrayList<>();
+        return normalizeSongs(list);
     }
 
     /** 完整歌词（原文+翻译+罗马音）。tx 走 QRC 解密，其它平台只有原文。 */
@@ -539,6 +645,8 @@ public class LxApi {
         song.albumId = str(info, "AlbumID");
         song.songmid = str(info, "Audioid");
         song.hash = str(info, "FileHash");
+        // 搜索结果项带 Image（{size} 占位，出口归一化换 400）；无则靠 pic() 补
+        song.img = firstStr(info, "Image", "imgurl", "img");
         song.duration = parseInt(str(info, "Duration"));
         // 官方 kg/musicSearch.js：各音质独立 hash，取链必须按音质取
         song.putHash("128k", str(info, "FileHash"));
@@ -791,8 +899,11 @@ public class LxApi {
 
     private static String mgImg(String... candidates) {
         for (String img : candidates) {
-            if (img != null && !img.isEmpty()) {
-                return img.startsWith("http") ? img : "http://d.musicapp.migu.cn" + img;
+            if (img != null && !img.trim().isEmpty()) {
+                String value = img.trim();
+                if (value.startsWith("http")) return value;
+                if (value.startsWith("//")) return "https:" + value;
+                return "https://d.musicapp.migu.cn" + (value.startsWith("/") ? value : "/" + value);
             }
         }
         return "";
@@ -1383,6 +1494,9 @@ public class LxApi {
                 song.albumId = str(item, "albumid");
                 song.songmid = str(item, "id");
                 song.duration = parseInt(str(item, "duration"));
+                // 官方 kw 歌单详情 img=null（封面靠 pic 接口逐首补）；项里偶带
+                // pic/pic120 时先映射，省一轮补查
+                song.img = firstStr(item, "pic", "pic120", "img");
                 song.types = kwTypes(str(item, "N_MINFO"));
                 list.add(song);
             }
@@ -1730,6 +1844,12 @@ public class LxApi {
             song.putHash("flac", str(item, "sqhash"));
             song.putHash("flac24bit", str(item, "hash_high"));
             song.duration = parseInt(str(item, "duration"));
+            // 榜单项封面字段各版本不一，尽力映射；都没有靠 pic() 逐首补
+            song.img = firstStr(item, "album_img", "imgurl", "img");
+            if (song.img.isEmpty()) {
+                JsonObject trans = obj(item, "trans_param");
+                if (trans != null) song.img = str(trans, "union_cover");
+            }
             List<String> types = new ArrayList<>();
             if (lng(item, "filesize") != 0) types.add("128k");
             if (lng(item, "320filesize") != 0) types.add("320k");
@@ -1785,7 +1905,7 @@ public class LxApi {
             song.duration = parseDuration(str(item, "length"));
             JsonArray imgs = arr(item, "albumImgs");
             if (imgs != null && imgs.size() > 0 && obj(imgs.get(0)) != null) {
-                song.img = str(obj(imgs.get(0)), "img");
+                song.img = mgImg(str(obj(imgs.get(0)), "img"));
             }
             song.types = mgTypes(arr(item, "newRateFormats"));
             list.add(song);
@@ -2373,6 +2493,8 @@ public class LxApi {
             JsonArray imgsize = arr(info, "imgsize");
             if (imgsize != null && imgsize.size() > 0) {
                 img = img.replace("{size}", imgsize.get(0).getAsString());
+            } else {
+                img = img.replace("{size}", "400");
             }
             return img;
         } catch (Exception e) {
@@ -3023,7 +3145,9 @@ public class LxApi {
                 song.songmid = str(item, "songId");
                 song.duration = parseDuration(str(item, "length"));
                 JsonArray imgs = arr(item, "albumImgs");
-                if (imgs.size() > 0 && obj(imgs.get(0)) != null) song.img = str(obj(imgs.get(0)), "img");
+                if (imgs.size() > 0 && obj(imgs.get(0)) != null) {
+                    song.img = mgImg(str(obj(imgs.get(0)), "img"));
+                }
                 song.types = mgTypes(arr(item, "newRateFormats"));
                 list.add(song);
             }

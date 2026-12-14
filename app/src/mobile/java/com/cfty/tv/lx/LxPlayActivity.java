@@ -146,11 +146,12 @@ public class LxPlayActivity extends AppCompatActivity {
     private IconView commentIcon;
     // changes13 老楚黑胶风：封面主色浅渐变背景（平滑过渡）+ 三行歌词 + 人性化控制行
     private GradientDrawable bgGradient;
-    private int bgTopColor = Color.rgb(214, 226, 238);
-    private int bgBottomColor = Color.rgb(248, 249, 251);
+    private int bgTopColor = Color.rgb(206, 228, 246);
+    private int bgBottomColor = Color.rgb(247, 250, 252);
     private ValueAnimator bgAnimator;
     /** 播放页歌词行数（1/3/5/7，设置弹层可调，持久化 playDetail.lyricLines）。 */
     private static final String KEY_LYRIC_LINES = "playDetail.lyricLines";
+    private LinearLayout lyricBoxView;
     private final List<TextView> lyricLineViews = new ArrayList<>();
     private int lyricLineCount = 3;
     private TextView modeTextView;
@@ -564,8 +565,9 @@ public class LxPlayActivity extends AppCompatActivity {
         coverPage = coverColumn;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        // 标题已移左上角，唱片略收一号给 5/7 行歌词留纵向空间，整盘完整不裁切
-        int coverSize = Math.min((int) (screenW * 0.80f), (int) (screenH * 0.385f));
+        // 标题已移左上角；唱片放大一号填纵向（宽度受 wrap+边距约束取 0.83，
+        // 高度封顶 0.42H 保 5/7 行歌词时整盘完整不裁切，行数缩放见 resize）
+        int coverSize = Math.min((int) (screenW * 0.83f), (int) (screenH * 0.42f));
         // wrap 比唱片大一圈：投影/唱针/光泽全部收在 wrap 内，下方边界不被父容器裁掉
         int wrapW = coverSize + dp(28);
         int wrapH = coverSize + dp(34);
@@ -574,12 +576,15 @@ public class LxPlayActivity extends AppCompatActivity {
         baseCoverSize = coverSize;
         vinylWrap.setClipChildren(false);
         vinylWrap.setClipToPadding(false);
-        // 盘下柔和投影：两层椭圆（大而淡+小而深）叠出自然落影，不用硬边单层
+        // 盘下柔和投影：两层径向渐变椭圆（中心浓、边缘透到无）叠出自然落影，
+        // 无硬边圆环感；深黑盘面靠这层落影与浅背景拉开层次
         View vinylShadowFar = new View(this);
         vinylShadowFarView = vinylShadowFar;
         GradientDrawable shadowFarBg = new GradientDrawable();
         shadowFarBg.setShape(GradientDrawable.OVAL);
-        shadowFarBg.setColor(0x1A000000);
+        shadowFarBg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        shadowFarBg.setGradientRadius(coverSize * 0.50f); // px，非比例
+        shadowFarBg.setColors(new int[]{0x24000000, 0x12000000, 0x00000000});
         vinylShadowFar.setBackground(shadowFarBg);
         FrameLayout.LayoutParams shadowFarLp = new FrameLayout.LayoutParams(
                 (int) (coverSize * 0.96f), (int) (coverSize * 0.96f));
@@ -590,7 +595,9 @@ public class LxPlayActivity extends AppCompatActivity {
         vinylShadowView = vinylShadow;
         GradientDrawable shadowBg = new GradientDrawable();
         shadowBg.setShape(GradientDrawable.OVAL);
-        shadowBg.setColor(0x2E000000);
+        shadowBg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        shadowBg.setGradientRadius(coverSize * 0.46f); // px，非比例
+        shadowBg.setColors(new int[]{0x38000000, 0x1C000000, 0x00000000});
         vinylShadow.setBackground(shadowBg);
         FrameLayout.LayoutParams shadowLp = new FrameLayout.LayoutParams(
                 (int) (coverSize * 0.92f), (int) (coverSize * 0.92f));
@@ -617,7 +624,7 @@ public class LxPlayActivity extends AppCompatActivity {
         GradientDrawable ringBg = new GradientDrawable();
         ringBg.setShape(GradientDrawable.OVAL);
         ringBg.setColor(Color.TRANSPARENT);
-        ringBg.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
+        ringBg.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
         labelRing.setBackground(ringBg);
         FrameLayout.LayoutParams ringLp = new FrameLayout.LayoutParams(labelSize, labelSize);
         ringLp.gravity = Gravity.CENTER;
@@ -654,11 +661,17 @@ public class LxPlayActivity extends AppCompatActivity {
         tonearmLp.topMargin = dp(2);
         tonearmLp.rightMargin = dp(2);
         vinylWrap.addView(tonearmView, tonearmLp);
+        // 纵向弹性留白：上下权重 spacer 把剩余空间匀开（唱片略上、歌词略下贴近
+        // 进度区），3 行时不空洞、5/7 行时 spacer 自动收小不溢出
+        View spacerTop = new View(this);
+        coverColumn.addView(spacerTop, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(wrapW, wrapH);
         coverLp.gravity = Gravity.CENTER_HORIZONTAL;
         coverColumn.addView(vinylWrap, coverLp);
         // 歌词行（1/3/5/7 可调）：当前行居中红色，上下行渐隐
         LinearLayout lyricBox = new LinearLayout(this);
+        lyricBoxView = lyricBox;
         lyricBox.setOrientation(LinearLayout.VERTICAL);
         lyricBox.setGravity(Gravity.CENTER);
         lyricLineViews.clear();
@@ -670,8 +683,11 @@ public class LxPlayActivity extends AppCompatActivity {
         }
         LinearLayout.LayoutParams lyricBoxLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lyricBoxLp.topMargin = dp(10);
+        lyricBoxLp.topMargin = dp(26);
         coverColumn.addView(lyricBox, lyricBoxLp);
+        View spacerBottom = new View(this);
+        coverColumn.addView(spacerBottom, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.15f));
         applyLyricLineCount();
         pager.addView(coverPage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -789,7 +805,7 @@ public class LxPlayActivity extends AppCompatActivity {
         view.setSingleLine(true);
         view.setEllipsize(TextUtils.TruncateAt.END);
         view.setIncludeFontPadding(false);
-        view.setPadding(dp(12), dp(3), dp(12), dp(3));
+        view.setPadding(dp(12), dp(6), dp(12), dp(6));
         return view;
     }
 
@@ -800,6 +816,17 @@ public class LxPlayActivity extends AppCompatActivity {
             lyricLineCount = (saved == 1 || saved == 5 || saved == 7) ? saved : 3;
         }
         int half = lyricLineCount / 2;
+        // 行距随行数收放：3 行舒展填满、5/7 行收紧保不溢出；与唱片间距同步
+        int linePad = lyricLineCount >= 7 ? dp(2) : lyricLineCount >= 5 ? dp(4) : dp(6);
+        if (lyricBoxView != null) {
+            ViewGroup.LayoutParams boxLp = lyricBoxView.getLayoutParams();
+            if (boxLp instanceof ViewGroup.MarginLayoutParams) {
+                ((ViewGroup.MarginLayoutParams) boxLp).topMargin = dp(
+                        lyricLineCount >= 7 ? 12 : lyricLineCount >= 5 ? 18
+                                : lyricLineCount <= 1 ? 30 : 26);
+                lyricBoxView.setLayoutParams(boxLp);
+            }
+        }
         for (int i = 0; i < lyricLineViews.size(); i++) {
             TextView view = lyricLineViews.get(i);
             int offset = i - 3;
@@ -807,13 +834,14 @@ public class LxPlayActivity extends AppCompatActivity {
             view.setVisibility(visible ? View.VISIBLE : View.GONE);
             if (!visible) continue;
             int dist = Math.abs(offset);
+            view.setPadding(dp(12), linePad, dp(12), linePad);
             if (offset == 0) {
-                view.setTextSize(lyricLineCount >= 7 ? 19 : 20);
+                view.setTextSize(lyricLineCount >= 7 ? 19 : 21);
                 view.setTypeface(Typeface.DEFAULT_BOLD);
                 view.setTextColor(ACCENT);
                 view.setAlpha(1f);
             } else {
-                view.setTextSize(lyricLineCount >= 7 ? 14 : 15);
+                view.setTextSize(lyricLineCount >= 7 ? 14 : lyricLineCount >= 5 ? 15 : 16);
                 view.setTypeface(Typeface.DEFAULT);
                 view.setTextColor(fgSub());
                 view.setAlpha(dist == 1 ? 0.85f : dist == 2 ? 0.55f : 0.32f);
@@ -827,9 +855,9 @@ public class LxPlayActivity extends AppCompatActivity {
     /** 歌词行数越多唱片越收：1 行放大、3 行基准、5/7 行缩小，整页完整不溢出。 */
     private void resizeVinylForLyricLines() {
         if (vinylWrapView == null || vinylDisc == null || baseCoverSize <= 0) return;
-        float scale = lyricLineCount <= 1 ? 1.05f
-                : lyricLineCount >= 7 ? 0.74f
-                : lyricLineCount >= 5 ? 0.87f : 1f;
+        float scale = lyricLineCount <= 1 ? 1.02f
+                : lyricLineCount >= 7 ? 0.76f
+                : lyricLineCount >= 5 ? 0.88f : 1f;
         int size = (int) (baseCoverSize * scale);
         int label = (int) (size * 0.47f);
         setSize(vinylWrapView, size + dp(28), size + dp(34));
@@ -901,16 +929,16 @@ public class LxPlayActivity extends AppCompatActivity {
         }
     }
 
-    /** 进度轨：4dp 圆角收尾，底轨淡红、进度实红，0 进度时左端也是圆头不露毛边。 */
+    /** 进度轨：3dp 细线圆头收尾，底轨淡红、进度实红，0 进度时左端也是圆头不露毛边。 */
     private Drawable buildSeekTrack() {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x2BEE2A44);
-        bg.setCornerRadius(dp(2));
-        bg.setSize(0, dp(4));
+        bg.setColor(0x24EE2A44);
+        bg.setCornerRadius(dp(3) / 2f);
+        bg.setSize(0, dp(3));
         GradientDrawable progress = new GradientDrawable();
         progress.setColor(ACCENT);
-        progress.setCornerRadius(dp(2));
-        progress.setSize(0, dp(4));
+        progress.setCornerRadius(dp(3) / 2f);
+        progress.setSize(0, dp(3));
         ClipDrawable clip = new ClipDrawable(progress, Gravity.START, ClipDrawable.HORIZONTAL);
         LayerDrawable layer = new LayerDrawable(new Drawable[]{bg, clip});
         layer.setId(0, android.R.id.background);
@@ -922,20 +950,20 @@ public class LxPlayActivity extends AppCompatActivity {
     private Drawable buildSeekThumb() {
         GradientDrawable outer = new GradientDrawable();
         outer.setShape(GradientDrawable.OVAL);
-        outer.setColor(0x1A000000);
-        outer.setSize(dp(18), dp(18));
+        outer.setColor(0x14000000);
+        outer.setSize(dp(14), dp(14));
         GradientDrawable ring = new GradientDrawable();
         ring.setShape(GradientDrawable.OVAL);
         ring.setColor(Color.WHITE);
-        ring.setSize(dp(16), dp(16));
+        ring.setSize(dp(12), dp(12));
         GradientDrawable core = new GradientDrawable();
         core.setShape(GradientDrawable.OVAL);
         core.setColor(ACCENT);
-        core.setSize(dp(12), dp(12));
+        core.setSize(dp(10), dp(10));
         LayerDrawable layer = new LayerDrawable(new Drawable[]{outer, ring, core});
         layer.setLayerInset(0, 0, 0, 0, 0);
         layer.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
-        layer.setLayerInset(2, dp(3), dp(3), dp(3), dp(3));
+        layer.setLayerInset(2, dp(2), dp(2), dp(2), dp(2));
         return layer;
     }
 
@@ -949,11 +977,12 @@ public class LxPlayActivity extends AppCompatActivity {
 
         seekBar = new SeekBar(this);
         seekBar.setMax(1000);
-        // 左右各留一个 thumb 半径，0:00/满格时红点完整不露毛边
-        seekBar.setPadding(dp(9), dp(12), dp(9), dp(8));
+        // 左右各留一个 thumb 半径，0:00/满格时红点完整不露毛边；
+        // 纵向 padding 不减，细轨小点但拖动热区仍有约 34dp 高
+        seekBar.setPadding(dp(7), dp(13), dp(7), dp(9));
         seekBar.setProgressDrawable(buildSeekTrack());
         seekBar.setThumb(buildSeekThumb());
-        seekBar.setThumbOffset(dp(8));
+        seekBar.setThumbOffset(dp(6));
         seekBar.setSplitTrack(false);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -2573,7 +2602,7 @@ public class LxPlayActivity extends AppCompatActivity {
     private void loadDynamicBg(String url) {
         if (!alive()) return;
         if (url == null || url.isEmpty()) {
-            animateBgTo(Color.rgb(214, 226, 238), Color.rgb(248, 249, 251));
+            animateBgTo(Color.rgb(206, 228, 246), Color.rgb(247, 250, 252));
             return;
         }
         final String targetUrl = url;
@@ -2583,9 +2612,8 @@ public class LxPlayActivity extends AppCompatActivity {
                     public void onResourceReady(Bitmap resource, Transition<? super Bitmap> transition) {
                         if (!alive() || !targetUrl.equals(lastCoverUrl)) return;
                         int dominant = dominantColor(resource);
-                        int top = mixColor(dominant, Color.WHITE, 0.52f);
-                        int bottom = mixColor(dominant, Color.WHITE, 0.88f);
-                        animateBgTo(top, bottom);
+                        int[] bg = cleanBgColors(dominant);
+                        animateBgTo(bg[0], bg[1]);
                     }
 
                     @Override
@@ -2628,7 +2656,9 @@ public class LxPlayActivity extends AppCompatActivity {
                     int px = small.getPixel(x, y);
                     if (((px >>> 24) & 0xFF) < 128) continue;
                     Color.colorToHSV(px, hsv);
-                    double w = 0.25 + hsv[1] * 1.75;
+                    // 饱和度平方加权+灰像素强降权：取封面鲜活色而非全图平均灰褐
+                    double w = 0.06 + hsv[1] * hsv[1] * 2.4;
+                    if (hsv[1] < 0.12f) w *= 0.3;
                     if (hsv[2] < 0.08f || hsv[2] > 0.97f) w *= 0.3;
                     rSum += (long) (((px >> 16) & 0xFF) * w);
                     gSum += (long) (((px >> 8) & 0xFF) * w);
@@ -2642,6 +2672,35 @@ public class LxPlayActivity extends AppCompatActivity {
         } catch (Exception e) {
             return Color.rgb(150, 175, 205);
         }
+    }
+
+    /**
+     * 主色洗干净再做浅渐变：提饱和、拉高明度，杜绝灰褐脏色。
+     * 主色饱和度太低（黑白/灰封面，色相不可靠）时向暖白靠拢；
+     * 正常主色保留色相，顶部饱和适中、底部近白，文字恒深色可读。
+     */
+    private int[] cleanBgColors(int dominant) {
+        float[] hsv = new float[3];
+        Color.colorToHSV(dominant, hsv);
+        float hue = hsv[0];
+        float sat = hsv[1];
+        if (sat < 0.14f) {
+            // 灰封面：借主题色色相淡淡染色（主题色也灰则暖白），干净不脏
+            float[] themeHsv = new float[3];
+            if (theme != null) Color.colorToHSV(theme.primaryColor, themeHsv);
+            if (theme != null && themeHsv[1] >= 0.25f) {
+                hue = themeHsv[0];
+                sat = 0.20f;
+            } else {
+                hue = 36f;
+                sat = 0.16f;
+            }
+        } else {
+            sat = Math.min(0.68f, sat * 1.45f + 0.08f);
+        }
+        int top = Color.HSVToColor(new float[]{hue, sat * 0.52f, 0.95f});
+        int bottom = Color.HSVToColor(new float[]{hue, sat * 0.20f, 0.995f});
+        return new int[]{top, bottom};
     }
 
     /** 两色混合：f=0 全 a，f=1 全 b。 */
@@ -3405,8 +3464,9 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     /**
-     * 唱片盘面（changes15 专业重绘，去金边）：深黑径向渐变盘体、细密沟槽环、
-     * 曲目分隔带、外缘细描边+内侧高光。质感靠明暗层次，不靠彩色边框。
+     * 唱片盘面（changes15 专业重绘+质感再修）：深黑径向渐变盘体（中心
+     * #2a2a2e、边缘近纯黑 #0a0a0c）、细淡沟槽只留隐约纹理、曲目分隔带、
+     * 外缘细描边+内侧微光。质感靠明暗层次，不靠彩色边框、不靠密纹洗灰。
      * 随 vinylDisc 旋转，硬件层缓存整盘只画一次。
      */
     static class VinylDiscView extends View {
@@ -3427,49 +3487,50 @@ public class LxPlayActivity extends AppCompatActivity {
             // 盘体：中心略亮、边缘沉黑的径向渐变，避免一块死黑
             paint.setStyle(Paint.Style.FILL);
             paint.setShader(new RadialGradient(cx, cy, radius,
-                    new int[]{Color.rgb(38, 38, 42), Color.rgb(22, 22, 25),
-                            Color.rgb(12, 12, 14), Color.rgb(8, 8, 10)},
+                    new int[]{Color.rgb(42, 42, 46), Color.rgb(26, 26, 30),
+                            Color.rgb(16, 16, 18), Color.rgb(10, 10, 12)},
                     new float[]{0f, 0.45f, 0.82f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, radius, paint);
             paint.setShader(null);
             // 标签区底（封面圆之下）：比沟槽区略亮，封面边缘过渡不生硬
-            paint.setColor(Color.rgb(30, 30, 33));
+            paint.setColor(Color.rgb(24, 24, 27));
             canvas.drawCircle(cx, cy, radius * 0.485f, paint);
-            // 细密沟槽环：封面外侧到盘缘，明暗交替、越靠外越淡
+            // 细淡沟槽环：密度与透明度大幅降低，只留隐约纹理不洗灰盘面，
+            // 明暗交替、越靠外越淡（旧版 46 道白环是盘面发灰主因）
             paint.setStyle(Paint.Style.STROKE);
-            int grooves = 46;
+            int grooves = 28;
             for (int i = 0; i < grooves; i++) {
                 float t = i / (float) (grooves - 1);
                 float r = radius * (0.505f + t * 0.465f);
-                paint.setStrokeWidth(Math.max(0.8f, density * 0.55f));
-                int alpha = (int) (26 - t * 10);
+                paint.setStrokeWidth(Math.max(0.7f, density * 0.45f));
+                int alpha = (int) (11 - t * 5);
                 paint.setColor(i % 2 == 0
                         ? Color.argb(alpha, 255, 255, 255)
-                        : Color.argb(70, 0, 0, 0));
+                        : Color.argb(30, 0, 0, 0));
                 canvas.drawCircle(cx, cy, r, paint);
             }
             // 曲目分隔带：几道宽而暗的环，像真唱片分曲留白
             paint.setStrokeCap(Paint.Cap.BUTT);
             float[] bands = {0.63f, 0.74f, 0.85f, 0.93f};
             for (float band : bands) {
-                paint.setColor(0x59000000);
-                paint.setStrokeWidth(density * 4.5f);
+                paint.setColor(0x33000000);
+                paint.setStrokeWidth(density * 3.2f);
                 canvas.drawCircle(cx, cy, radius * band, paint);
-                paint.setColor(0x14FFFFFF);
+                paint.setColor(0x0AFFFFFF);
                 paint.setStrokeWidth(Math.max(0.8f, density * 0.6f));
                 canvas.drawCircle(cx, cy, radius * band + density * 2.6f, paint);
             }
             // 外缘：细描边收口（无金边）+ 内侧一圈极淡高光，圆盘边界规范完整
-            paint.setColor(0xFF2E2E33);
+            paint.setColor(0xFF1C1C20);
             paint.setStrokeWidth(Math.max(1.2f, density * 1.1f));
             canvas.drawCircle(cx, cy, radius - paint.getStrokeWidth() / 2f, paint);
-            paint.setColor(0x2EFFFFFF);
+            paint.setColor(0x1AFFFFFF);
             paint.setStrokeWidth(Math.max(0.8f, density * 0.7f));
             canvas.drawCircle(cx, cy, radius - density * 2.2f, paint);
             // 顶部受光弧：固定在盘面坐标系里随盘转的微光（光泽层另有固定光源）
-            paint.setColor(0x1FFFFFFF);
+            paint.setColor(0x12FFFFFF);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(density * 1.4f);
+            paint.setStrokeWidth(density * 1.2f);
             RectF rim = new RectF(cx - radius * 0.965f, cy - radius * 0.965f,
                     cx + radius * 0.965f, cy + radius * 0.965f);
             canvas.drawArc(rim, -155, 64, false, paint);
@@ -3496,11 +3557,11 @@ public class LxPlayActivity extends AppCompatActivity {
             paint.setStrokeCap(Paint.Cap.ROUND);
             // 主柔光：左上到右下对角两弧，多层叠加由宽淡到窄亮
             float[][] layers = {
-                    {0.80f, 0.16f, 0x0AFFFFFF},
-                    {0.80f, 0.10f, 0x12FFFFFF},
-                    {0.80f, 0.05f, 0x1AFFFFFF},
-                    {0.64f, 0.12f, 0x08FFFFFF},
-                    {0.64f, 0.06f, 0x12FFFFFF},
+                    {0.80f, 0.14f, 0x06FFFFFF},
+                    {0.80f, 0.09f, 0x09FFFFFF},
+                    {0.80f, 0.045f, 0x0FFFFFFF},
+                    {0.64f, 0.10f, 0x05FFFFFF},
+                    {0.64f, 0.05f, 0x09FFFFFF},
             };
             for (float[] layer : layers) {
                 float r = radius * layer[0];
