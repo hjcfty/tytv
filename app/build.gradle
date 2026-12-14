@@ -93,6 +93,19 @@ android {
     sourceSets.androidTest.assets.srcDir(files("$projectDir/schemas").files)
 
     signingConfigs {
+        debug {
+            // 固定 debug 签名：从仓库根目录 debug.keystore.b64 解码，保证每次构建签名一致可覆盖安装
+            def b64File = rootProject.file('debug.keystore.b64')
+            if (b64File.exists()) {
+                def ksFile = new File(layout.buildDirectory.get().asFile, 'debug.keystore')
+                ksFile.parentFile.mkdirs()
+                ksFile.bytes = b64File.text.trim().decodeBase64()
+                storeFile ksFile
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
+        }
         release {
             if (hasReleaseSigning) {
                 storeFile file(localProps['storeFile'])
