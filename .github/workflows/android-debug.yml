@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-debug-${{ github.ref }}
@@ -117,3 +117,11 @@ jobs:
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish APK to debug-latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view debug-latest >/dev/null 2>&1 || gh release create debug-latest --title "天扬影视 debug 最新版" --notes "自动构建，push 即更新" --prerelease
+          gh release upload debug-latest dist/tytv-mobile-arm64-debug.apk --clobber
