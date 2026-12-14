@@ -197,6 +197,28 @@ public class LxActivity extends AppCompatActivity {
             Collections.synchronizedMap(new HashMap<>());
     private final Set<String> boardPicInFlight =
             Collections.synchronizedSet(new HashSet<>());
+    // 封面补查等待者：同一首歌同时出现在歌曲行+迷你栏（或两行）时，后到者不能
+    // 因 inFlight 直接放弃（旧逻辑只有第一个 ImageView 收到回调，其余永远占位），
+    // 统一登记等待，补查完成按 tag 校验后逐个回填，防错图。
+    private static class PicWaiter {
+        final java.lang.ref.WeakReference<ImageView> view;
+        final int radiusDp;
+        PicWaiter(ImageView view, int radiusDp) {
+            this.view = new java.lang.ref.WeakReference<>(view);
+            this.radiusDp = radiusDp;
+        }
+    }
+    private final Map<String, List<PicWaiter>> songPicWaiters =
+            Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, List<PicWaiter>> boardPicWaiters =
+            Collections.synchronizedMap(new HashMap<>());
+    // 补查失败不永久缓存空串（旧逻辑失败一次整会话不再重试，酷我等封面整片空）：
+    // 只记失败时刻，15 秒内不重发防滚动风暴，过期后可视行/迷你栏再触发重试。
+    private final Map<String, Long> songPicFailAt =
+            Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Long> boardPicFailAt =
+            Collections.synchronizedMap(new HashMap<>());
+    private static final long PIC_RETRY_MS = 15000L;
     /** 四页是否已真建（false 时 pages[i] 是占位容器，首次切到/打开搜索才构建替换）。 */
     private final boolean[] pageBuilt = new boolean[4];
     private View detailPlaceholder;
@@ -239,7 +261,12 @@ public class LxActivity extends AppCompatActivity {
     private final List<LxSong> searchSongs = new ArrayList<>();
     private SongAdapter searchAdapter;
     private TextView searchStatus;
-    private Button searchMore;
+    private LoadFooter searchFooter;
+    private boolean searchLoading = false;
+    private boolean searchHasMore = false;
+    private boolean searchLoadFailed = false;
+    private int searchSeq = 0;
+    private long searchRetryAfter = 0L;
     private LinearLayout searchChips;
     private LinearLayout searchKindChips;
     private String searchKind = "song"; // song / album / singer
@@ -263,7 +290,13 @@ public class LxActivity extends AppCompatActivity {
     private final List<LxPlaylist> playlists = new ArrayList<>();
     private PlaylistAdapter playlistAdapter;
     private TextView playlistStatus;
-    private Button playlistMore;
+    private ListView playlistList;
+    private LoadFooter playlistFooter;
+    private boolean playlistLoading = false;
+    private boolean playlistHasMore = false;
+    private boolean playlistLoadFailed = false;
+    private int playlistSeq = 0;
+    private long playlistRetryAfter = 0L;
     private LinearLayout playlistChips;
     private boolean playlistLoaded = false;
     private String playlistSortId = defaultSortId("kw");
@@ -286,6 +319,7 @@ public class LxActivity extends AppCompatActivity {
     private final List<LxPlaylist> boards = new ArrayList<>();
     private PlaylistAdapter boardAdapter;
     private TextView boardStatus;
+    private int boardSeq = 0;
     private LinearLayout boardChips;
     private boolean boardLoaded = false;
 
@@ -295,7 +329,13 @@ public class LxActivity extends AppCompatActivity {
     private final List<LxSong> detailSongs = new ArrayList<>();
     private SongAdapter detailAdapter;
     private TextView detailStatus;
-    private Button detailMore;
+    private ListView detailList;
+    private LoadFooter detailFooter;
+    private boolean detailLoading = false;
+    private boolean detailHasMore = false;
+    private boolean detailLoadFailed = false;
+    private int detailSeq = 0;
+    private long detailRetryAfter = 0L;
     private String detailKind = ""; // playlist / board / favorite / album / singer / download / local / dislike
     private String detailSource = "";
     private String detailId = "";
@@ -397,7 +437,9 @@ public class LxActivity extends AppCompatActivity {
             searchOpen = savedInstanceState.getBoolean("searchOpen", false);
             keyword = savedInstanceState.getString("keyword", "");
         }
-        getWindow().setStatusBarColor(primary());
+        // 注意：此处绝不能再 setStatusBarColor(primary())——changes17 的
+        // applyThemeColors 已把状态栏设为页面底色，旧代码紧接着用标志红覆盖，
+        // 真机顶部整条大红即由此而来（顶栏本体当时已是近白，红的是状态栏带）。
         // 骨架 + 当前页签（默认歌单）；其余页与详情页占位，首次切到/打开搜索再建
         setContentView(buildUi());
         if (savedInstanceState != null && searchInput != null) {
@@ -678,11 +720,21 @@ public class LxActivity extends AppCompatActivity {
         cachedMainBg = current.bgColor();
         cachedOnPrimary = Color.WHITE;
         themeColorsCached = true;
-        getWindow().setStatusBarColor(current.bgColor());
+        // 状态栏/导航栏与顶栏同为近白（暗色为深灰）毛玻璃面，红只做点缀；
+        // 窗口底也铺页面底色，避免壳子主题 windowBackground 从半透明顶栏后透出。
+        int barColor = current.surfaceColor();
+        getWindow().setStatusBarColor(barColor);
+        getWindow().setNavigationBarColor(barColor);
+        getWindow().setBackgroundDrawable(new ColorDrawable(current.bgColor()));
         View decor = getWindow().getDecorView();
         int flags = decor.getSystemUiVisibility();
-        if (current.dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (current.dark) {
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        } else {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
         decor.setSystemUiVisibility(flags);
     }
 
@@ -695,6 +747,11 @@ public class LxActivity extends AppCompatActivity {
 
     /** 卡片底色：中性近白/深灰，不随主题色染粉；暗色主题按底色亮度切换。 */
     private int cardBg() {
+        return isDarkBg() ? Color.rgb(28, 28, 30) : Color.rgb(250, 250, 252);
+    }
+
+    /** 顶栏/底栏/搜索栏面色：近白不透明（暗色深灰），不用半透明以免底色透出串色。 */
+    private int surfaceBarBg() {
         return isDarkBg() ? Color.rgb(28, 28, 30) : Color.rgb(250, 250, 252);
     }
 
@@ -748,8 +805,7 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(isDarkBg()
-                ? Color.argb(199, 28, 28, 30) : Color.argb(199, 255, 255, 255));
+        header.setBackgroundColor(surfaceBarBg());
         header.setElevation(dp(1));
         header.setPadding(dp(16), 0, dp(6), 0);
         TextView title = new TextView(this);
@@ -987,8 +1043,11 @@ public class LxActivity extends AppCompatActivity {
         }
         miniPlayer.setVisibility(View.VISIBLE);
         String key = songKey(current);
-        // 切歌或封面后补到（行内 pic 补查回填 img）时重载；img 为空走补查
-        if (!key.equals(miniSongKey) || !safe(current.img).equals(miniCoverUrl)) {
+        // 切歌或封面后补到（行内 pic 补查回填 img）时重载；img 为空时每次刷新都
+        // 尝试触发补查（loadSongCover 内有 inFlight 去重+失败退避，不会刷请求/闪占位），
+        // 保证酷我等 img 空的歌迷你栏也能补到封面，而不是只在切歌那一刻试一次。
+        if (!key.equals(miniSongKey) || !safe(current.img).equals(miniCoverUrl)
+                || safe(current.img).trim().isEmpty()) {
             miniSongKey = key;
             miniCoverUrl = safe(current.img);
             loadSongCover(miniCover, current, 8);
@@ -1034,7 +1093,7 @@ public class LxActivity extends AppCompatActivity {
         // 容器 46（含上下 5），输入框与搜索钮同高 36、圆角 4，底分割线 0.4~1px
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setBackgroundColor(pageBg());
+        wrap.setBackgroundColor(surfaceBarBg());
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1109,8 +1168,7 @@ public class LxActivity extends AppCompatActivity {
         // 底栏 56dp：矢量图标 22 + 标签 11，选中主题色（官方 DrawerNav 选中 c-primary-font）
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(isDarkBg()
-                ? Color.argb(199, 28, 28, 30) : Color.argb(199, 255, 255, 255));
+        nav.setBackgroundColor(surfaceBarBg());
         nav.setElevation(dp(8));
         nav.setPadding(0, dp(4), 0, dp(4));
         // 底栏三页签（搜索已移出页签，顶部搜索提交打开搜索结果页）
@@ -1325,26 +1383,45 @@ public class LxActivity extends AppCompatActivity {
             showSongMenu(searchSongs.get(position), () -> searchAdapter);
             return true;
         });
+        searchFooter = buildLoadFooter();
+        searchList.addFooterView(searchFooter.root, null, false);
+        // addFooterView 后须重设适配器才保证 footer 包装生效（旧系统兼容）
+        searchList.setAdapter(searchAdapter);
+        attachAutoLoad(searchList, 6, () -> {
+            if (!searchLoading && searchHasMore && !keyword.isEmpty()
+                    && searchDataSize() > 0
+                    && System.currentTimeMillis() >= searchRetryAfter) {
+                doSearch(false);
+            }
+        });
         page.addView(searchList, weightLp());
-        searchMore = moreButton(v -> doSearch(false));
-        page.addView(searchMore);
         return page;
+    }
+
+    private int searchDataSize() {
+        if ("album".equals(searchKind)) return searchAlbums.size();
+        if ("singer".equals(searchKind)) return searchSingers.size();
+        return searchSongs.size();
     }
 
     private void switchSearchAdapter() {
         if (searchList == null) return;
+        // 切分类作废在途请求（seq++），旧回调不得回填新分类或误清 loading；
+        // 分页状态随分类重置，重新搜索后才恢复自动加载（与旧「加载更多」隐藏语义一致）。
+        searchSeq++;
+        searchLoading = false;
+        searchHasMore = false;
+        searchLoadFailed = false;
+        updateLoadFooter(searchFooter, false, false, false, false);
         if ("album".equals(searchKind)) {
             searchList.setAdapter(searchAlbumAdapter);
             searchStatus.setText(searchAlbums.isEmpty() ? "搜索专辑" : "共 " + searchAlbums.size() + " 张专辑");
-            searchMore.setVisibility(View.GONE);
         } else if ("singer".equals(searchKind)) {
             searchList.setAdapter(searchSingerAdapter);
             searchStatus.setText(searchSingers.isEmpty() ? "搜索歌手" : "共 " + searchSingers.size() + " 位歌手");
-            searchMore.setVisibility(View.GONE);
         } else {
             searchList.setAdapter(searchAdapter);
             searchStatus.setText(searchSongs.isEmpty() ? "搜索歌曲" : "共 " + searchSongs.size() + " 首（长按更多操作）");
-            searchMore.setVisibility(View.GONE);
         }
     }
 
@@ -1511,9 +1588,11 @@ public class LxActivity extends AppCompatActivity {
     private void doSearch(boolean firstPage) {
         String kw = searchInput.getText().toString().trim();
         if (kw.isEmpty()) {
-            toast("先输入关键词");
+            if (firstPage) toast("先输入关键词");
             return;
         }
+        // 自动加载防并发/防无更多重复请求；首屏搜索可抢占在途请求（seq 作废旧回调）
+        if (!firstPage && (searchLoading || !searchHasMore)) return;
         if (firstPage) {
             keyword = kw;
             searchPage = 1;
@@ -1524,16 +1603,27 @@ public class LxActivity extends AppCompatActivity {
         final String word = keyword;
         final String kind = searchKind;
         final int pageNo = searchPage;
+        final int seq = firstPage ? ++searchSeq : searchSeq;
+        if (firstPage) {
+            searchHasMore = false;
+            searchLoadFailed = false;
+        }
+        searchLoading = true;
+        updateLoadFooter(searchFooter, !firstPage, searchHasMore,
+                !firstPage && searchDataSize() > 0, false);
         hideSuggest();
         setLoading(true);
-        searchStatus.setText("搜索中…");
+        if (firstPage) searchStatus.setText("搜索中…");
         new Thread(() -> {
             try {
                 if ("album".equals(kind)) {
                     List<LxApi.Album> result = LxApi.searchAlbum(source, word, pageNo, PAGE_LIMIT);
                     ui(() -> {
+                        if (seq != searchSeq || !kind.equals(searchKind)
+                                || !source.equals(searchSource) || !word.equals(keyword)) return;
                         setLoading(false);
-                        if (!kind.equals(searchKind)) return;
+                        searchLoading = false;
+                        searchLoadFailed = false;
                         if (pageNo == 1) {
                             searchAlbums.clear();
                             searchAlbumRows.clear();
@@ -1554,15 +1644,20 @@ public class LxActivity extends AppCompatActivity {
                         }
                         searchAlbumAdapter.notifyDataSetChanged();
                         searchPage = pageNo + 1;
+                        // 分页判断语义不变：满 PAGE_LIMIT 才认为还有下一页
+                        searchHasMore = result != null && result.size() >= PAGE_LIMIT;
                         searchStatus.setText("共 " + searchAlbums.size() + " 张专辑（点击看歌曲）");
-                        searchMore.setVisibility(result != null && result.size() >= PAGE_LIMIT
-                                ? View.VISIBLE : View.GONE);
+                        updateLoadFooter(searchFooter, false, searchHasMore,
+                                !searchAlbums.isEmpty(), false);
                     });
                 } else if ("singer".equals(kind)) {
                     List<LxApi.Singer> result = LxApi.searchSinger(source, word, pageNo, PAGE_LIMIT);
                     ui(() -> {
+                        if (seq != searchSeq || !kind.equals(searchKind)
+                                || !source.equals(searchSource) || !word.equals(keyword)) return;
                         setLoading(false);
-                        if (!kind.equals(searchKind)) return;
+                        searchLoading = false;
+                        searchLoadFailed = false;
                         if (pageNo == 1) {
                             searchSingers.clear();
                             searchSingerRows.clear();
@@ -1583,28 +1678,48 @@ public class LxActivity extends AppCompatActivity {
                         }
                         searchSingerAdapter.notifyDataSetChanged();
                         searchPage = pageNo + 1;
+                        searchHasMore = result != null && result.size() >= PAGE_LIMIT;
                         searchStatus.setText("共 " + searchSingers.size() + " 位歌手（点击看歌曲）");
-                        searchMore.setVisibility(result != null && result.size() >= PAGE_LIMIT
-                                ? View.VISIBLE : View.GONE);
+                        updateLoadFooter(searchFooter, false, searchHasMore,
+                                !searchSingers.isEmpty(), false);
                     });
                 } else {
                     List<LxSong> result = LxApi.search(source, word, pageNo, PAGE_LIMIT);
                     ui(() -> {
+                        if (seq != searchSeq || !kind.equals(searchKind)
+                                || !source.equals(searchSource) || !word.equals(keyword)) return;
                         setLoading(false);
-                        if (!kind.equals(searchKind)) return;
+                        searchLoading = false;
+                        searchLoadFailed = false;
                         if (pageNo == 1) searchSongs.clear();
                         if (result != null) searchSongs.addAll(result);
                         searchAdapter.notifyDataSetChanged();
                         searchPage = pageNo + 1;
+                        searchHasMore = result != null && result.size() >= PAGE_LIMIT;
                         searchStatus.setText("共 " + searchSongs.size() + " 首（长按更多操作）");
-                        searchMore.setVisibility(result != null && result.size() >= PAGE_LIMIT
-                                ? View.VISIBLE : View.GONE);
+                        updateLoadFooter(searchFooter, false, searchHasMore,
+                                !searchSongs.isEmpty(), false);
                     });
                 }
             } catch (Exception e) {
                 ui(() -> {
+                    if (seq != searchSeq) return;
                     setLoading(false);
-                    if (kind.equals(searchKind)) searchStatus.setText("搜索失败：" + msg(e));
+                    searchLoading = false;
+                    if (firstPage) {
+                        searchHasMore = false;
+                        if (kind.equals(searchKind)) {
+                            searchStatus.setText("搜索失败：" + msg(e));
+                        }
+                        updateLoadFooter(searchFooter, false, false, false, false);
+                    } else {
+                        // 自动加载失败保留 hasMore 与页码，下滑可重试同一页；
+                        // 4 秒退避防停在底部时滚动回调连环重发
+                        searchLoadFailed = true;
+                        searchRetryAfter = System.currentTimeMillis() + 4000L;
+                        updateLoadFooter(searchFooter, false, searchHasMore,
+                                searchDataSize() > 0, true);
+                    }
                 });
             }
         }).start();
@@ -1659,15 +1774,21 @@ public class LxActivity extends AppCompatActivity {
 
         playlistStatus = statusView();
         page.addView(playlistStatus);
-        // 双列大封面卡片：ListView 每行两张卡（适配器 MODE_GRID），卡片自带点击；
-        // 无分割线靠卡片间距，左右边距 16 与状态行对齐
-        ListView list = new ListView(this);
-        styleCardList(list);
+        // 三列卡片：ListView 每行三张卡（适配器 MODE_GRID），卡片自带点击；
+        // 无分割线靠卡片间距，左右边距 12
+        playlistList = new ListView(this);
+        styleCardList(playlistList);
         playlistAdapter = new PlaylistAdapter(playlists, PlaylistAdapter.MODE_GRID);
-        list.setAdapter(playlistAdapter);
-        page.addView(list, weightLp());
-        playlistMore = moreButton(v -> loadPlaylists(false));
-        page.addView(playlistMore);
+        playlistFooter = buildLoadFooter();
+        playlistList.addFooterView(playlistFooter.root, null, false);
+        playlistList.setAdapter(playlistAdapter);
+        attachAutoLoad(playlistList, 3, () -> {
+            if (!playlistLoading && playlistHasMore && !playlists.isEmpty()
+                    && System.currentTimeMillis() >= playlistRetryAfter) {
+                loadPlaylists(false);
+            }
+        });
+        page.addView(playlistList, weightLp());
         return page;
     }
 
@@ -1886,37 +2007,60 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void loadPlaylists(boolean firstPage) {
+        if (!firstPage && (playlistLoading || !playlistHasMore)) return;
         if (firstPage) playlistPage = 1;
         final String source = playlistSource;
         final String tagId = playlistTagId;
         final String sortId = playlistSortId;
         final int pageNo = playlistPage;
+        final int seq = firstPage ? ++playlistSeq : playlistSeq;
+        if (firstPage) {
+            playlistHasMore = false;
+            playlistLoadFailed = false;
+        }
+        playlistLoading = true;
+        updateLoadFooter(playlistFooter, !firstPage, playlistHasMore,
+                !firstPage && !playlists.isEmpty(), false);
         setLoading(true);
-        playlistStatus.setText("加载歌单中…");
+        if (firstPage) playlistStatus.setText("加载歌单中…");
         new Thread(() -> {
             try {
-                // 筛选版接口（另一路在 LxApi 新增，同步子线程调用）；分页保持同一 tag/sort
+                // 筛选版接口（同步子线程调用）；分页保持同一 tag/sort
                 List<LxPlaylist> result = LxApi.songLists(source, tagId, sortId, pageNo);
                 ui(() -> {
-                    if (!source.equals(playlistSource) || !tagId.equals(playlistTagId)
+                    if (seq != playlistSeq || !source.equals(playlistSource)
+                            || !tagId.equals(playlistTagId)
                             || !sortId.equals(playlistSortId)) return;
                     setLoading(false);
+                    playlistLoading = false;
+                    playlistLoadFailed = false;
                     playlistLoaded = true;
                     if (pageNo == 1) playlists.clear();
                     if (result != null) playlists.addAll(result);
                     playlistAdapter.notifyDataSetChanged();
                     playlistPage = pageNo + 1;
+                    // 分页判断语义不变：该接口页大小未知，结果非空即认为可能还有下一页，
+                    // 返回空页后 hasMore=false 显示「没有更多了」且不再请求
+                    playlistHasMore = result != null && !result.isEmpty();
                     playlistStatus.setText("共 " + playlists.size() + " 个歌单"
                             + (tagId.isEmpty() ? "" : " · " + playlistTagName));
-                    playlistMore.setVisibility(result != null && !result.isEmpty()
-                            ? View.VISIBLE : View.GONE);
+                    updateLoadFooter(playlistFooter, false, playlistHasMore,
+                            !playlists.isEmpty(), false);
                 });
             } catch (Exception e) {
                 ui(() -> {
-                    if (source.equals(playlistSource) && tagId.equals(playlistTagId)
-                            && sortId.equals(playlistSortId)) {
-                        setLoading(false);
+                    if (seq != playlistSeq) return;
+                    setLoading(false);
+                    playlistLoading = false;
+                    if (firstPage) {
+                        playlistHasMore = false;
                         playlistStatus.setText("歌单加载失败：" + msg(e));
+                        updateLoadFooter(playlistFooter, false, false, false, false);
+                    } else {
+                        playlistLoadFailed = true;
+                        playlistRetryAfter = System.currentTimeMillis() + 4000L;
+                        updateLoadFooter(playlistFooter, false, playlistHasMore,
+                                !playlists.isEmpty(), true);
                     }
                 });
             }
@@ -1947,12 +2091,15 @@ public class LxActivity extends AppCompatActivity {
 
     private void loadBoards() {
         final String source = boardSource;
+        final int seq = ++boardSeq;
         setLoading(true);
         boardStatus.setText("加载排行榜中…");
         new Thread(() -> {
             try {
                 List<LxPlaylist> result = LxApi.boards(source);
                 ui(() -> {
+                    // 切平台后旧榜单回调不得覆盖新平台列表/状态
+                    if (seq != boardSeq || !source.equals(boardSource)) return;
                     setLoading(false);
                     boardLoaded = true;
                     boards.clear();
@@ -1962,6 +2109,7 @@ public class LxActivity extends AppCompatActivity {
                 });
             } catch (Exception e) {
                 ui(() -> {
+                    if (seq != boardSeq || !source.equals(boardSource)) return;
                     setLoading(false);
                     boardStatus.setText("排行榜加载失败：" + msg(e));
                 });
@@ -1979,6 +2127,7 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(surfaceBarBg());
         bar.setPadding(dp(4), 0, dp(16), 0);
         Button back = new Button(this);
         back.setText("‹ 返回");
@@ -2012,13 +2161,21 @@ public class LxActivity extends AppCompatActivity {
         page.addView(divider());
         detailStatus = statusView();
         page.addView(detailStatus);
-        ListView list = songListView(detailSongs, () -> detailAdapter);
+        detailList = songListView(detailSongs, () -> detailAdapter);
         detailAdapter = new SongAdapter(detailSongs);
         detailAdapter.menuSupplier = () -> detailAdapter;
-        list.setAdapter(detailAdapter);
-        page.addView(list, weightLp());
-        detailMore = moreButton(v -> loadDetail(false));
-        page.addView(detailMore);
+        detailFooter = buildLoadFooter();
+        detailList.addFooterView(detailFooter.root, null, false);
+        detailList.setAdapter(detailAdapter);
+        attachAutoLoad(detailList, 6, () -> {
+            // 只有榜单/歌手详情有分页；歌单/专辑详情一次拉全，到底只显示「没有更多了」
+            if (!detailLoading && detailHasMore && !detailSongs.isEmpty()
+                    && ("board".equals(detailKind) || "singer".equals(detailKind))
+                    && System.currentTimeMillis() >= detailRetryAfter) {
+                loadDetail(false);
+            }
+        });
+        page.addView(detailList, weightLp());
         return page;
     }
 
@@ -2037,7 +2194,11 @@ public class LxActivity extends AppCompatActivity {
         detailTitle.setText(title == null ? "" : title);
         detailSongs.clear();
         detailAdapter.notifyDataSetChanged();
-        detailMore.setVisibility(View.GONE);
+        detailSeq++;
+        detailLoading = false;
+        detailHasMore = false;
+        detailLoadFailed = false;
+        updateLoadFooter(detailFooter, false, false, false, false);
         detailPage.setVisibility(View.VISIBLE);
         searchRow.setVisibility(View.GONE);
         bottomNav.setVisibility(View.GONE);
@@ -2046,6 +2207,12 @@ public class LxActivity extends AppCompatActivity {
 
     private void closeDetail() {
         if (detailPage == null || detailPage.getVisibility() != View.VISIBLE) return;
+        // 作废在途详情请求，旧回调不得在关页/切页后回填或误清新页 loading
+        detailSeq++;
+        detailLoading = false;
+        detailHasMore = false;
+        detailLoadFailed = false;
+        updateLoadFooter(detailFooter, false, false, false, false);
         detailPage.setVisibility(View.GONE);
         searchRow.setVisibility(View.VISIBLE);
         bottomNav.setVisibility(View.VISIBLE);
@@ -2054,54 +2221,60 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void loadDetail(boolean firstPage) {
-        if ("favorite".equals(detailKind)) {
-            detailSongs.clear();
-            detailSongs.addAll(loadFavorites(store));
+        if ("favorite".equals(detailKind) || "download".equals(detailKind)
+                || "dislike".equals(detailKind)) {
+            detailSeq++;
+            detailLoading = false;
+            detailHasMore = false;
+            detailLoadFailed = false;
+            if ("favorite".equals(detailKind)) {
+                detailSongs.clear();
+                detailSongs.addAll(loadFavorites(store));
+                detailStatus.setText("共 " + detailSongs.size() + " 首（长按更多操作）");
+            } else if ("download".equals(detailKind)) {
+                downloadItems = LxDownload.list(this);
+                detailSongs.clear();
+                for (LxDownload.Item item : downloadItems) detailSongs.add(item.toSong());
+                detailStatus.setText(detailSongs.isEmpty()
+                        ? "暂无已下载歌曲（歌曲长按菜单里下载）"
+                        : "共 " + detailSongs.size() + " 首（点击播放，长按删除下载）");
+            } else {
+                detailSongs.clear();
+                detailSongs.addAll(loadDislikeSongs());
+                detailStatus.setText(detailSongs.isEmpty()
+                        ? "暂无不喜欢的歌曲（歌曲长按菜单里添加）"
+                        : "共 " + detailSongs.size() + " 首（长按移除不喜欢）");
+            }
             detailAdapter.notifyDataSetChanged();
-            detailStatus.setText("共 " + detailSongs.size() + " 首（长按更多操作）");
-            detailMore.setVisibility(View.GONE);
-            return;
-        }
-        if ("download".equals(detailKind)) {
-            downloadItems = LxDownload.list(this);
-            detailSongs.clear();
-            for (LxDownload.Item item : downloadItems) detailSongs.add(item.toSong());
-            detailAdapter.notifyDataSetChanged();
-            detailStatus.setText(detailSongs.isEmpty()
-                    ? "暂无已下载歌曲（歌曲长按菜单里下载）"
-                    : "共 " + detailSongs.size() + " 首（点击播放，长按删除下载）");
-            detailMore.setVisibility(View.GONE);
-            return;
-        }
-        if ("dislike".equals(detailKind)) {
-            detailSongs.clear();
-            detailSongs.addAll(loadDislikeSongs());
-            detailAdapter.notifyDataSetChanged();
-            detailStatus.setText(detailSongs.isEmpty()
-                    ? "暂无不喜欢的歌曲（歌曲长按菜单里添加）"
-                    : "共 " + detailSongs.size() + " 首（长按移除不喜欢）");
-            detailMore.setVisibility(View.GONE);
+            updateLoadFooter(detailFooter, false, false, !detailSongs.isEmpty(), false);
             return;
         }
         if ("local".equals(detailKind)) {
+            final int seq = ++detailSeq;
+            detailLoading = false;
+            detailHasMore = false;
+            detailLoadFailed = false;
+            updateLoadFooter(detailFooter, false, false, false, false);
             setLoading(true);
             detailStatus.setText("扫描本地音乐中…");
             LxLocalMusic.load(this, new LxLocalMusic.Callback() {
                 @Override public void onResult(List<LxSong> songs) {
                     ui(() -> {
+                        if (seq != detailSeq || !"local".equals(detailKind)) return;
                         setLoading(false);
-                        if (!"local".equals(detailKind)) return;
                         detailSongs.clear();
                         if (songs != null) detailSongs.addAll(songs);
                         detailAdapter.notifyDataSetChanged();
                         detailStatus.setText(detailSongs.isEmpty()
                                 ? "没扫描到本地音乐"
                                 : "共 " + detailSongs.size() + " 首本地音乐（点击播放）");
-                        detailMore.setVisibility(View.GONE);
+                        updateLoadFooter(detailFooter, false, false,
+                                !detailSongs.isEmpty(), false);
                     });
                 }
                 @Override public void onError(String message) {
                     ui(() -> {
+                        if (seq != detailSeq) return;
                         setLoading(false);
                         if ("local".equals(detailKind)) detailStatus.setText("扫描失败：" + message);
                     });
@@ -2109,14 +2282,24 @@ public class LxActivity extends AppCompatActivity {
             });
             return;
         }
+        boolean pageable = "board".equals(detailKind) || "singer".equals(detailKind);
+        if (!firstPage && (detailLoading || !detailHasMore || !pageable)) return;
         if (firstPage) detailPageNo = 1;
         final String kind = detailKind;
         final String source = detailSource;
         final String id = detailId;
         final LxApi.Singer singer = detailSinger;
         final int pageNo = detailPageNo;
+        final int seq = firstPage ? ++detailSeq : detailSeq;
+        if (firstPage) {
+            detailHasMore = false;
+            detailLoadFailed = false;
+        }
+        detailLoading = true;
+        updateLoadFooter(detailFooter, !firstPage, detailHasMore,
+                !firstPage && !detailSongs.isEmpty(), false);
         setLoading(true);
-        detailStatus.setText("加载中…");
+        if (firstPage) detailStatus.setText("加载中…");
         new Thread(() -> {
             try {
                 List<LxSong> result;
@@ -2125,22 +2308,40 @@ public class LxActivity extends AppCompatActivity {
                 else if ("singer".equals(kind)) result = LxApi.singerSongs(singer, pageNo, PAGE_LIMIT);
                 else result = LxApi.songListDetail(source, id);
                 ui(() -> {
+                    if (seq != detailSeq || !kind.equals(detailKind)
+                            || !source.equals(detailSource) || !id.equals(detailId)) return;
                     setLoading(false);
-                    if (!kind.equals(detailKind)) return;
+                    detailLoading = false;
+                    detailLoadFailed = false;
                     if (pageNo == 1) detailSongs.clear();
                     if (result != null) detailSongs.addAll(result);
                     detailAdapter.notifyDataSetChanged();
                     detailPageNo = pageNo + 1;
                     detailStatus.setText("共 " + detailSongs.size() + " 首（长按更多操作）");
-                    // 榜单 / 歌手歌曲支持分页
-                    detailMore.setVisibility(("board".equals(kind) || "singer".equals(kind))
-                            && result != null && result.size() >= PAGE_LIMIT
-                            ? View.VISIBLE : View.GONE);
+                    // 分页判断语义不变：榜单/歌手满 PAGE_LIMIT 才有下一页；
+                    // 歌单/专辑详情无分页接口，一次拉全后到底显示「没有更多了」
+                    detailHasMore = ("board".equals(kind) || "singer".equals(kind))
+                            && result != null && result.size() >= PAGE_LIMIT;
+                    updateLoadFooter(detailFooter, false, detailHasMore,
+                            !detailSongs.isEmpty(), false);
                 });
             } catch (Exception e) {
                 ui(() -> {
+                    if (seq != detailSeq) return;
                     setLoading(false);
-                    if (kind.equals(detailKind)) detailStatus.setText("加载失败：" + msg(e));
+                    detailLoading = false;
+                    if (firstPage) {
+                        detailHasMore = false;
+                        if (kind.equals(detailKind)) {
+                            detailStatus.setText("加载失败：" + msg(e));
+                        }
+                        updateLoadFooter(detailFooter, false, false, false, false);
+                    } else {
+                        detailLoadFailed = true;
+                        detailRetryAfter = System.currentTimeMillis() + 4000L;
+                        updateLoadFooter(detailFooter, false, detailHasMore,
+                                !detailSongs.isEmpty(), true);
+                    }
                 });
             }
         }).start();
@@ -4610,23 +4811,29 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private View buildSongRow() {
-        // 歌曲行高 60：左距 12、序号宽 34 居中、封面 44 圆角 6、标题 15、
-        // 副行（徽标 9 + 歌手 12）、时长 12、更多钮；分割线极淡（styleList）
+        // 歌曲行最小高 60、高度随文字自适应：旧版固定 60dp + includeFontPadding=false，
+        // 字号倍率（设置字体大小 × 系统字体）放大后标题/副行总高超出行高，
+        // CENTER_VERTICAL 负偏移使文字与上下行重叠错位。改为 WRAP_CONTENT+minHeight，
+        // 文字保留 font padding，行高只涨不挤。
+        // 左距 12、序号宽 38 居中、封面 44 圆角 6、标题 15、副行（徽标 9 + 歌手 12）
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), 0, dp(4), 0);
+        row.setPadding(dp(12), dp(8), dp(4), dp(8));
+        row.setMinimumHeight(dp(60));
         row.setLayoutParams(new AbsListView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(60)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         SongHolder holder = new SongHolder();
         holder.sn = new TextView(this);
         holder.sn.setTextSize(sp(13));
         holder.sn.setTextColor(TEXT_SUB);
         holder.sn.setGravity(Gravity.CENTER);
         holder.sn.setSingleLine(true);
-        holder.sn.setIncludeFontPadding(false);
-        holder.sn.setPadding(dp(3), 0, dp(3), 0);
-        row.addView(holder.sn, new LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.WRAP_CONTENT));
+        holder.sn.setMaxLines(1);
+        holder.sn.setEllipsize(TextUtils.TruncateAt.END);
+        holder.sn.setIncludeFontPadding(true);
+        holder.sn.setPadding(dp(2), 0, dp(2), 0);
+        row.addView(holder.sn, new LinearLayout.LayoutParams(dp(38), ViewGroup.LayoutParams.WRAP_CONTENT));
         holder.cover = new ImageView(this);
         holder.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         holder.cover.setBackground(rounded(coverPlaceholderBg(), dp(6)));
@@ -4639,9 +4846,11 @@ public class LxActivity extends AppCompatActivity {
         holder.name.setTextSize(sp(15));
         holder.name.setTextColor(TEXT_MAIN);
         holder.name.setSingleLine(true);
+        holder.name.setMaxLines(1);
         holder.name.setEllipsize(TextUtils.TruncateAt.END);
-        holder.name.setIncludeFontPadding(false);
-        texts.addView(holder.name);
+        holder.name.setIncludeFontPadding(true);
+        texts.addView(holder.name, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout subLine = new LinearLayout(this);
         subLine.setOrientation(LinearLayout.HORIZONTAL);
         subLine.setGravity(Gravity.CENTER_VERTICAL);
@@ -4656,8 +4865,9 @@ public class LxActivity extends AppCompatActivity {
         holder.sub.setTextSize(sp(12));
         holder.sub.setTextColor(TEXT_SUB);
         holder.sub.setSingleLine(true);
+        holder.sub.setMaxLines(1);
         holder.sub.setEllipsize(TextUtils.TruncateAt.END);
-        holder.sub.setIncludeFontPadding(false);
+        holder.sub.setIncludeFontPadding(true);
         subLine.addView(holder.sub, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         texts.addView(subLine, subLineLp);
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -4665,7 +4875,9 @@ public class LxActivity extends AppCompatActivity {
         holder.duration.setTextSize(sp(12));
         holder.duration.setTextColor(TEXT_SUB);
         holder.duration.setSingleLine(true);
-        holder.duration.setIncludeFontPadding(false);
+        holder.duration.setMaxLines(1);
+        holder.duration.setEllipsize(TextUtils.TruncateAt.END);
+        holder.duration.setIncludeFontPadding(true);
         holder.duration.setPadding(dp(4), 0, dp(2), 0);
         row.addView(holder.duration);
         holder.more = new TextView(this);
@@ -4673,8 +4885,10 @@ public class LxActivity extends AppCompatActivity {
         holder.more.setTextSize(sp(16));
         holder.more.setTextColor(TEXT_SUB);
         holder.more.setGravity(Gravity.CENTER);
-        holder.more.setIncludeFontPadding(false);
-        row.addView(holder.more, new LinearLayout.LayoutParams(dp(36), dp(60)));
+        holder.more.setIncludeFontPadding(true);
+        holder.more.setMinimumHeight(dp(44));
+        row.addView(holder.more, new LinearLayout.LayoutParams(
+                dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
         row.setTag(holder);
         return row;
     }
@@ -4685,7 +4899,8 @@ public class LxActivity extends AppCompatActivity {
         badge.setTextSize(sp(9));
         badge.setTextColor(color);
         badge.setSingleLine(true);
-        badge.setIncludeFontPadding(false);
+        badge.setMaxLines(1);
+        badge.setIncludeFontPadding(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = dp(5);
@@ -4695,7 +4910,7 @@ public class LxActivity extends AppCompatActivity {
 
     /**
      * 歌单/榜单/专辑/歌手适配器，三种形态：
-     * MODE_GRID 歌单广场双列大封面卡片（ListView 每行两卡，卡片自带点击）；
+     * MODE_GRID 歌单广场三列卡片（ListView 每行三卡，卡片自带点击，尾行不足三张占位）；
      * MODE_BOARD 排行榜卡片行（封面异步补榜单图，卡片自带点击）；
      * MODE_ROW 搜索专辑/歌手普通行（点击走 ListView item click）。
      */
@@ -4714,12 +4929,12 @@ public class LxActivity extends AppCompatActivity {
 
         @Override
         public int getCount() {
-            return mode == MODE_GRID ? (data.size() + 1) / 2 : data.size();
+            return mode == MODE_GRID ? (data.size() + 2) / 3 : data.size();
         }
 
         @Override
         public Object getItem(int position) {
-            int index = mode == MODE_GRID ? position * 2 : position;
+            int index = mode == MODE_GRID ? position * 3 : position;
             return data.get(Math.min(index, data.size() - 1));
         }
 
@@ -4738,12 +4953,19 @@ public class LxActivity extends AppCompatActivity {
                 } else {
                     holder = (GridHolder) convertView.getTag();
                 }
-                bindPlaylistCard(holder.left, data.get(position * 2));
-                if (position * 2 + 1 < data.size()) {
-                    holder.right.card.setVisibility(View.VISIBLE);
-                    bindPlaylistCard(holder.right, data.get(position * 2 + 1));
-                } else {
-                    holder.right.card.setVisibility(View.INVISIBLE);
+                for (int i = 0; i < holder.cells.length; i++) {
+                    int index = position * 3 + i;
+                    if (index < data.size()) {
+                        holder.cells[i].card.setVisibility(View.VISIBLE);
+                        bindPlaylistCard(holder.cells[i], data.get(index));
+                    } else {
+                        // 尾行占位：保留等宽 INVISIBLE 占位防卡片拉伸，
+                        // 并清掉复用残留的点击/封面，防点到旧歌单
+                        holder.cells[i].card.setVisibility(View.INVISIBLE);
+                        holder.cells[i].card.setOnClickListener(null);
+                        holder.cells[i].cover.setTag(null);
+                        loadCover(holder.cells[i].cover, "", 8);
+                    }
                 }
             } else {
                 PlaylistHolder holder;
@@ -4767,8 +4989,8 @@ public class LxActivity extends AppCompatActivity {
             String playCount = countText(playlist.playCount);
             String total = countText(playlist.total);
             if (mode == MODE_GRID) {
-                holder.name.setTextSize(sp(14));
-                holder.sub.setTextSize(sp(12));
+                holder.name.setTextSize(sp(13));
+                holder.sub.setTextSize(sp(11));
                 holder.playBadge.setText(playCount.isEmpty() ? "" : "▶ " + playCount);
                 holder.playBadge.setVisibility(playCount.isEmpty() ? View.GONE : View.VISIBLE);
                 String sub = !total.isEmpty() ? "共 " + total + " 首" : safe(playlist.desc);
@@ -4804,8 +5026,10 @@ public class LxActivity extends AppCompatActivity {
                 holder.sub.setText(sub.toString());
                 loadCover(holder.cover, playlist.img, 8);
             }
-            holder.sourceLabel.setTextSize(sp(9));
-            if (holder.playBadge != null) holder.playBadge.setTextSize(sp(11));
+            holder.sourceLabel.setTextSize(sp(mode == MODE_GRID ? 8 : 9));
+            if (holder.playBadge != null) {
+                holder.playBadge.setTextSize(sp(mode == MODE_GRID ? 10 : 11));
+            }
         }
     }
 
@@ -4819,8 +5043,7 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private static class GridHolder {
-        PlaylistHolder left;
-        PlaylistHolder right;
+        final PlaylistHolder[] cells = new PlaylistHolder[3];
     }
 
     /** 来源角标：右上、白字、半透明黑底（官方 Songlist sourceLabel 形态）。 */
@@ -4850,7 +5073,7 @@ public class LxActivity extends AppCompatActivity {
         return badge;
     }
 
-    /** 正方形容器（双列卡片封面）：高随宽。 */
+    /** 正方形容器（三列卡片封面）：高随宽。 */
     private class SquareFrameLayout extends FrameLayout {
         SquareFrameLayout(android.content.Context context) {
             super(context);
@@ -4864,22 +5087,20 @@ public class LxActivity extends AppCompatActivity {
         }
     }
 
-    /** 歌单双列一行：左右边距 16、卡间距 12、行距 12。 */
+    /** 歌单三列一行：左右边距 12、卡间距 8、行距 8，三卡等宽。 */
     private View buildPlaylistGridRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(16), dp(6), dp(16), dp(6));
+        row.setPadding(dp(12), dp(4), dp(12), dp(4));
         GridHolder holder = new GridHolder();
-        holder.left = buildPlaylistCard();
-        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        leftLp.rightMargin = dp(6);
-        row.addView(holder.left.card, leftLp);
-        holder.right = buildPlaylistCard();
-        LinearLayout.LayoutParams rightLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        rightLp.leftMargin = dp(6);
-        row.addView(holder.right.card, rightLp);
+        for (int i = 0; i < holder.cells.length; i++) {
+            holder.cells[i] = buildPlaylistCard();
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            if (i > 0) lp.leftMargin = dp(4);
+            if (i < holder.cells.length - 1) lp.rightMargin = dp(4);
+            row.addView(holder.cells[i].card, lp);
+        }
         row.setTag(holder);
         return row;
     }
@@ -4891,7 +5112,7 @@ public class LxActivity extends AppCompatActivity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBackground(12));
         card.setElevation(dp(1));
-        card.setPadding(dp(8), dp(8), dp(8), dp(10));
+        card.setPadding(dp(6), dp(6), dp(6), dp(8));
         holder.card = card;
 
         SquareFrameLayout coverWrap = new SquareFrameLayout(this);
@@ -4915,36 +5136,42 @@ public class LxActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         holder.name = new TextView(this);
-        holder.name.setTextSize(sp(14));
+        holder.name.setTextSize(sp(13));
         holder.name.setTextColor(TEXT_MAIN);
         holder.name.setMaxLines(2);
         holder.name.setMinLines(2);
         holder.name.setEllipsize(TextUtils.TruncateAt.END);
-        holder.name.setIncludeFontPadding(false);
-        holder.name.setLineSpacing(dp(2), 1f);
+        // 保留 font padding：关掉后中文字形上下沿被裁、与相邻行视觉重叠
+        holder.name.setIncludeFontPadding(true);
+        holder.name.setLineSpacing(dp(1), 1f);
         LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nameLp.topMargin = dp(8);
+        nameLp.topMargin = dp(6);
         card.addView(holder.name, nameLp);
 
         holder.sub = new TextView(this);
-        holder.sub.setTextSize(sp(12));
+        holder.sub.setTextSize(sp(11));
         holder.sub.setTextColor(TEXT_SUB);
         holder.sub.setSingleLine(true);
+        holder.sub.setMaxLines(1);
         holder.sub.setEllipsize(TextUtils.TruncateAt.END);
-        holder.sub.setIncludeFontPadding(false);
+        holder.sub.setIncludeFontPadding(true);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        subLp.topMargin = dp(4);
+        subLp.topMargin = dp(3);
         card.addView(holder.sub, subLp);
         return holder;
     }
 
-    /** 榜单卡片行：左右边距 16、行距 10，封面 56 圆角 8 + 榜名/副信息 + 箭头。 */
+    /** 榜单卡片行：左右边距 16、行距 10，封面 56 圆角 8 + 榜名/副信息 + 箭头。
+     *  行高 WRAP_CONTENT 随文字涨（不固定高），榜名/副行 MATCH_PARENT 单行省略，
+     *  保留 font padding，杜绝大字号下文字重叠/错位。 */
     private View buildBoardRow() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(16), dp(5), dp(16), dp(5));
+        row.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         PlaylistHolder holder = new PlaylistHolder();
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
@@ -4975,15 +5202,18 @@ public class LxActivity extends AppCompatActivity {
         holder.name.setTypeface(Typeface.DEFAULT_BOLD);
         holder.name.setTextColor(TEXT_MAIN);
         holder.name.setSingleLine(true);
+        holder.name.setMaxLines(1);
         holder.name.setEllipsize(TextUtils.TruncateAt.END);
-        holder.name.setIncludeFontPadding(false);
-        texts.addView(holder.name);
+        holder.name.setIncludeFontPadding(true);
+        texts.addView(holder.name, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         holder.sub = new TextView(this);
         holder.sub.setTextSize(sp(12));
         holder.sub.setTextColor(TEXT_SUB);
         holder.sub.setSingleLine(true);
+        holder.sub.setMaxLines(1);
         holder.sub.setEllipsize(TextUtils.TruncateAt.END);
-        holder.sub.setIncludeFontPadding(false);
+        holder.sub.setIncludeFontPadding(true);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(4);
@@ -5009,9 +5239,10 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(16), 0, dp(8), 0);
+        row.setPadding(dp(16), dp(8), dp(8), dp(8));
+        row.setMinimumHeight(dp(68));
         row.setLayoutParams(new AbsListView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(68)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         PlaylistHolder holder = new PlaylistHolder();
         holder.card = row;
         FrameLayout coverWrap = new FrameLayout(this);
@@ -5033,15 +5264,18 @@ public class LxActivity extends AppCompatActivity {
         holder.name.setTextSize(sp(15));
         holder.name.setTextColor(TEXT_MAIN);
         holder.name.setSingleLine(true);
+        holder.name.setMaxLines(1);
         holder.name.setEllipsize(TextUtils.TruncateAt.END);
-        holder.name.setIncludeFontPadding(false);
-        texts.addView(holder.name);
+        holder.name.setIncludeFontPadding(true);
+        texts.addView(holder.name, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         holder.sub = new TextView(this);
         holder.sub.setTextSize(sp(12));
         holder.sub.setTextColor(TEXT_SUB);
         holder.sub.setSingleLine(true);
+        holder.sub.setMaxLines(1);
         holder.sub.setEllipsize(TextUtils.TruncateAt.END);
-        holder.sub.setIncludeFontPadding(false);
+        holder.sub.setIncludeFontPadding(true);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(4);
@@ -5072,6 +5306,18 @@ public class LxActivity extends AppCompatActivity {
      */
     void loadCover(ImageView imageView, String url, int radiusDp) {
         if (!alive() || imageView == null) return;
+        // 本地文件封面（本地音乐/下载）不走 URL 归一化（会被判相对路径丢弃成占位）
+        String raw = url == null ? "" : url.trim();
+        if (raw.startsWith("/") || raw.startsWith("file://")) {
+            Glide.with(getApplicationContext())
+                    .load(raw.startsWith("/") ? new File(raw) : raw)
+                    .placeholder(coverPlaceholder(radiusDp))
+                    .error(coverPlaceholder(radiusDp))
+                    .apply(RequestOptions.bitmapTransform(new RoundedCorners(dp(radiusDp))))
+                    .centerCrop()
+                    .into(imageView);
+            return;
+        }
         String img = LxApi.normalizeImgUrl(url);
         if (img.isEmpty()) {
             Glide.with(getApplicationContext()).clear(imageView);
@@ -5144,10 +5390,52 @@ public class LxActivity extends AppCompatActivity {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
+    /** 补查 key：有平台 id 用 id；id 全空时用歌名+歌手，避免不同歌共用缓存串图。 */
+    private static String picKey(LxSong song) {
+        if (!safe(song.songmid).isEmpty() || !safe(song.hash).isEmpty()
+                || !safe(song.albumId).isEmpty()) {
+            return "song:" + songKey(song) + "|" + safe(song.albumId);
+        }
+        return "song:" + safe(song.source) + "|" + safe(song.name)
+                + "|" + safe(song.singer);
+    }
+
+    private void addPicWaiter(Map<String, List<PicWaiter>> waiters, String key,
+                              ImageView imageView, int radiusDp) {
+        synchronized (waiters) {
+            List<PicWaiter> list = waiters.get(key);
+            if (list == null) {
+                list = new ArrayList<>();
+                waiters.put(key, list);
+            }
+            for (PicWaiter waiter : list) {
+                if (waiter.view.get() == imageView) return;
+            }
+            list.add(new PicWaiter(imageView, radiusDp));
+        }
+    }
+
+    /** 补查完成回填全部等待者（tag 已被复用改绑的跳过，防错图）。须在主线程调用。 */
+    private void notifyPicWaiters(Map<String, List<PicWaiter>> waiters,
+                                  String key, String result) {
+        List<PicWaiter> list;
+        synchronized (waiters) {
+            list = waiters.remove(key);
+        }
+        if (list == null) return;
+        for (PicWaiter waiter : list) {
+            ImageView view = waiter.view.get();
+            if (view != null && key.equals(view.getTag())) {
+                loadCover(view, result, waiter.radiusDp);
+            }
+        }
+    }
+
     /**
-     * 歌曲行封面：img 已有直接加载；为空时异步 LxApi.pic(song) 补查（可视行触发、
-     * 线程池限流、结果缓存含失败、成功回填 song.img）。列表复用靠 ImageView tag
-     * 校验当前歌曲，销毁靠 alive()/ui() 守卫；失败保持占位不重试。
+     * 歌曲行/迷你栏封面：img 已有直接加载；为空时异步 LxApi.pic(song) 补查
+     * （可视行/迷你栏触发、线程池限流、成功缓存、失败 15 秒退避后可重试、
+     * 成功回填 song.img 并通知全部等待者）。酷我等 img 空的歌只要有 songmid
+     * 必触发补查；列表复用靠 ImageView tag 校验，销毁靠 alive()/ui() 守卫。
      */
     void loadSongCover(ImageView imageView, LxSong song, int radiusDp) {
         if (!alive() || imageView == null) return;
@@ -5156,20 +5444,42 @@ public class LxActivity extends AppCompatActivity {
             loadCover(imageView, "", radiusDp);
             return;
         }
-        final String key = "song:" + songKey(song);
+        final String key = picKey(song);
+        boolean sameTag = key.equals(imageView.getTag());
         imageView.setTag(key);
         if (!safe(song.img).trim().isEmpty()) {
             loadCover(imageView, song.img, radiusDp);
             return;
         }
         String cached = songPicCache.get(key);
-        if (cached != null) {
-            if (!cached.isEmpty()) song.img = cached;
+        if (cached != null && !cached.isEmpty()) {
+            song.img = cached;
             loadCover(imageView, cached, radiusDp);
             return;
         }
-        loadCover(imageView, "", radiusDp);
-        if (!canPic(song) || !songPicInFlight.add(key)) return;
+        if (!canPic(song)) {
+            if (!sameTag) loadCover(imageView, "", radiusDp);
+            return;
+        }
+        if (songPicInFlight.contains(key)) {
+            // 已有同歌补查在途：登记等待回填，不再像旧逻辑直接放弃变永久占位
+            addPicWaiter(songPicWaiters, key, imageView, radiusDp);
+            if (!sameTag) loadCover(imageView, "", radiusDp);
+            return;
+        }
+        Long failAt = songPicFailAt.get(key);
+        if (failAt != null
+                && System.currentTimeMillis() - failAt < PIC_RETRY_MS) {
+            if (!sameTag) loadCover(imageView, "", radiusDp);
+            return;
+        }
+        if (!songPicInFlight.add(key)) {
+            addPicWaiter(songPicWaiters, key, imageView, radiusDp);
+            if (!sameTag) loadCover(imageView, "", radiusDp);
+            return;
+        }
+        addPicWaiter(songPicWaiters, key, imageView, radiusDp);
+        if (!sameTag) loadCover(imageView, "", radiusDp);
         try {
             songPicExecutor.execute(() -> {
                 String img = "";
@@ -5177,29 +5487,38 @@ public class LxActivity extends AppCompatActivity {
                     img = LxApi.pic(song);
                 } catch (Exception ignored) {
                 }
-                songPicCache.put(key, img == null ? "" : img);
                 songPicInFlight.remove(key);
-                if (img != null && !img.isEmpty()) song.img = img;
-                final String result = img;
-                ui(() -> {
-                    if (key.equals(imageView.getTag())) {
-                        loadCover(imageView, result, radiusDp);
-                    }
-                });
+                if (img != null && !img.isEmpty()) {
+                    songPicCache.put(key, img);
+                    songPicFailAt.remove(key);
+                    song.img = img;
+                } else {
+                    // 失败不缓存空串，只记时刻退避，过期后可重试
+                    songPicFailAt.put(key, System.currentTimeMillis());
+                }
+                final String result = img == null ? "" : img;
+                ui(() -> notifyPicWaiters(songPicWaiters, key, result));
             });
         } catch (Exception ignored) {
             songPicInFlight.remove(key);
+            songPicFailAt.put(key, System.currentTimeMillis());
+            synchronized (songPicWaiters) {
+                songPicWaiters.remove(key);
+            }
         }
     }
 
-    /** 是否值得补查封面（本地歌曲/缺关键 id 的不发请求）。 */
+    /** 是否值得补查封面（本地歌曲不发请求；其余只要有任一可用标识就触发）。 */
     private static boolean canPic(LxSong song) {
         String source = safe(song.source);
-        if ("kw".equals(source) || "kg".equals(source) || "wy".equals(source)) {
-            return !safe(song.songmid).isEmpty();
+        if ("local".equals(source) || source.isEmpty()) return false;
+        if ("tx".equals(source)) {
+            return !safe(song.albumId).isEmpty() || !safe(song.songmid).isEmpty();
         }
-        if ("tx".equals(source)) return !safe(song.albumId).isEmpty();
-        if ("mg".equals(source)) return !safe(song.name).isEmpty();
+        if ("kw".equals(source) || "kg".equals(source)
+                || "wy".equals(source) || "mg".equals(source)) {
+            return !safe(song.songmid).isEmpty() || !safe(song.name).isEmpty();
+        }
         return false;
     }
 
@@ -5215,19 +5534,40 @@ public class LxActivity extends AppCompatActivity {
             return;
         }
         final String key = "board:" + safe(board.source) + "|" + safe(board.id);
+        boolean sameTag = key.equals(imageView.getTag());
         imageView.setTag(key);
         if (!safe(board.img).trim().isEmpty()) {
             loadCover(imageView, board.img, radiusDp);
             return;
         }
         String cached = boardPicCache.get(key);
-        if (cached != null) {
-            if (!cached.isEmpty()) board.img = cached;
+        if (cached != null && !cached.isEmpty()) {
+            board.img = cached;
             loadCover(imageView, cached, radiusDp);
             return;
         }
-        loadCover(imageView, "", radiusDp);
-        if (safe(board.id).isEmpty() || !boardPicInFlight.add(key)) return;
+        if (safe(board.id).isEmpty()) {
+            if (!sameTag) loadCover(imageView, "", radiusDp);
+            return;
+        }
+        if (boardPicInFlight.contains(key)) {
+            addPicWaiter(boardPicWaiters, key, imageView, radiusDp);
+            if (!sameTag) loadCover(imageView, "", radiusDp);
+            return;
+        }
+        Long failAt = boardPicFailAt.get(key);
+        if (failAt != null
+                && System.currentTimeMillis() - failAt < PIC_RETRY_MS) {
+            if (!sameTag) loadCover(imageView, "", radiusDp);
+            return;
+        }
+        if (!boardPicInFlight.add(key)) {
+            addPicWaiter(boardPicWaiters, key, imageView, radiusDp);
+            if (!sameTag) loadCover(imageView, "", radiusDp);
+            return;
+        }
+        addPicWaiter(boardPicWaiters, key, imageView, radiusDp);
+        if (!sameTag) loadCover(imageView, "", radiusDp);
         final String source = safe(board.source);
         final String id = safe(board.id);
         try {
@@ -5237,18 +5577,23 @@ public class LxActivity extends AppCompatActivity {
                     img = LxApi.boardPic(source, id);
                 } catch (Exception ignored) {
                 }
-                boardPicCache.put(key, img == null ? "" : img);
                 boardPicInFlight.remove(key);
-                if (img != null && !img.isEmpty()) board.img = img;
-                final String result = img;
-                ui(() -> {
-                    if (key.equals(imageView.getTag())) {
-                        loadCover(imageView, result, radiusDp);
-                    }
-                });
+                if (img != null && !img.isEmpty()) {
+                    boardPicCache.put(key, img);
+                    boardPicFailAt.remove(key);
+                    board.img = img;
+                } else {
+                    boardPicFailAt.put(key, System.currentTimeMillis());
+                }
+                final String result = img == null ? "" : img;
+                ui(() -> notifyPicWaiters(boardPicWaiters, key, result));
             });
         } catch (Exception ignored) {
             boardPicInFlight.remove(key);
+            boardPicFailAt.put(key, System.currentTimeMillis());
+            synchronized (boardPicWaiters) {
+                boardPicWaiters.remove(key);
+            }
         }
     }
 
@@ -5286,7 +5631,7 @@ public class LxActivity extends AppCompatActivity {
         list.setOverScrollMode(View.OVER_SCROLL_NEVER);
     }
 
-    /** 卡片列表（歌单双列/排行榜）：无分割线靠卡片间距、无整行选中底（卡片自带按下态）。 */
+    /** 卡片列表（歌单三列/排行榜）：无分割线靠卡片间距、无整行选中底（卡片自带按下态）。 */
     private void styleCardList(ListView list) {
         list.setDivider(null);
         list.setDividerHeight(0);
@@ -5396,22 +5741,93 @@ public class LxActivity extends AppCompatActivity {
         return button;
     }
 
-    private Button moreButton(View.OnClickListener listener) {
-        Button button = new Button(this);
-        button.setText("加载更多");
-        button.setTextSize(sp(14));
-        button.setTextColor(primaryDark());
-        button.setBackgroundColor(Color.TRANSPARENT);
-        button.setAllCaps(false);
-        button.setSingleLine(true);
-        button.setIncludeFontPadding(false);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinHeight(dp(44));
-        button.setMinimumHeight(dp(44));
-        button.setVisibility(View.GONE);
-        button.setOnClickListener(listener);
-        return button;
+    /** 列表底部指示：自动加载时小菊花+「加载中…」，到底「没有更多了」，失败可下滑重试。 */
+    private static class LoadFooter {
+        LinearLayout root;
+        ProgressBar spinner;
+        TextView text;
+    }
+
+    private LoadFooter buildLoadFooter() {
+        LoadFooter footer = new LoadFooter();
+        footer.root = new LinearLayout(this);
+        footer.root.setOrientation(LinearLayout.HORIZONTAL);
+        footer.root.setGravity(Gravity.CENTER);
+        footer.root.setPadding(0, dp(14), 0, dp(14));
+        footer.root.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        footer.spinner = new ProgressBar(this);
+        footer.spinner.setIndeterminate(true);
+        footer.spinner.setIndeterminateTintList(ColorStateList.valueOf(primary()));
+        footer.root.addView(footer.spinner, new LinearLayout.LayoutParams(dp(18), dp(18)));
+        footer.text = new TextView(this);
+        footer.text.setTextSize(sp(12));
+        footer.text.setTextColor(TEXT_SUB);
+        footer.text.setSingleLine(true);
+        footer.text.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        textLp.leftMargin = dp(8);
+        footer.root.addView(footer.text, textLp);
+        footer.root.setVisibility(View.GONE);
+        return footer;
+    }
+
+    /**
+     * 刷新底部指示。首屏加载走顶部细进度条+状态行（showLoading=false 时不占底栏），
+     * 只有已有数据后的自动加载才在底部转菊花；无数据时不显示「没有更多了」。
+     */
+    private void updateLoadFooter(LoadFooter footer, boolean showLoading,
+                                  boolean hasMore, boolean hasData, boolean failed) {
+        if (footer == null) return;
+        if (showLoading && hasData) {
+            footer.spinner.setVisibility(View.VISIBLE);
+            footer.text.setText("加载中…");
+            footer.root.setVisibility(View.VISIBLE);
+        } else if (failed && hasData) {
+            footer.spinner.setVisibility(View.GONE);
+            footer.text.setText("加载失败，继续下滑重试");
+            footer.root.setVisibility(View.VISIBLE);
+        } else if (!hasMore && hasData) {
+            footer.spinner.setVisibility(View.GONE);
+            footer.text.setText("没有更多了");
+            footer.root.setVisibility(View.VISIBLE);
+        } else {
+            footer.root.setVisibility(View.GONE);
+        }
+    }
+
+    /**
+     * 下滑接近底部自动加载下一页（替代「加载更多」按钮）：剩余行数 <= threshold
+     * 即触发；防重复/防并发/防串页由各 load 方法内的 loading+hasMore+seq 守卫负责，
+     * 本监听只负责在滚动与静止（短列表不满屏）时发出尝试。
+     */
+    private void attachAutoLoad(final ListView list, final int threshold,
+                                final Runnable tryLoadMore) {
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                    checkAutoLoad(list, threshold, tryLoadMore);
+                }
+            }
+
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem,
+                                 int visibleItemCount, int totalItemCount) {
+                if (totalItemCount > 0
+                        && firstVisibleItem + visibleItemCount >= totalItemCount - threshold) {
+                    tryLoadMore.run();
+                }
+            }
+        });
+    }
+
+    private void checkAutoLoad(ListView list, int threshold, Runnable tryLoadMore) {
+        int total = list.getCount();
+        if (total > 0 && list.getLastVisiblePosition() >= total - 1 - threshold) {
+            tryLoadMore.run();
+        }
     }
 
     private interface ChipListener {

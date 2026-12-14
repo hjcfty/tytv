@@ -338,12 +338,17 @@ public class LxApi {
         return "";
     }
 
-    /** 封面 URL。song.img 已有则归一化后返回，否则按平台补查；查不到返回空串。 */
+    /** 封面 URL。song.img 已有且归一化后有效则返回，否则按平台补查；查不到返回空串。 */
     public static String pic(LxSong song) throws Exception {
         if (song == null) return "";
         if (song.img != null && !song.img.trim().isEmpty()) {
-            song.img = normalizeImgUrl(song.img);
-            return song.img;
+            String normalized = normalizeImgUrl(song.img);
+            if (!normalized.isEmpty()) {
+                song.img = normalized;
+                return song.img;
+            }
+            // img 是相对路径/坏值：清掉后走平台补查，不能直接返回空把封面堵死
+            song.img = "";
         }
         if (song.source == null) return "";
         String img = "";
@@ -405,18 +410,52 @@ public class LxApi {
 
     /**
      * 封面 URL 归一化：去空白、协议相对 // 补 https、http 明文升 https
-     * （五平台封面 CDN 均支持 https，避免壳子 cleartext 策略拦截导致整片占位）、
-     * 酷狗 {size} 占位换 400（双列大封面不糊，小图 Glide 自行降采样）。
-     * 非 http(s) 的相对路径原样返回空串处理由调用方占位，避免 Glide 报错刷屏。
+     * （避免壳子 cleartext 策略拦截导致整片占位）、酷狗 {size} 占位换 400
+     * （双列大封面不糊，小图 Glide 自行降采样）。
+     * 例外（changes18 实测根源）：酷我 pic 接口返回的 imgN.kwcdn.kuwo.cn
+     * 主机不支持 TLS，https 直接断连（RemoteDisconnected），一律升 https
+     * 等于把酷我封面全军覆没；同一路径在 imgN.kuwo.cn 上 https 正常，
+     * 故把 *.kwcdn.kuwo.cn 主机改写为同序号 imgN.kuwo.cn 再升 https。
+     * 旧版本已存进收藏/历史的 https://imgN.kwcdn... 坏地址也一并改写救回。
+     * 非 http(s) 的相对路径返回空串，由调用方走 pic() 补查/占位。
      */
     static String normalizeImgUrl(String url) {
         if (url == null) return "";
         String img = url.trim().replace("{size}", "400");
-        if (img.isEmpty() || "null".equals(img)) return "";
+        if (img.isEmpty() || "null".equals(img) || "NO_PIC".equals(img)) return "";
         if (img.startsWith("//")) img = "https:" + img;
         else if (img.startsWith("http://")) img = "https://" + img.substring(7);
         if (!img.startsWith("https://") && !img.startsWith("http://")) return "";
+        int hostStart = img.indexOf("://") + 3;
+        int hostEnd = img.indexOf('/', hostStart);
+        if (hostEnd > hostStart) {
+            String host = img.substring(hostStart, hostEnd);
+            if (host.endsWith(".kwcdn.kuwo.cn")) {
+                String first = host.substring(0, host.indexOf('.'));
+                String replacement = first.startsWith("img") ? first + ".kuwo.cn" : "img1.kuwo.cn";
+                img = img.substring(0, hostStart) + replacement + img.substring(hostEnd);
+            }
+        }
         return img;
+    }
+
+    /**
+     * 酷我封面字段归一：完整 http(s) 地址原样（出口 normalizeImgUrl 再处理
+     * kwcdn 改写）；"120/s3s94/93/xxx.jpg" 这类 web_albumpic_short 短路径
+     * 拼成 500 尺寸专辑封面（与 pic 接口返回的 500 路径同构，实测可达）；
+     * 其余相对值返回空串，靠 pic() 补查。
+     */
+    private static String kwImg(String value) {
+        if (value == null) return "";
+        String img = value.trim();
+        if (img.isEmpty() || "null".equals(img) || "NO_PIC".equals(img)) return "";
+        if (img.startsWith("http://") || img.startsWith("https://") || img.startsWith("//")) return img;
+        int slash = img.indexOf('/');
+        if (slash > 0 && img.substring(0, slash).matches("\\d+")
+                && (img.endsWith(".jpg") || img.endsWith(".png"))) {
+            return "https://img1.kuwo.cn/star/albumcover/500" + img.substring(slash);
+        }
+        return "";
     }
 
     private static List<LxSong> normalizeSongs(List<LxSong> list) {
@@ -607,6 +646,10 @@ public class LxApi {
             song.albumId = str(info, "ALBUMID");
             song.songmid = str(info, "MUSICRID").replace("MUSIC_", "");
             song.duration = parseInt(str(info, "DURATION"));
+            // 搜索项带 web_albumpic_short 专辑封面短路径，直接拼 500 图，
+            // 不再等播放页 pic 补查（官方 img=null 是其界面逐首补查的取舍）
+            song.img = kwImg(str(info, "web_albumpic_short"));
+            if (song.img.isEmpty()) song.img = kwImg(str(info, "hts_MVPIC"));
             song.types = kwTypes(str(info, "N_MINFO"));
             list.add(song);
         }
@@ -1496,7 +1539,7 @@ public class LxApi {
                 song.duration = parseInt(str(item, "duration"));
                 // 官方 kw 歌单详情 img=null（封面靠 pic 接口逐首补）；项里偶带
                 // pic/pic120 时先映射，省一轮补查
-                song.img = firstStr(item, "pic", "pic120", "img");
+                song.img = kwImg(firstStr(item, "pic", "pic120", "img", "web_albumpic_short"));
                 song.types = kwTypes(str(item, "N_MINFO"));
                 list.add(song);
             }
@@ -1814,7 +1857,7 @@ public class LxApi {
             song.albumId = str(item, "albumId");
             song.songmid = str(item, "id");
             song.duration = parseInt(str(item, "duration"));
-            song.img = str(item, "pic");
+            song.img = kwImg(firstStr(item, "pic", "pic120", "web_albumpic_short"));
             song.types = kwTypes(str(item, "n_minfo"));
             list.add(song);
         }
@@ -2451,10 +2494,16 @@ public class LxApi {
 
     // ================= 封面 =================
 
-    // 官方 kw/pic.js
+    // 官方 kw/pic.js（changes18 实测：https 可用；rid 带 MUSIC_ 前缀返回
+    // NO_PIC 必须剥掉；返回的 http://imgN.kwcdn... 由 normalizeImgUrl
+    // 改写到 imgN.kuwo.cn 的 https 同路径，kwcdn 本身不支持 TLS）
     private static String picKw(LxSong song) throws Exception {
-        String url = "http://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=" + song.songmid;
+        String rid = song.songmid == null ? "" : song.songmid.trim().replace("MUSIC_", "");
+        if (rid.isEmpty()) return "";
+        String url = "https://artistpicserver.kuwo.cn/pic.web?corp=kuwo&type=rid_pic&pictype=500&size=500&rid=" + rid;
         String body = get(url, headers("User-Agent", UA_MOBILE)).trim();
+        int newline = body.indexOf('\n');
+        if (newline > 0) body = body.substring(0, newline).trim();
         return body.startsWith("http") ? body : "";
     }
 
@@ -2978,7 +3027,7 @@ public class LxApi {
         song.albumId = firstStr(item, "albumid", "ALBUMID");
         song.songmid = firstStr(item, "id", "MUSICRID").replace("MUSIC_", "");
         song.duration = parseInt(firstStr(item, "duration", "DURATION"));
-        song.img = str(item, "pic");
+        song.img = kwImg(firstStr(item, "pic", "pic120", "web_albumpic_short", "hts_MVPIC"));
         String formats = str(item, "formats");
         if (!formats.isEmpty()) {
             List<String> types = new ArrayList<>();

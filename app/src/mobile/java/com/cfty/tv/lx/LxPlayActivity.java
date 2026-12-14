@@ -15,12 +15,14 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.LinearGradient;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
-import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
@@ -62,7 +64,11 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
 import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
 import com.bumptech.glide.load.resource.bitmap.BitmapTransformation;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
@@ -138,6 +144,12 @@ public class LxPlayActivity extends AppCompatActivity {
     /** 页面实际底色是否深色（动态背景遮罩或深色主题）：决定文字/图标/系统栏图标深浅。 */
     private boolean pageDark = false;
     private String lastCoverUrl = "";
+    /** 已成功取色并应用到背景的封面 URL（同图不重复动画，防闪烁）。 */
+    private String lastBgAppliedUrl = "";
+    /** 切歌序号：每次真切歌 +1，封面/歌词/取色旧回调凭序号丢弃，防串歌。 */
+    private int songSeq = 0;
+    /** 封面请求序号：每次 glideCover +1，迟到的 Glide/取色回调凭序号丢弃。 */
+    private int coverSeq = 0;
     private IconView backIcon;
     private IconView queueIcon;
     private IconView sliderIcon;
@@ -404,9 +416,11 @@ public class LxPlayActivity extends AppCompatActivity {
     private void applyFontShadow(TextView view) {
         if (view == null) return;
         if (fontShadowOn) {
+            // 浅色沉浸背景上重阴影就是一层灰色重影：半径/偏移/浓度大幅收小，
+            // 只留一点立体感，切歌时不再糊成双影
             float density = getResources().getDisplayMetrics().density;
-            view.setShadowLayer(3f * density, 0, density,
-                    pageDark ? 0xB3000000 : 0x66000000);
+            view.setShadowLayer(1.2f * density, 0, 0.5f * density,
+                    pageDark ? 0x80000000 : 0x2E000000);
         } else {
             view.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
         }
@@ -481,7 +495,7 @@ public class LxPlayActivity extends AppCompatActivity {
         pageDark = computePageDark();
         if (dynamicBgView != null) dynamicBgView.setVisibility(View.GONE);
         if (dynamicBgScrim != null) dynamicBgScrim.setVisibility(View.GONE);
-        if (lastCoverUrl != null && !lastCoverUrl.isEmpty()) loadDynamicBg(lastCoverUrl);
+        if (lastCoverUrl != null && !lastCoverUrl.isEmpty()) loadDynamicBg(lastCoverUrl, songSeq, coverSeq);
         LxTheme.applySystemBars(this, pageBgColor());
         if (nameView != null) {
             nameView.setTextColor(fgMain());
@@ -901,8 +915,9 @@ public class LxPlayActivity extends AppCompatActivity {
         if (idx < 0 && !lyricLines.isEmpty()) idx = 0;
         for (int i = 0; i < lyricLineViews.size(); i++) {
             int lineIdx = idx + (i - 3);
-            lyricLineViews.get(i).setText(lineIdx >= 0 && lineIdx < lyricLines.size()
-                    ? lyricLines.get(lineIdx).text : " ");
+            setTextIfChanged(lyricLineViews.get(i),
+                    lineIdx >= 0 && lineIdx < lyricLines.size()
+                            ? lyricLines.get(lineIdx).text : " ");
         }
     }
 
@@ -929,21 +944,71 @@ public class LxPlayActivity extends AppCompatActivity {
         }
     }
 
-    /** 进度轨：3dp 细线圆头收尾，底轨淡红、进度实红，0 进度时左端也是圆头不露毛边。 */
+    /**
+     * 进度轨：自绘 2dp 细线（changes18 根源修复）。旧版 GradientDrawable
+     * setSize(0,3dp) 只是固有尺寸，SeekBar 给的 bounds 高度（thumb 高/
+     * 主题 maxHeight）会把轨整块拉满，3dp 写了等于没写、真机就是粗条。
+     * 自绘 Drawable 不管 bounds 多高都只在垂直居中画 2dp 圆头细线，
+     * 进度按 level 比例画实红，底轨淡红。
+     */
     private Drawable buildSeekTrack() {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x24EE2A44);
-        bg.setCornerRadius(dp(3) / 2f);
-        bg.setSize(0, dp(3));
-        GradientDrawable progress = new GradientDrawable();
-        progress.setColor(ACCENT);
-        progress.setCornerRadius(dp(3) / 2f);
-        progress.setSize(0, dp(3));
-        ClipDrawable clip = new ClipDrawable(progress, Gravity.START, ClipDrawable.HORIZONTAL);
-        LayerDrawable layer = new LayerDrawable(new Drawable[]{bg, clip});
-        layer.setId(0, android.R.id.background);
-        layer.setId(1, android.R.id.progress);
-        return layer;
+        return new SeekTrackDrawable(dp(2), dp(12));
+    }
+
+    static class SeekTrackDrawable extends Drawable {
+        private final int trackHeightPx;
+        private final int intrinsicHeightPx;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        SeekTrackDrawable(int trackHeightPx, int intrinsicHeightPx) {
+            this.trackHeightPx = Math.max(1, trackHeightPx);
+            this.intrinsicHeightPx = Math.max(trackHeightPx, intrinsicHeightPx);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            if (bounds.width() <= 0 || bounds.height() <= 0) return;
+            float cy = bounds.centerY();
+            float half = trackHeightPx / 2f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x2AEE2A44);
+            canvas.drawRoundRect(new RectF(bounds.left, cy - half, bounds.right, cy + half),
+                    half, half, paint);
+            float progressRight = bounds.left + bounds.width() * (getLevel() / 10000f);
+            if (progressRight > bounds.left) {
+                paint.setColor(ACCENT);
+                canvas.drawRoundRect(new RectF(bounds.left, cy - half,
+                        Math.max(bounds.left + trackHeightPx, progressRight), cy + half),
+                        half, half, paint);
+            }
+        }
+
+        @Override
+        protected boolean onLevelChange(int level) {
+            invalidateSelf();
+            return true;
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            return intrinsicHeightPx;
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter colorFilter) {
+            paint.setColorFilter(colorFilter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
     }
 
     /** 进度红点：红心+细白边+外圈柔和投影感描边，圆润不毛糙。 */
@@ -951,15 +1016,15 @@ public class LxPlayActivity extends AppCompatActivity {
         GradientDrawable outer = new GradientDrawable();
         outer.setShape(GradientDrawable.OVAL);
         outer.setColor(0x14000000);
-        outer.setSize(dp(14), dp(14));
+        outer.setSize(dp(12), dp(12));
         GradientDrawable ring = new GradientDrawable();
         ring.setShape(GradientDrawable.OVAL);
         ring.setColor(Color.WHITE);
-        ring.setSize(dp(12), dp(12));
+        ring.setSize(dp(10), dp(10));
         GradientDrawable core = new GradientDrawable();
         core.setShape(GradientDrawable.OVAL);
         core.setColor(ACCENT);
-        core.setSize(dp(10), dp(10));
+        core.setSize(dp(8), dp(8));
         LayerDrawable layer = new LayerDrawable(new Drawable[]{outer, ring, core});
         layer.setLayerInset(0, 0, 0, 0, 0);
         layer.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
@@ -979,10 +1044,10 @@ public class LxPlayActivity extends AppCompatActivity {
         seekBar.setMax(1000);
         // 左右各留一个 thumb 半径，0:00/满格时红点完整不露毛边；
         // 纵向 padding 不减，细轨小点但拖动热区仍有约 34dp 高
-        seekBar.setPadding(dp(7), dp(13), dp(7), dp(9));
+        seekBar.setPadding(dp(6), dp(13), dp(6), dp(9));
         seekBar.setProgressDrawable(buildSeekTrack());
         seekBar.setThumb(buildSeekThumb());
-        seekBar.setThumbOffset(dp(6));
+        seekBar.setThumbOffset(dp(5));
         seekBar.setSplitTrack(false);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -1223,16 +1288,16 @@ public class LxPlayActivity extends AppCompatActivity {
     /** 底行三按钮状态：音质带当前值、睡眠定时中变红、收藏已收藏变红。 */
     private void refreshPills() {
         if (qualityPillView != null) {
-            qualityPillView.setText("音质");
+            setTextIfChanged(qualityPillView, "音质");
         }
         if (sleepPillView != null && player != null) {
             boolean active = player.isSleepTimerActive();
-            sleepPillView.setText(active
+            setTextIfChanged(sleepPillView, active
                     ? "睡眠 " + formatMs(player.getSleepTimerRemainingMs()) : "睡眠");
             sleepPillView.setTextColor(active ? ACCENT : Color.rgb(38, 38, 38));
         }
         if (favoritePillView != null) {
-            favoritePillView.setText(favoriteState ? "已收藏" : "收藏");
+            setTextIfChanged(favoritePillView, favoriteState ? "已收藏" : "收藏");
             favoritePillView.setTextColor(favoriteState ? ACCENT : Color.rgb(38, 38, 38));
         }
     }
@@ -1429,15 +1494,15 @@ public class LxPlayActivity extends AppCompatActivity {
     private void refreshStatus() {
         if (!alive() || statusView == null) return;
         if (player != null && player.isSleepTimerActive()) {
-            statusView.setText("定时关闭 " + formatMs(player.getSleepTimerRemainingMs()));
+            setTextIfChanged(statusView, "定时关闭 " + formatMs(player.getSleepTimerRemainingMs()));
             return;
         }
         if (downloading) {
-            statusView.setText(downloadPercent >= 0 ? "下载中 " + downloadPercent + "%" : "下载中…");
+            setTextIfChanged(statusView, downloadPercent >= 0 ? "下载中 " + downloadPercent + "%" : "下载中…");
             return;
         }
         if (currentSong == null) {
-            statusView.setText("");
+            setTextIfChanged(statusView, "");
             return;
         }
         StringBuilder sb = new StringBuilder(sourceName(currentSong.source));
@@ -1445,7 +1510,7 @@ public class LxPlayActivity extends AppCompatActivity {
             if (sb.length() > 0) sb.append(" · ");
             sb.append(qualityLabel(LxActivity.quality(store)));
         }
-        statusView.setText(sb.toString());
+        setTextIfChanged(statusView, sb.toString());
     }
 
     // ------------------------------------------------------------------ 底部弹出菜单
@@ -1622,8 +1687,9 @@ public class LxPlayActivity extends AppCompatActivity {
         ImageView thumb = new ImageView(this);
         thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
         thumb.setBackground(rounded(LxActivity.CHIP_BG, dp(6)));
-        if (song.img != null && song.img.startsWith("http")) {
-            Glide.with(getApplicationContext()).load(song.img)
+        String menuImg = LxApi.normalizeImgUrl(song.img);
+        if (!menuImg.isEmpty()) {
+            Glide.with(getApplicationContext()).load(menuImg)
                     .apply(RequestOptions.bitmapTransform(new RoundedCorners(dp(6))))
                     .into(thumb);
         }
@@ -2513,111 +2579,213 @@ public class LxPlayActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ 歌曲 / 歌词 / 封面
 
+    /** 文本没变就不 setText：tick/监听重复刷新不再触发重排重绘（闪烁/重影源之一）。 */
+    private static void setTextIfChanged(TextView view, String text) {
+        if (view == null) return;
+        String value = text == null ? "" : text;
+        CharSequence current = view.getText();
+        if (current == null || !value.contentEquals(current)) view.setText(value);
+    }
+
     private void showSong(LxSong song) {
         if (!alive()) return;
-        currentSong = song;
         if (song == null) {
+            songSeq++;
+            currentSong = null;
             currentKey = "";
+            nameView.setText("");
             nameView.setText("暂无播放");
             singerView.setText("");
             setLyricText("");
-            glideCover(null);
+            glideCoverPlaceholder(songSeq, true);
             updatePlayButton(false);
             refreshQueueSheet();
             return;
         }
         String key = LxActivity.songKey(song);
-        nameView.setText(LxActivity.safe(song.name));
+        if (key.equals(currentKey) && currentSong != null) {
+            // 监听回调 + tick 轮询会重复报同一首：只同步按钮状态，
+            // 不再重设标题/歌词/封面（旧版先 setText 再判重，切歌必闪）
+            currentSong = song;
+            updateFavoriteButton(isCollected(song));
+            updatePlayButton(player.isPlaying());
+            return;
+        }
+        songSeq++;
+        final int seq = songSeq;
+        currentSong = song;
+        currentKey = key;
+        // 先清后设（同一帧内完成，不出空白帧），旧歌标题不残留成重影
+        nameView.setText("");
+        setTextIfChanged(nameView, LxActivity.safe(song.name));
         StringBuilder sub = new StringBuilder(LxActivity.safe(song.singer));
         if (song.albumName != null && !song.albumName.isEmpty()) {
             if (sub.length() > 0) sub.append(" · ");
             sub.append(song.albumName);
         }
-        singerView.setText(sub.toString());
+        singerView.setText("");
+        setTextIfChanged(singerView, sub.toString());
         updateFavoriteButton(isCollected(song));
         updatePlayButton(player.isPlaying());
         updateDownloadButton(song);
         refreshQueueSheet();
-        if (key.equals(currentKey)) return;
-        currentKey = key;
         if (commentDialog != null && commentDialog.isShowing() && !key.equals(commentKey)) {
             commentDialog.dismiss();
         }
-        loadCover(song);
-        loadLyric(song, key);
+        loadCover(song, seq);
+        loadLyric(song, key, seq);
     }
 
-    private void loadCover(LxSong song) {
-        if (!alive()) return;
-        if (song.img != null && !song.img.isEmpty()) {
-            glideCover(song.img);
+    private void loadCover(LxSong song, int seq) {
+        if (!alive() || seq != songSeq) return;
+        String img = LxApi.normalizeImgUrl(song.img);
+        if (!img.isEmpty()) {
+            song.img = img;
+            glideCover(song, img, seq, true);
             return;
         }
-        glideCover(null);
-        final String key = currentKey;
+        // img 为空/坏值：先上首字渐变占位（不黑洞），背景暂不动，
+        // pic 补查回来再一并刷新唱片中心 + 取色渐变，避免背景先闪默认色
+        glideCoverPlaceholder(seq, false);
+        fetchPicCover(song, seq);
+    }
+
+    /** pic 补查（子线程）：成功回填 song.img 并刷新封面+取色；失败落占位渐变背景。 */
+    private void fetchPicCover(final LxSong song, final int seq) {
         new Thread(() -> {
+            String pic = "";
             try {
-                String pic = LxApi.pic(song);
-                if (pic != null && !pic.isEmpty()) {
-                    ui(() -> {
-                        if (key.equals(currentKey)) glideCover(pic);
-                    });
-                }
+                pic = LxApi.pic(song);
             } catch (Exception ignored) {
             }
+            final String result = pic == null ? "" : pic;
+            ui(() -> {
+                if (seq != songSeq) return; // 已切歌，迟到补查丢弃防串图
+                if (!result.isEmpty()) {
+                    song.img = result;
+                    glideCover(song, result, seq, false);
+                } else {
+                    glideCoverPlaceholder(seq, true);
+                }
+            });
         }).start();
     }
 
-    /** 黑胶中心封面圆图占位（圆形底，勿用方形 ColorDrawable 以免露方角）。 */
-    private GradientDrawable coverPlaceholder() {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setShape(GradientDrawable.OVAL);
-        drawable.setColor(pageDark ? Color.rgb(34, 34, 34) : LxActivity.CHIP_BG);
-        return drawable;
+    /** 无封面占位：专辑名/歌名首字 + 确定性渐变色圆（不再黑窟窿）。 */
+    private Drawable coverPlaceholder() {
+        int size = cover != null && cover.getWidth() > 0 ? cover.getWidth() : dp(160);
+        return new CoverPlaceholderDrawable(placeholderLetter(), placeholderColors(), size);
     }
 
-    private void glideCover(String url) {
-        if (!alive() || cover == null) return;
-        lastCoverUrl = url == null ? "" : url;
+    private String placeholderLetter() {
+        LxSong song = currentSong;
+        String text = song == null ? "" : LxActivity.safe(song.albumName);
+        if (text.trim().isEmpty() && song != null) text = LxActivity.safe(song.name);
+        text = text.trim();
+        return text.isEmpty() ? "乐" : text.substring(0, 1);
+    }
+
+    /** 占位渐变双色：由专辑/歌名/歌手哈希定色相，同一首歌每次同色。 */
+    private int[] placeholderColors() {
+        LxSong song = currentSong;
+        String seed = song == null ? "lx"
+                : LxActivity.safe(song.albumName) + "|" + LxActivity.safe(song.name)
+                + "|" + LxActivity.safe(song.singer);
+        float hue = Math.abs(seed.hashCode() % 360);
+        int start = Color.HSVToColor(new float[]{hue, 0.62f, 0.72f});
+        int end = Color.HSVToColor(new float[]{(hue + 42f) % 360f, 0.72f, 0.48f});
+        return new int[]{start, end};
+    }
+
+    /** 占位背景渐变：占位主色混白（与封面取色同一强度，不死白）。 */
+    private void animatePlaceholderBg() {
+        int base = placeholderColors()[0];
+        animateBgTo(mixColor(base, Color.WHITE, 0.45f), mixColor(base, Color.WHITE, 0.85f));
+        lastBgAppliedUrl = "";
+    }
+
+    private void glideCoverPlaceholder(int seq, boolean animateBg) {
+        if (!alive() || cover == null || seq != songSeq) return;
+        coverSeq++;
+        lastCoverUrl = "";
+        Glide.with(getApplicationContext()).clear(cover);
+        cover.setImageDrawable(coverPlaceholder());
+        if (animateBg) animatePlaceholderBg();
+    }
+
+    private void glideCover(final LxSong song, final String url, final int seq,
+                            final boolean allowPicRetry) {
+        if (!alive() || cover == null || seq != songSeq) return;
         if (url == null || url.isEmpty()) {
-            Glide.with(getApplicationContext()).clear(cover);
-            cover.setImageDrawable(coverPlaceholder());
-            loadDynamicBg(null);
+            glideCoverPlaceholder(seq, true);
             return;
         }
+        coverSeq++;
+        final int requestSeq = coverSeq;
+        lastCoverUrl = url;
         Glide.with(getApplicationContext())
                 .load(url)
                 .placeholder(coverPlaceholder())
                 .error(coverPlaceholder())
                 .apply(RequestOptions.bitmapTransform(new CoverCircleCrop()))
+                .listener(new RequestListener<Drawable>() {
+                    @Override
+                    public boolean onLoadFailed(GlideException e, Object model,
+                                                Target<Drawable> target, boolean isFirstResource) {
+                        // img 地址本身坏了（旧存的 kwcdn https 等）：清掉后 pic
+                        // 补查一次，补到真封面再刷新中心+取色；只重试一轮防循环
+                        if (allowPicRetry && seq == songSeq && requestSeq == coverSeq) {
+                            if (url.equals(song.img)) song.img = "";
+                            fetchPicCover(song, seq);
+                        } else if (seq == songSeq && requestSeq == coverSeq) {
+                            animatePlaceholderBg();
+                        }
+                        return false;
+                    }
+
+                    @Override
+                    public boolean onResourceReady(Drawable resource, Object model,
+                                                   Target<Drawable> target, DataSource dataSource,
+                                                   boolean isFirstResource) {
+                        return false;
+                    }
+                })
                 .into(cover);
-        loadDynamicBg(url);
+        loadDynamicBg(url, seq, requestSeq);
     }
 
     /**
-     * 动态背景（changes13 老楚黑胶页）：切歌时取封面主色，背景做浅色渐变
-     * （上深下浅），颜色 700ms 平滑过渡不跳变；无封面回默认浅蓝灰渐变。
-     * 文字恒深色、系统栏图标随顶部色明暗（浅底深图标）。
+     * 动态背景（changes13 老楚黑胶页）：取封面主色做浅色渐变（上深下浅），
+     * 700ms 平滑过渡；封面补查成功同样走这里触发取色。无封面走占位渐变色。
+     * 同一封面已取色应用过则不重复动画（onResume 回来不闪）。
      */
-    private void loadDynamicBg(String url) {
-        if (!alive()) return;
+    private void loadDynamicBg(final String url, final int seq, final int requestSeq) {
+        if (!alive() || seq != songSeq) return;
         if (url == null || url.isEmpty()) {
-            animateBgTo(Color.rgb(206, 228, 246), Color.rgb(247, 250, 252));
+            animatePlaceholderBg();
             return;
         }
-        final String targetUrl = url;
+        if (url.equals(lastBgAppliedUrl)) return;
         Glide.with(getApplicationContext()).asBitmap().load(url).override(96, 96)
                 .into(new CustomTarget<Bitmap>() {
                     @Override
                     public void onResourceReady(Bitmap resource, Transition<? super Bitmap> transition) {
-                        if (!alive() || !targetUrl.equals(lastCoverUrl)) return;
+                        if (!alive() || seq != songSeq || requestSeq != coverSeq
+                                || !url.equals(lastCoverUrl)) return;
                         int dominant = dominantColor(resource);
                         int[] bg = cleanBgColors(dominant);
+                        lastBgAppliedUrl = url;
                         animateBgTo(bg[0], bg[1]);
                     }
 
                     @Override
-                    public void onLoadCleared(android.graphics.drawable.Drawable placeholder) {
+                    public void onLoadFailed(Drawable errorDrawable) {
+                        // 取色图失败不单独动背景：封面本体失败会走 pic 补查/
+                        // 占位渐变定案，避免两路回调各闪一次背景
+                    }
+
+                    @Override
+                    public void onLoadCleared(Drawable placeholder) {
                     }
                 });
     }
@@ -2625,9 +2793,13 @@ public class LxPlayActivity extends AppCompatActivity {
     /** 背景渐变色平滑过渡：ArgbEvaluator 插值上下两色，700ms 减速。 */
     private void animateBgTo(int newTop, int newBottom) {
         if (!alive() || bgGradient == null) return;
-        if (bgAnimator != null) bgAnimator.cancel();
+        if (bgAnimator != null) {
+            bgAnimator.cancel();
+            bgAnimator = null;
+        }
         final int fromTop = bgTopColor;
         final int fromBottom = bgBottomColor;
+        LxTheme.applySystemBars(this, newTop);
         if (fromTop == newTop && fromBottom == newBottom) return;
         ArgbEvaluator evaluator = new ArgbEvaluator();
         bgAnimator = ValueAnimator.ofFloat(0f, 1f);
@@ -2641,7 +2813,6 @@ public class LxPlayActivity extends AppCompatActivity {
             bgGradient.setColors(new int[]{bgTopColor, bgBottomColor});
         });
         bgAnimator.start();
-        LxTheme.applySystemBars(this, newTop);
     }
 
     /** 封面主色：缩到 32x32，饱和度加权平均（灰白像素降权），取不到回浅蓝灰。 */
@@ -2675,32 +2846,105 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     /**
-     * 主色洗干净再做浅渐变：提饱和、拉高明度，杜绝灰褐脏色。
-     * 主色饱和度太低（黑白/灰封面，色相不可靠）时向暖白靠拢；
-     * 正常主色保留色相，顶部饱和适中、底部近白，文字恒深色可读。
+     * 主色 -> 沉浸渐变（changes18 回到 changes13 强度）：先把主色提饱和、
+     * 明度夹到中段做基色，再顶部混白 45%、底部混白 85%（上明显带封面色、
+     * 下更浅）。旧 cleanBgColors 用 HSV 高明度 0.95 + 低饱和，
+     * 等于混白八九成，背景死白、取色像没了。灰封面借主题色相做基色，
+     * 同样混白比例，不发灰。文字恒深色：顶部混白 45% 后仍够浅可读。
      */
     private int[] cleanBgColors(int dominant) {
         float[] hsv = new float[3];
         Color.colorToHSV(dominant, hsv);
         float hue = hsv[0];
         float sat = hsv[1];
+        float value = hsv[2];
         if (sat < 0.14f) {
-            // 灰封面：借主题色色相淡淡染色（主题色也灰则暖白），干净不脏
             float[] themeHsv = new float[3];
             if (theme != null) Color.colorToHSV(theme.primaryColor, themeHsv);
             if (theme != null && themeHsv[1] >= 0.25f) {
                 hue = themeHsv[0];
-                sat = 0.20f;
             } else {
                 hue = 36f;
-                sat = 0.16f;
             }
+            sat = 0.42f;
+            value = 0.82f;
         } else {
-            sat = Math.min(0.68f, sat * 1.45f + 0.08f);
+            sat = Math.min(0.85f, sat * 1.25f + 0.05f);
+            value = Math.max(0.48f, Math.min(0.88f, value));
         }
-        int top = Color.HSVToColor(new float[]{hue, sat * 0.52f, 0.95f});
-        int bottom = Color.HSVToColor(new float[]{hue, sat * 0.20f, 0.995f});
+        int base = Color.HSVToColor(new float[]{hue, sat, value});
+        int top = mixColor(base, Color.WHITE, 0.45f);
+        int bottom = mixColor(base, Color.WHITE, 0.85f);
         return new int[]{top, bottom};
+    }
+
+    /**
+     * 无封面占位圆（changes18）：渐变圆底 + 专辑/歌名首字。
+     * 旧占位是无固有尺寸的 GradientDrawable 椭圆，Glide placeholder/error
+     * 时 bounds 撑不起来等于透明，露出标签区黑底就是「大黑窟窿」；
+     * 本 Drawable 自带固有尺寸并按 bounds 自绘圆+字，必显示。
+     */
+    static class CoverPlaceholderDrawable extends Drawable {
+        private final String letter;
+        private final int[] colors;
+        private final int intrinsicSize;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        CoverPlaceholderDrawable(String letter, int[] colors, int intrinsicSize) {
+            this.letter = letter == null || letter.isEmpty() ? "乐" : letter;
+            this.colors = colors;
+            this.intrinsicSize = Math.max(1, intrinsicSize);
+            textPaint.setColor(0xF2FFFFFF);
+            textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            int size = Math.min(bounds.width(), bounds.height());
+            if (size <= 0) size = intrinsicSize;
+            float cx = bounds.left + bounds.width() / 2f;
+            float cy = bounds.top + bounds.height() / 2f;
+            float radius = size / 2f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(cx - radius, cy - radius,
+                    cx + radius, cy + radius, colors[0], colors[1], Shader.TileMode.CLAMP));
+            canvas.drawCircle(cx, cy, radius, paint);
+            paint.setShader(null);
+            textPaint.setTextSize(radius * 0.72f);
+            Paint.FontMetrics metrics = textPaint.getFontMetrics();
+            float baseline = cy - (metrics.ascent + metrics.descent) / 2f;
+            canvas.drawText(letter, cx, baseline, textPaint);
+        }
+
+        @Override
+        public int getIntrinsicWidth() {
+            return intrinsicSize;
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            return intrinsicSize;
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            paint.setAlpha(alpha);
+            textPaint.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter colorFilter) {
+            paint.setColorFilter(colorFilter);
+            textPaint.setColorFilter(colorFilter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
     }
 
     /** 两色混合：f=0 全 a，f=1 全 b。 */
@@ -2789,7 +3033,7 @@ public class LxPlayActivity extends AppCompatActivity {
         }
     }
 
-    private void loadLyric(LxSong song, String key) {
+    private void loadLyric(LxSong song, String key, final int seq) {
         if (!alive()) return;
         setLyricText("歌词加载中…");
         new Thread(() -> {
@@ -2811,7 +3055,7 @@ public class LxPlayActivity extends AppCompatActivity {
             }
             final LxApi.Lyric result = lyric;
             ui(() -> {
-                if (!key.equals(currentKey)) return; // 已切歌，丢弃迟到歌词
+                if (seq != songSeq || !key.equals(currentKey)) return; // 已切歌，丢弃迟到歌词
                 lastLyric = result;
                 lastLyricKey = key;
                 renderLyricFromCache();
@@ -2871,10 +3115,26 @@ public class LxPlayActivity extends AppCompatActivity {
         if (lyricLines.isEmpty()) {
             lyricLines.add(new LyricLine(0, "暂无歌词"));
         }
-        currentLyricIndex = -1;
+        // 直接按当前播放位置定行：旧版先 -1 显示首行、等 tick 再跳到当前行，
+        // 切歌歌词必闪一下；现在渲染即定位，tick 只做后续滚动
+        long position = 0;
+        try {
+            if (player != null) position = player.getPosition();
+        } catch (Exception ignored) {
+        }
+        currentLyricIndex = lyricIndexForPosition(position);
         lyricAdapter.notifyDataSetChanged();
-        lyricList.setSelection(0);
+        lyricList.setSelection(Math.max(0, currentLyricIndex));
         refreshLyricLines();
+    }
+
+    private int lyricIndexForPosition(long positionMs) {
+        int index = -1;
+        for (int i = 0; i < lyricLines.size(); i++) {
+            if (lyricLines.get(i).timeMs <= positionMs) index = i;
+            else break;
+        }
+        return index;
     }
 
     /** 副歌词（翻译/罗马音）按时间戳建表；同时间戳多行用换行拼。 */
@@ -3355,9 +3615,9 @@ public class LxPlayActivity extends AppCompatActivity {
             if (duration > 0) {
                 seekBar.setMax((int) Math.min(duration, Integer.MAX_VALUE));
                 if (!dragging) seekBar.setProgress((int) Math.min(position, Integer.MAX_VALUE));
-                durationView.setText(formatMs(duration));
+                setTextIfChanged(durationView, formatMs(duration));
             }
-            if (!dragging) positionView.setText(formatMs(position));
+            if (!dragging) setTextIfChanged(positionView, formatMs(position));
             updatePlayButton(player.isPlaying());
             updateLyricHighlight(position);
             refreshTimerIcon();
@@ -3369,11 +3629,7 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private void updateLyricHighlight(long positionMs) {
         if (lyricLines.isEmpty()) return;
-        int index = -1;
-        for (int i = 0; i < lyricLines.size(); i++) {
-            if (lyricLines.get(i).timeMs <= positionMs) index = i;
-            else break;
-        }
+        int index = lyricIndexForPosition(positionMs);
         if (index == currentLyricIndex) return;
         currentLyricIndex = index;
         lyricAdapter.notifyDataSetChanged();
@@ -3486,14 +3742,16 @@ public class LxPlayActivity extends AppCompatActivity {
             float density = getResources().getDisplayMetrics().density;
             // 盘体：中心略亮、边缘沉黑的径向渐变，避免一块死黑
             paint.setStyle(Paint.Style.FILL);
+            // 深黑压实（changes18）：中心也压到近黑，旧版中心 #2a2a2e +
+            // 宽光泽弧叠加在真机上整盘泛银灰像光盘
             paint.setShader(new RadialGradient(cx, cy, radius,
-                    new int[]{Color.rgb(42, 42, 46), Color.rgb(26, 26, 30),
-                            Color.rgb(16, 16, 18), Color.rgb(10, 10, 12)},
+                    new int[]{Color.rgb(23, 23, 26), Color.rgb(13, 13, 15),
+                            Color.rgb(8, 8, 9), Color.rgb(5, 5, 6)},
                     new float[]{0f, 0.45f, 0.82f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, radius, paint);
             paint.setShader(null);
             // 标签区底（封面圆之下）：比沟槽区略亮，封面边缘过渡不生硬
-            paint.setColor(Color.rgb(24, 24, 27));
+            paint.setColor(Color.rgb(14, 14, 16));
             canvas.drawCircle(cx, cy, radius * 0.485f, paint);
             // 细淡沟槽环：密度与透明度大幅降低，只留隐约纹理不洗灰盘面，
             // 明暗交替、越靠外越淡（旧版 46 道白环是盘面发灰主因）
@@ -3503,32 +3761,32 @@ public class LxPlayActivity extends AppCompatActivity {
                 float t = i / (float) (grooves - 1);
                 float r = radius * (0.505f + t * 0.465f);
                 paint.setStrokeWidth(Math.max(0.7f, density * 0.45f));
-                int alpha = (int) (11 - t * 5);
+                int alpha = (int) (6 - t * 3);
                 paint.setColor(i % 2 == 0
                         ? Color.argb(alpha, 255, 255, 255)
-                        : Color.argb(30, 0, 0, 0));
+                        : Color.argb(36, 0, 0, 0));
                 canvas.drawCircle(cx, cy, r, paint);
             }
             // 曲目分隔带：几道宽而暗的环，像真唱片分曲留白
             paint.setStrokeCap(Paint.Cap.BUTT);
             float[] bands = {0.63f, 0.74f, 0.85f, 0.93f};
             for (float band : bands) {
-                paint.setColor(0x33000000);
+                paint.setColor(0x40000000);
                 paint.setStrokeWidth(density * 3.2f);
                 canvas.drawCircle(cx, cy, radius * band, paint);
-                paint.setColor(0x0AFFFFFF);
+                paint.setColor(0x05FFFFFF);
                 paint.setStrokeWidth(Math.max(0.8f, density * 0.6f));
                 canvas.drawCircle(cx, cy, radius * band + density * 2.6f, paint);
             }
             // 外缘：细描边收口（无金边）+ 内侧一圈极淡高光，圆盘边界规范完整
-            paint.setColor(0xFF1C1C20);
+            paint.setColor(0xFF101013);
             paint.setStrokeWidth(Math.max(1.2f, density * 1.1f));
             canvas.drawCircle(cx, cy, radius - paint.getStrokeWidth() / 2f, paint);
-            paint.setColor(0x1AFFFFFF);
+            paint.setColor(0x0DFFFFFF);
             paint.setStrokeWidth(Math.max(0.8f, density * 0.7f));
             canvas.drawCircle(cx, cy, radius - density * 2.2f, paint);
             // 顶部受光弧：固定在盘面坐标系里随盘转的微光（光泽层另有固定光源）
-            paint.setColor(0x12FFFFFF);
+            paint.setColor(0x08FFFFFF);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeWidth(density * 1.2f);
             RectF rim = new RectF(cx - radius * 0.965f, cy - radius * 0.965f,
@@ -3556,12 +3814,14 @@ public class LxPlayActivity extends AppCompatActivity {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             // 主柔光：左上到右下对角两弧，多层叠加由宽淡到窄亮
+            // 光泽大幅压暗收窄（changes18）：旧版三层宽弧 alpha 叠到约
+            // 14% 白，整盘像银灰光盘；现在叠满也只有约 5%，只留一点光感
             float[][] layers = {
-                    {0.80f, 0.14f, 0x06FFFFFF},
-                    {0.80f, 0.09f, 0x09FFFFFF},
-                    {0.80f, 0.045f, 0x0FFFFFFF},
-                    {0.64f, 0.10f, 0x05FFFFFF},
-                    {0.64f, 0.05f, 0x09FFFFFF},
+                    {0.80f, 0.10f, 0x02FFFFFF},
+                    {0.80f, 0.06f, 0x03FFFFFF},
+                    {0.80f, 0.03f, 0x05FFFFFF},
+                    {0.64f, 0.07f, 0x02FFFFFF},
+                    {0.64f, 0.035f, 0x03FFFFFF},
             };
             for (float[] layer : layers) {
                 float r = radius * layer[0];
