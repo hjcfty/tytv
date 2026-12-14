@@ -16,9 +16,14 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.ClipDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -144,9 +149,10 @@ public class LxPlayActivity extends AppCompatActivity {
     private int bgTopColor = Color.rgb(214, 226, 238);
     private int bgBottomColor = Color.rgb(248, 249, 251);
     private ValueAnimator bgAnimator;
-    private TextView lyricPrevView;
-    private TextView lyricCurrentView;
-    private TextView lyricNextView;
+    /** 播放页歌词行数（1/3/5/7，设置弹层可调，持久化 playDetail.lyricLines）。 */
+    private static final String KEY_LYRIC_LINES = "playDetail.lyricLines";
+    private final List<TextView> lyricLineViews = new ArrayList<>();
+    private int lyricLineCount = 3;
     private TextView modeTextView;
     private TextView qualityPillView;
     private TextView sleepPillView;
@@ -155,6 +161,14 @@ public class LxPlayActivity extends AppCompatActivity {
     // 黑胶唱片
     private FrameLayout vinylDisc;
     private View tonearmView;
+    // 唱片尺寸随歌词行数缩放（5/7 行时收小唱片保整页不溢出不裁切）
+    private FrameLayout vinylWrapView;
+    private View vinylShadowView;
+    private View vinylShadowFarView;
+    private View labelRingView;
+    private View labelOuterRingView;
+    private View vinylGlossView;
+    private int baseCoverSize = 0;
     // 黑胶逐帧旋转（changes14）：Choreographer 每帧积分角速度，
     // 播放平滑加速、暂停平滑减速，恒定角速度不跳帧
     private static final float VINYL_FULL_SPEED = 360f / 14f; // 度/秒，14 秒/圈
@@ -290,6 +304,7 @@ public class LxPlayActivity extends AppCompatActivity {
         resumed = true;
         // 主题/动态背景/字体阴影可能在设置页改过：现读 store 即时重渲染
         refreshAppearance();
+        applyLyricLineCount();
         applyProgressSeekSetting();
         // 设置页改了翻译/罗马音/繁体开关回来：用缓存歌词本地重渲染
         if (lastLyric != null && !lyricSettingSignature().equals(lyricSettingSig)) {
@@ -433,6 +448,7 @@ public class LxPlayActivity extends AppCompatActivity {
         contentRoot.setPadding(0, systemBarHeight("status_bar_height"), 0,
                 systemBarHeight("navigation_bar_height"));
         contentRoot.addView(buildHeader());
+        contentRoot.addView(buildTitleBlock());
         contentRoot.addView(buildPager(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         contentRoot.addView(buildPlayer());
@@ -496,9 +512,10 @@ public class LxPlayActivity extends AppCompatActivity {
             applyFontShadow(statusView);
         }
         if (seekBar != null) {
-            seekBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
-            seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
+            seekBar.setProgressDrawable(buildSeekTrack());
+            seekBar.setThumb(buildSeekThumb());
         }
+        applyLyricLineCount();
         refreshModeIcon();
         refreshPills();
         if (dotCover != null && dotLyric != null) {
@@ -514,7 +531,7 @@ public class LxPlayActivity extends AppCompatActivity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(4), 0, dp(4), 0);
+        bar.setPadding(dp(6), 0, dp(6), 0);
         backIcon = iconButton("back", fgMain(), 20, "返回", v -> finish());
         bar.addView(backIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
 
@@ -540,102 +557,122 @@ public class LxPlayActivity extends AppCompatActivity {
         // 播放时整盘旋转、唱针落下，暂停停转、唱针抬起；点唱片切歌词页（见下方）。
         LinearLayout coverColumn = new LinearLayout(this);
         coverColumn.setOrientation(LinearLayout.VERTICAL);
-        coverColumn.setGravity(Gravity.CENTER_HORIZONTAL);
-        coverColumn.setPadding(dp(16), dp(6), dp(16), dp(2));
+        coverColumn.setGravity(Gravity.CENTER);
+        coverColumn.setClipChildren(false);
+        coverColumn.setClipToPadding(false);
+        coverColumn.setPadding(dp(20), dp(4), dp(20), dp(4));
         coverPage = coverColumn;
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        int coverSize = Math.min((int) (screenW * 0.85f), (int) (screenH * 0.46f));
+        // 标题已移左上角，唱片略收一号给 5/7 行歌词留纵向空间，整盘完整不裁切
+        int coverSize = Math.min((int) (screenW * 0.80f), (int) (screenH * 0.385f));
+        // wrap 比唱片大一圈：投影/唱针/光泽全部收在 wrap 内，下方边界不被父容器裁掉
+        int wrapW = coverSize + dp(28);
+        int wrapH = coverSize + dp(34);
         FrameLayout vinylWrap = new FrameLayout(this);
-        // 盘下投影
+        vinylWrapView = vinylWrap;
+        baseCoverSize = coverSize;
+        vinylWrap.setClipChildren(false);
+        vinylWrap.setClipToPadding(false);
+        // 盘下柔和投影：两层椭圆（大而淡+小而深）叠出自然落影，不用硬边单层
+        View vinylShadowFar = new View(this);
+        vinylShadowFarView = vinylShadowFar;
+        GradientDrawable shadowFarBg = new GradientDrawable();
+        shadowFarBg.setShape(GradientDrawable.OVAL);
+        shadowFarBg.setColor(0x1A000000);
+        vinylShadowFar.setBackground(shadowFarBg);
+        FrameLayout.LayoutParams shadowFarLp = new FrameLayout.LayoutParams(
+                (int) (coverSize * 0.96f), (int) (coverSize * 0.96f));
+        shadowFarLp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        shadowFarLp.topMargin = dp(20);
+        vinylWrap.addView(vinylShadowFar, shadowFarLp);
         View vinylShadow = new View(this);
+        vinylShadowView = vinylShadow;
         GradientDrawable shadowBg = new GradientDrawable();
         shadowBg.setShape(GradientDrawable.OVAL);
-        shadowBg.setColor(0x40000000);
+        shadowBg.setColor(0x2E000000);
         vinylShadow.setBackground(shadowBg);
-        vinylShadow.setTranslationY(dp(10));
-        vinylShadow.setScaleX(0.97f);
-        vinylShadow.setScaleY(0.97f);
-        FrameLayout.LayoutParams shadowLp = new FrameLayout.LayoutParams(coverSize, coverSize);
-        shadowLp.gravity = Gravity.CENTER;
+        FrameLayout.LayoutParams shadowLp = new FrameLayout.LayoutParams(
+                (int) (coverSize * 0.92f), (int) (coverSize * 0.92f));
+        shadowLp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        shadowLp.topMargin = dp(16);
         vinylWrap.addView(vinylShadow, shadowLp);
         // 旋转层：唱片盘面 + 中心封面圆图（一起转，同速同角）。
         // 硬件层缓存整盘绘制，逐帧只做 GPU 旋转变换，不重绘沟槽/封面，保丝滑。
         vinylDisc = new FrameLayout(this);
         vinylDisc.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        vinylDisc.setClipChildren(false);
         vinylDisc.addView(new VinylDiscView(this), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        // 封面填满中心圆（与金环同径，无白边、无中心窟窿，裁切放大饱满）
+        // 封面填满中心圆（无白边、无中心窟窿，裁切放大饱满）
         int labelSize = (int) (coverSize * 0.47f);
         cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         FrameLayout.LayoutParams coverImgLp = new FrameLayout.LayoutParams(labelSize, labelSize);
         coverImgLp.gravity = Gravity.CENTER;
         vinylDisc.addView(cover, coverImgLp);
+        // 封面与盘面过渡：细白描边+外侧一圈柔和暗环收口（去金边，质感靠明暗不靠颜色）
         View labelRing = new View(this);
+        labelRingView = labelRing;
         GradientDrawable ringBg = new GradientDrawable();
         ringBg.setShape(GradientDrawable.OVAL);
         ringBg.setColor(Color.TRANSPARENT);
-        ringBg.setStroke(Math.max(2, dp(2)), Color.rgb(198, 164, 92));
+        ringBg.setStroke(Math.max(1, dp(1)), 0x40FFFFFF);
         labelRing.setBackground(ringBg);
         FrameLayout.LayoutParams ringLp = new FrameLayout.LayoutParams(labelSize, labelSize);
         ringLp.gravity = Gravity.CENTER;
         vinylDisc.addView(labelRing, ringLp);
+        View labelOuterRing = new View(this);
+        labelOuterRingView = labelOuterRing;
+        GradientDrawable outerRingBg = new GradientDrawable();
+        outerRingBg.setShape(GradientDrawable.OVAL);
+        outerRingBg.setColor(Color.TRANSPARENT);
+        outerRingBg.setStroke(Math.max(2, dp(2)), 0x33000000);
+        labelOuterRing.setBackground(outerRingBg);
+        int outerRingSize = labelSize + dp(4);
+        FrameLayout.LayoutParams outerRingLp = new FrameLayout.LayoutParams(outerRingSize, outerRingSize);
+        outerRingLp.gravity = Gravity.CENTER;
+        vinylDisc.addView(labelOuterRing, outerRingLp);
         FrameLayout.LayoutParams discLp = new FrameLayout.LayoutParams(coverSize, coverSize);
-        discLp.gravity = Gravity.CENTER;
+        discLp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        discLp.topMargin = dp(8);
         vinylWrap.addView(vinylDisc, discLp);
         // 光泽层不随盘转（光源固定），唱针层在右上
         FrameLayout.LayoutParams glossLp = new FrameLayout.LayoutParams(coverSize, coverSize);
-        glossLp.gravity = Gravity.CENTER;
-        vinylWrap.addView(new VinylGlossView(this), glossLp);
+        glossLp.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
+        glossLp.topMargin = dp(8);
+        VinylGlossView glossView = new VinylGlossView(this);
+        vinylGlossView = glossView;
+        glossView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        vinylWrap.addView(glossView, glossLp);
         int tonearmSize = (int) (coverSize * 0.40f);
         tonearmView = new TonearmView(this);
         tonearmView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         tonearmView.setRotation(-30f);
         FrameLayout.LayoutParams tonearmLp = new FrameLayout.LayoutParams(tonearmSize, tonearmSize);
         tonearmLp.gravity = Gravity.TOP | Gravity.END;
-        tonearmLp.topMargin = (int) (coverSize * 0.015f);
-        tonearmLp.rightMargin = (int) (coverSize * 0.015f);
+        tonearmLp.topMargin = dp(2);
+        tonearmLp.rightMargin = dp(2);
         vinylWrap.addView(tonearmView, tonearmLp);
-        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(coverSize, coverSize);
+        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(wrapW, wrapH);
         coverLp.gravity = Gravity.CENTER_HORIZONTAL;
         coverColumn.addView(vinylWrap, coverLp);
-        // 歌名大字居中 + 歌手灰字（老楚黑胶页）
-        nameView = new TextView(this);
-        nameView.setTextSize(26);
-        nameView.setTypeface(Typeface.DEFAULT_BOLD);
-        nameView.setTextColor(fgMain());
-        applyFontShadow(nameView);
-        nameView.setGravity(Gravity.CENTER);
-        nameView.setSingleLine(true);
-        nameView.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+        // 歌词行（1/3/5/7 可调）：当前行居中红色，上下行渐隐
+        LinearLayout lyricBox = new LinearLayout(this);
+        lyricBox.setOrientation(LinearLayout.VERTICAL);
+        lyricBox.setGravity(Gravity.CENTER);
+        lyricLineViews.clear();
+        for (int i = 0; i < 7; i++) {
+            TextView line = lyricLineView();
+            lyricLineViews.add(line);
+            lyricBox.addView(line, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        LinearLayout.LayoutParams lyricBoxLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nameLp.topMargin = dp(18);
-        coverColumn.addView(nameView, nameLp);
-        singerView = new TextView(this);
-        singerView.setTextSize(16);
-        singerView.setTextColor(fgSub());
-        applyFontShadow(singerView);
-        singerView.setGravity(Gravity.CENTER);
-        singerView.setSingleLine(true);
-        singerView.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams singerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        singerLp.topMargin = dp(4);
-        coverColumn.addView(singerView, singerLp);
-        // 三行歌词：上一行灰 / 当前行红色大字 / 下一行灰，居中
-        lyricPrevView = threeLineLyricView(15, fgSub(), false);
-        lyricCurrentView = threeLineLyricView(20, ACCENT, true);
-        lyricNextView = threeLineLyricView(15, fgSub(), false);
-        LinearLayout.LayoutParams lpPrev = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lpPrev.topMargin = dp(14);
-        coverColumn.addView(lyricPrevView, lpPrev);
-        coverColumn.addView(lyricCurrentView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        coverColumn.addView(lyricNextView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        lyricBoxLp.topMargin = dp(10);
+        coverColumn.addView(lyricBox, lyricBoxLp);
+        applyLyricLineCount();
         pager.addView(coverPage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -715,34 +752,130 @@ public class LxPlayActivity extends AppCompatActivity {
         return pager;
     }
 
-    private TextView threeLineLyricView(int sizeSp, int color, boolean bold) {
+    /** 标题块：顶栏下方左对齐（歌名大字单行省略 + 歌手·专辑灰字），与底栏左右边距对齐。 */
+    private View buildTitleBlock() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(2), dp(20), dp(6));
+        nameView = new TextView(this);
+        nameView.setTextSize(24);
+        nameView.setTypeface(Typeface.DEFAULT_BOLD);
+        nameView.setTextColor(fgMain());
+        applyFontShadow(nameView);
+        nameView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(TextUtils.TruncateAt.END);
+        nameView.setIncludeFontPadding(false);
+        box.addView(nameView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        singerView = new TextView(this);
+        singerView.setTextSize(14);
+        singerView.setTextColor(fgSub());
+        applyFontShadow(singerView);
+        singerView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        singerView.setSingleLine(true);
+        singerView.setEllipsize(TextUtils.TruncateAt.END);
+        singerView.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams singerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        singerLp.topMargin = dp(5);
+        box.addView(singerView, singerLp);
+        return box;
+    }
+
+    private TextView lyricLineView() {
         TextView view = new TextView(this);
-        view.setTextSize(sizeSp);
-        view.setTextColor(color);
-        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
-        applyFontShadow(view);
         view.setGravity(Gravity.CENTER);
         view.setSingleLine(true);
         view.setEllipsize(TextUtils.TruncateAt.END);
-        view.setPadding(dp(8), dp(2), dp(8), dp(2));
+        view.setIncludeFontPadding(false);
+        view.setPadding(dp(12), dp(3), dp(12), dp(3));
         return view;
     }
 
-    /** 三行歌词随当前行滚动：无上一/下一行时留空占位不跳动。 */
-    private void refreshThreeLineLyric() {
-        if (lyricPrevView == null) return;
-        int idx = currentLyricIndex;
-        lyricPrevView.setText(idx > 0 && idx - 1 < lyricLines.size()
-                ? lyricLines.get(idx - 1).text : " ");
-        if (idx >= 0 && idx < lyricLines.size()) {
-            lyricCurrentView.setText(lyricLines.get(idx).text);
-        } else if (!lyricLines.isEmpty()) {
-            lyricCurrentView.setText(lyricLines.get(0).text);
-        } else {
-            lyricCurrentView.setText(" ");
+    /** 读取并应用歌词行数设置：只显示中间 N 行，字号/透明度按距当前行渐隐。 */
+    private void applyLyricLineCount() {
+        if (store != null) {
+            int saved = store.getSettingInt(KEY_LYRIC_LINES, 3);
+            lyricLineCount = (saved == 1 || saved == 5 || saved == 7) ? saved : 3;
         }
-        lyricNextView.setText(idx >= 0 && idx + 1 < lyricLines.size()
-                ? lyricLines.get(idx + 1).text : " ");
+        int half = lyricLineCount / 2;
+        for (int i = 0; i < lyricLineViews.size(); i++) {
+            TextView view = lyricLineViews.get(i);
+            int offset = i - 3;
+            boolean visible = Math.abs(offset) <= half;
+            view.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (!visible) continue;
+            int dist = Math.abs(offset);
+            if (offset == 0) {
+                view.setTextSize(lyricLineCount >= 7 ? 19 : 20);
+                view.setTypeface(Typeface.DEFAULT_BOLD);
+                view.setTextColor(ACCENT);
+                view.setAlpha(1f);
+            } else {
+                view.setTextSize(lyricLineCount >= 7 ? 14 : 15);
+                view.setTypeface(Typeface.DEFAULT);
+                view.setTextColor(fgSub());
+                view.setAlpha(dist == 1 ? 0.85f : dist == 2 ? 0.55f : 0.32f);
+            }
+            applyFontShadow(view);
+        }
+        resizeVinylForLyricLines();
+        refreshLyricLines();
+    }
+
+    /** 歌词行数越多唱片越收：1 行放大、3 行基准、5/7 行缩小，整页完整不溢出。 */
+    private void resizeVinylForLyricLines() {
+        if (vinylWrapView == null || vinylDisc == null || baseCoverSize <= 0) return;
+        float scale = lyricLineCount <= 1 ? 1.05f
+                : lyricLineCount >= 7 ? 0.74f
+                : lyricLineCount >= 5 ? 0.87f : 1f;
+        int size = (int) (baseCoverSize * scale);
+        int label = (int) (size * 0.47f);
+        setSize(vinylWrapView, size + dp(28), size + dp(34));
+        setSize(vinylShadowFarView, (int) (size * 0.96f), (int) (size * 0.96f));
+        setTopMargin(vinylShadowFarView, dp(20));
+        setSize(vinylShadowView, (int) (size * 0.92f), (int) (size * 0.92f));
+        setTopMargin(vinylShadowView, dp(16));
+        setSize(vinylDisc, size, size);
+        setTopMargin(vinylDisc, dp(8));
+        setSize(cover, label, label);
+        setSize(labelRingView, label, label);
+        setSize(labelOuterRingView, label + dp(4), label + dp(4));
+        setSize(vinylGlossView, size, size);
+        setTopMargin(vinylGlossView, dp(8));
+        setSize(tonearmView, (int) (size * 0.40f), (int) (size * 0.40f));
+    }
+
+    private void setSize(View view, int width, int height) {
+        if (view == null) return;
+        ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (lp == null) return;
+        if (lp.width != width || lp.height != height) {
+            lp.width = width;
+            lp.height = height;
+            view.setLayoutParams(lp);
+        }
+    }
+
+    private void setTopMargin(View view, int margin) {
+        if (view == null) return;
+        ViewGroup.LayoutParams lp = view.getLayoutParams();
+        if (lp instanceof ViewGroup.MarginLayoutParams) {
+            ((ViewGroup.MarginLayoutParams) lp).topMargin = margin;
+        }
+    }
+
+    /** 歌词行随当前行滚动：无对应行时留空占位不跳动。 */
+    private void refreshLyricLines() {
+        if (lyricLineViews.isEmpty()) return;
+        int idx = currentLyricIndex;
+        if (idx < 0 && !lyricLines.isEmpty()) idx = 0;
+        for (int i = 0; i < lyricLineViews.size(); i++) {
+            int lineIdx = idx + (i - 3);
+            lyricLineViews.get(i).setText(lineIdx >= 0 && lineIdx < lyricLines.size()
+                    ? lyricLines.get(lineIdx).text : " ");
+        }
     }
 
     private View dotView(boolean active) {
@@ -768,22 +901,59 @@ public class LxPlayActivity extends AppCompatActivity {
         }
     }
 
-    /** 官方 Player：paddingH 15 / top 5 / bottom 15；PlayInfo + ControlBtn + MoreBtn。 */
+    /** 进度轨：4dp 圆角收尾，底轨淡红、进度实红，0 进度时左端也是圆头不露毛边。 */
+    private Drawable buildSeekTrack() {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0x2BEE2A44);
+        bg.setCornerRadius(dp(2));
+        bg.setSize(0, dp(4));
+        GradientDrawable progress = new GradientDrawable();
+        progress.setColor(ACCENT);
+        progress.setCornerRadius(dp(2));
+        progress.setSize(0, dp(4));
+        ClipDrawable clip = new ClipDrawable(progress, Gravity.START, ClipDrawable.HORIZONTAL);
+        LayerDrawable layer = new LayerDrawable(new Drawable[]{bg, clip});
+        layer.setId(0, android.R.id.background);
+        layer.setId(1, android.R.id.progress);
+        return layer;
+    }
+
+    /** 进度红点：红心+细白边+外圈柔和投影感描边，圆润不毛糙。 */
+    private Drawable buildSeekThumb() {
+        GradientDrawable outer = new GradientDrawable();
+        outer.setShape(GradientDrawable.OVAL);
+        outer.setColor(0x1A000000);
+        outer.setSize(dp(18), dp(18));
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(Color.WHITE);
+        ring.setSize(dp(16), dp(16));
+        GradientDrawable core = new GradientDrawable();
+        core.setShape(GradientDrawable.OVAL);
+        core.setColor(ACCENT);
+        core.setSize(dp(12), dp(12));
+        LayerDrawable layer = new LayerDrawable(new Drawable[]{outer, ring, core});
+        layer.setLayerInset(0, 0, 0, 0, 0);
+        layer.setLayerInset(1, dp(1), dp(1), dp(1), dp(1));
+        layer.setLayerInset(2, dp(3), dp(3), dp(3), dp(3));
+        return layer;
+    }
+
+    /** 底部播放区：进度条 + 时间行 + 控制行 + 底行三按钮，左右边距与标题对齐。 */
     private View buildPlayer() {
         LinearLayout playerBox = new LinearLayout(this);
         playerBox.setOrientation(LinearLayout.VERTICAL);
-        playerBox.setPadding(dp(15), dp(5), dp(15), dp(15));
+        playerBox.setPadding(dp(20), dp(4), dp(20), dp(14));
+        playerBox.setClipChildren(false);
+        playerBox.setClipToPadding(false);
 
         seekBar = new SeekBar(this);
         seekBar.setMax(1000);
-        seekBar.setPadding(dp(2), dp(10), dp(2), dp(6));
-        seekBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
-seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
-        GradientDrawable thumb = new GradientDrawable();
-        thumb.setShape(GradientDrawable.OVAL);
-        thumb.setColor(ACCENT);
-        thumb.setSize(dp(12), dp(12));
-        seekBar.setThumb(thumb);
+        // 左右各留一个 thumb 半径，0:00/满格时红点完整不露毛边
+        seekBar.setPadding(dp(9), dp(12), dp(9), dp(8));
+        seekBar.setProgressDrawable(buildSeekTrack());
+        seekBar.setThumb(buildSeekThumb());
+        seekBar.setThumbOffset(dp(8));
         seekBar.setSplitTrack(false);
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -823,7 +993,7 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         statusView.setGravity(Gravity.CENTER);
         statusView.setSingleLine(true);
         statusView.setEllipsize(TextUtils.TruncateAt.END);
-        statusView.setPadding(dp(10), 0, dp(10), 0);
+        statusView.setPadding(dp(12), 0, dp(12), 0);
         info.addView(statusView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         durationView = timeView("0:00");
         info.addView(durationView);
@@ -834,7 +1004,9 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER_VERTICAL);
-        controls.setPadding(0, dp(12), 0, dp(8));
+        controls.setPadding(0, dp(14), 0, dp(10));
+        controls.setClipChildren(false);
+        controls.setClipToPadding(false);
         modeIndex = player.mode();
         modeTextView = new TextView(this);
         modeTextView.setText(MODE_SHORT[modeIndex]);
@@ -845,18 +1017,18 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         modeTextView.setClickable(true);
         modeTextView.setContentDescription("播放模式");
         modeTextView.setOnClickListener(v -> cycleMode());
-        controls.addView(controlCell(modeTextView, 56, 56),
-                new LinearLayout.LayoutParams(0, dp(80), 1));
-        IconView prev = iconButton("prev", Color.rgb(38, 38, 38), 26, "上一首", v -> {
+        controls.addView(controlCell(modeTextView, 52, 52),
+                new LinearLayout.LayoutParams(0, dp(76), 1));
+        IconView prev = iconButton("prev", Color.rgb(38, 38, 38), 24, "上一首", v -> {
             try {
                 player.prev();
             } catch (Exception e) {
                 toast("上一首失败");
             }
         });
-        controls.addView(controlCell(greyControl(prev, 58), 58, 58),
-                new LinearLayout.LayoutParams(0, dp(80), 1));
-        playIcon = iconButton("play", Color.WHITE, 36, "播放/暂停", v -> {
+        controls.addView(controlCell(greyControl(prev, 52), 52, 52),
+                new LinearLayout.LayoutParams(0, dp(76), 1));
+        playIcon = iconButton("play", Color.WHITE, 32, "播放/暂停", v -> {
             try {
                 player.toggle();
             } catch (Exception e) {
@@ -864,27 +1036,28 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
             }
             updatePlayButton(player.isPlaying());
         });
-        // 中间播放键格子略宽（1.3 权重），78dp 大圆不被格子裁边，其余四格等分
-        controls.addView(controlCell(redControl(playIcon, 78), 78, 78),
-                new LinearLayout.LayoutParams(0, dp(80), 1.3f));
-        IconView next = iconButton("next", Color.rgb(38, 38, 38), 26, "下一首", v -> {
+        // 五格严格等分保对称：播放键 68dp 居中稍大，阴影完整不被格子裁边
+        controls.addView(controlCell(redControl(playIcon, 68), 68, 68),
+                new LinearLayout.LayoutParams(0, dp(76), 1));
+        IconView next = iconButton("next", Color.rgb(38, 38, 38), 24, "下一首", v -> {
             try {
                 player.next();
             } catch (Exception e) {
                 toast("下一首失败");
             }
         });
-        controls.addView(controlCell(greyControl(next, 58), 58, 58),
-                new LinearLayout.LayoutParams(0, dp(80), 1));
-        IconView queueBtn = iconButton("queue", fgMain(), 26, "播放列表", v -> showQueueSheet());
-        controls.addView(controlCell(queueBtn, 56, 56),
-                new LinearLayout.LayoutParams(0, dp(80), 1));
+        controls.addView(controlCell(greyControl(next, 52), 52, 52),
+                new LinearLayout.LayoutParams(0, dp(76), 1));
+        IconView queueBtn = iconButton("queue", fgMain(), 24, "播放列表", v -> showQueueSheet());
+        controls.addView(controlCell(queueBtn, 52, 52),
+                new LinearLayout.LayoutParams(0, dp(76), 1));
         playerBox.addView(controls);
 
         // 底行三按钮：音质 / 睡眠 / 收藏（均衡器不要；桌面歌词/加歌单/评论在 ⋯ 菜单）
         LinearLayout pills = new LinearLayout(this);
         pills.setOrientation(LinearLayout.HORIZONTAL);
-        pills.setPadding(dp(2), dp(6), dp(2), dp(2));
+        pills.setPadding(0, dp(8), 0, 0);
+        pills.setClipChildren(false);
         qualityPillView = pillButton("音质", v -> showQualitySheet());
         sleepPillView = pillButton("睡眠", v -> showTimerSheet());
         favoritePillView = pillButton("收藏", v -> showFavoriteSheet());
@@ -901,6 +1074,8 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
     /** 控制行等分格子：内容固定尺寸居中，格子权重平分行宽。 */
     private View controlCell(View child, int widthDp, int heightDp) {
         FrameLayout cell = new FrameLayout(this);
+        cell.setClipChildren(false);
+        cell.setClipToPadding(false);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(dp(widthDp), dp(heightDp));
         lp.gravity = Gravity.CENTER;
         cell.addView(child, lp);
@@ -945,27 +1120,48 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         return wrap;
     }
 
-    /** 上一曲/下一曲：浅灰圆底深色图标。 */
+    /** 上一曲/下一曲：浅灰圆底深色图标，细描边+轻投影，两侧等大对称。 */
     private View greyControl(IconView icon, int sizeDp) {
         FrameLayout wrap = new FrameLayout(this);
+        wrap.setClipChildren(false);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0xFFE9EAEC);
+        bg.setColor(0xF2FFFFFF);
+        bg.setStroke(Math.max(1, dp(1)), 0x14000000);
         wrap.setBackground(bg);
+        wrap.setElevation(dp(2));
+        if (Build.VERSION.SDK_INT >= 21) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            mask.setColor(Color.WHITE);
+            icon.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(0x1A000000), null, mask));
+        }
         wrap.addView(icon, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         wrap.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
         return wrap;
     }
 
-    /** 播放/暂停：大红圆白图标（老楚图）。 */
+    /** 播放/暂停：大红圆白图标（老楚图），径向渐变+柔和投影，下方不露边。 */
     private View redControl(IconView icon, int sizeDp) {
         FrameLayout wrap = new FrameLayout(this);
+        wrap.setClipChildren(false);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(ACCENT);
+        bg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        bg.setGradientRadius(dp(sizeDp) * 0.72f);
+        bg.setColors(new int[]{Color.rgb(244, 63, 88), ACCENT, Color.rgb(214, 24, 52)});
+        bg.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
         wrap.setBackground(bg);
-        wrap.setElevation(dp(6));
+        wrap.setElevation(dp(5));
+        if (Build.VERSION.SDK_INT >= 21) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            mask.setColor(Color.WHITE);
+            icon.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(0x33FFFFFF), null, mask));
+        }
         wrap.addView(icon, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         wrap.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
@@ -973,7 +1169,7 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
     }
 
     private LinearLayout.LayoutParams pillLp(int leftMargin) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
         lp.leftMargin = leftMargin;
         return lp;
     }
@@ -985,9 +1181,11 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         view.setTextColor(Color.rgb(38, 38, 38));
         view.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xE6E9EAEC);
-        bg.setCornerRadius(dp(12));
+        bg.setColor(0x99FFFFFF);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(Math.max(1, dp(1)), 0x14000000);
         view.setBackground(bg);
+        view.setElevation(dp(1));
         view.setClickable(true);
         view.setOnClickListener(click);
         return view;
@@ -2164,6 +2362,38 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
             alignRow.addView(chip, chipLp);
         }
         list.addView(alignRow);
+
+        TextView lyricLinesTitle = new TextView(this);
+        lyricLinesTitle.setText("播放页歌词行数");
+        lyricLinesTitle.setTextSize(15);
+        lyricLinesTitle.setTextColor(LxActivity.TEXT_MAIN);
+        lyricLinesTitle.setPadding(0, dp(16), 0, dp(6));
+        list.addView(lyricLinesTitle);
+        LinearLayout lyricLinesRow = new LinearLayout(this);
+        lyricLinesRow.setOrientation(LinearLayout.HORIZONTAL);
+        int[] lineOptions = {1, 3, 5, 7};
+        for (int option : lineOptions) {
+            final int lines = option;
+            TextView chip = new TextView(this);
+            chip.setText(lines + " 行");
+            chip.setTextSize(14);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(16), dp(8), dp(16), dp(8));
+            boolean selected = lines == lyricLineCount;
+            chip.setTextColor(selected ? Color.WHITE : LxActivity.TEXT_MAIN);
+            chip.setBackground(rounded(selected ? LxActivity.PRIMARY : LxActivity.CHIP_BG, dp(16)));
+            chip.setOnClickListener(v -> {
+                store.putSetting(KEY_LYRIC_LINES, (long) lines);
+                applyLyricLineCount();
+                dismissSheet();
+                showSettingSheet();
+            });
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            chipLp.rightMargin = dp(10);
+            lyricLinesRow.addView(chip, chipLp);
+        }
+        list.addView(lyricLinesRow);
         showSheet("播放页设置", list);
     }
 
@@ -2540,7 +2770,7 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         currentLyricIndex = -1;
         lyricAdapter.notifyDataSetChanged();
         lyricList.setSelection(0);
-        refreshThreeLineLyric();
+        refreshLyricLines();
     }
 
     private String lyricSettingSignature() {
@@ -2585,7 +2815,7 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         currentLyricIndex = -1;
         lyricAdapter.notifyDataSetChanged();
         lyricList.setSelection(0);
-        refreshThreeLineLyric();
+        refreshLyricLines();
     }
 
     /** 副歌词（翻译/罗马音）按时间戳建表；同时间戳多行用换行拼。 */
@@ -3088,7 +3318,7 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         if (index == currentLyricIndex) return;
         currentLyricIndex = index;
         lyricAdapter.notifyDataSetChanged();
-        refreshThreeLineLyric();
+        refreshLyricLines();
         // 官方：当前行滚到列表 42% 处；手动拖动期间暂停自动滚动
         if (index >= 0 && lyricPage && !lyricScrollPaused) scrollLyricTo(index);
     }
@@ -3174,7 +3404,11 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
         }
     }
 
-    /** 唱片盘面：黑色盘体+同心纹理圆环+曲目分隔带+外缘高光（随 vinylDisc 旋转）。 */
+    /**
+     * 唱片盘面（changes15 专业重绘，去金边）：深黑径向渐变盘体、细密沟槽环、
+     * 曲目分隔带、外缘细描边+内侧高光。质感靠明暗层次，不靠彩色边框。
+     * 随 vinylDisc 旋转，硬件层缓存整盘只画一次。
+     */
     static class VinylDiscView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -3190,38 +3424,59 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
             float radius = Math.min(cx, cy);
             if (radius <= 0) return;
             float density = getResources().getDisplayMetrics().density;
-            // 盘体
+            // 盘体：中心略亮、边缘沉黑的径向渐变，避免一块死黑
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.rgb(16, 16, 16));
+            paint.setShader(new RadialGradient(cx, cy, radius,
+                    new int[]{Color.rgb(38, 38, 42), Color.rgb(22, 22, 25),
+                            Color.rgb(12, 12, 14), Color.rgb(8, 8, 10)},
+                    new float[]{0f, 0.45f, 0.82f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, radius, paint);
-            // 纹理圆环（封面标签外侧的沟槽区，明暗交替）
+            paint.setShader(null);
+            // 标签区底（封面圆之下）：比沟槽区略亮，封面边缘过渡不生硬
+            paint.setColor(Color.rgb(30, 30, 33));
+            canvas.drawCircle(cx, cy, radius * 0.485f, paint);
+            // 细密沟槽环：封面外侧到盘缘，明暗交替、越靠外越淡
             paint.setStyle(Paint.Style.STROKE);
-            for (int i = 0; i < 22; i++) {
-                float r = radius * (0.615f + i * 0.0165f);
-                if (r > radius * 0.985f) break;
-                paint.setStrokeWidth(Math.max(1f, density * 0.7f));
-                paint.setColor(i % 2 == 0 ? 0x2EFFFFFF : 0xFF000000);
+            int grooves = 46;
+            for (int i = 0; i < grooves; i++) {
+                float t = i / (float) (grooves - 1);
+                float r = radius * (0.505f + t * 0.465f);
+                paint.setStrokeWidth(Math.max(0.8f, density * 0.55f));
+                int alpha = (int) (26 - t * 10);
+                paint.setColor(i % 2 == 0
+                        ? Color.argb(alpha, 255, 255, 255)
+                        : Color.argb(70, 0, 0, 0));
                 canvas.drawCircle(cx, cy, r, paint);
             }
-            // 曲目分隔带（几道更宽的暗环，像真唱片分曲）
-            paint.setColor(0x66000000);
-            paint.setStrokeWidth(density * 3f);
-            canvas.drawCircle(cx, cy, radius * 0.72f, paint);
-            canvas.drawCircle(cx, cy, radius * 0.84f, paint);
-            canvas.drawCircle(cx, cy, radius * 0.93f, paint);
-            // 外缘金边+顶部高光（老楚黑胶金边）
-            paint.setColor(Color.rgb(198, 164, 92));
-            paint.setStrokeWidth(Math.max(1.5f, density * 1.2f));
+            // 曲目分隔带：几道宽而暗的环，像真唱片分曲留白
+            paint.setStrokeCap(Paint.Cap.BUTT);
+            float[] bands = {0.63f, 0.74f, 0.85f, 0.93f};
+            for (float band : bands) {
+                paint.setColor(0x59000000);
+                paint.setStrokeWidth(density * 4.5f);
+                canvas.drawCircle(cx, cy, radius * band, paint);
+                paint.setColor(0x14FFFFFF);
+                paint.setStrokeWidth(Math.max(0.8f, density * 0.6f));
+                canvas.drawCircle(cx, cy, radius * band + density * 2.6f, paint);
+            }
+            // 外缘：细描边收口（无金边）+ 内侧一圈极淡高光，圆盘边界规范完整
+            paint.setColor(0xFF2E2E33);
+            paint.setStrokeWidth(Math.max(1.2f, density * 1.1f));
             canvas.drawCircle(cx, cy, radius - paint.getStrokeWidth() / 2f, paint);
-            paint.setColor(0x59FFFFFF);
+            paint.setColor(0x2EFFFFFF);
+            paint.setStrokeWidth(Math.max(0.8f, density * 0.7f));
+            canvas.drawCircle(cx, cy, radius - density * 2.2f, paint);
+            // 顶部受光弧：固定在盘面坐标系里随盘转的微光（光泽层另有固定光源）
+            paint.setColor(0x1FFFFFFF);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            RectF rim = new RectF(cx - radius * 0.97f, cy - radius * 0.97f,
-                    cx + radius * 0.97f, cy + radius * 0.97f);
-            canvas.drawArc(rim, -150, 70, false, paint);
+            paint.setStrokeWidth(density * 1.4f);
+            RectF rim = new RectF(cx - radius * 0.965f, cy - radius * 0.965f,
+                    cx + radius * 0.965f, cy + radius * 0.965f);
+            canvas.drawArc(rim, -155, 64, false, paint);
         }
     }
 
-    /** 盘面光泽（不随盘转，光源固定）：两道斜向柔光弧。 */
+    /** 盘面光泽（不随盘转，光源固定）：两道宽而极淡的柔光弧，软件层绘制保柔和。 */
     static class VinylGlossView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -3239,24 +3494,28 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
             if (radius <= 0) return;
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setColor(0x14FFFFFF);
-            paint.setStrokeWidth(radius * 0.07f);
-            RectF outer = new RectF(cx - radius * 0.82f, cy - radius * 0.82f,
-                    cx + radius * 0.82f, cy + radius * 0.82f);
-            canvas.drawArc(outer, -165, 62, false, paint);
-            canvas.drawArc(outer, 15, 62, false, paint);
-            paint.setColor(0x0DFFFFFF);
-            paint.setStrokeWidth(radius * 0.05f);
-            RectF inner = new RectF(cx - radius * 0.68f, cy - radius * 0.68f,
-                    cx + radius * 0.68f, cy + radius * 0.68f);
-            canvas.drawArc(inner, -150, 50, false, paint);
-            canvas.drawArc(inner, 30, 50, false, paint);
+            // 主柔光：左上到右下对角两弧，多层叠加由宽淡到窄亮
+            float[][] layers = {
+                    {0.80f, 0.16f, 0x0AFFFFFF},
+                    {0.80f, 0.10f, 0x12FFFFFF},
+                    {0.80f, 0.05f, 0x1AFFFFFF},
+                    {0.64f, 0.12f, 0x08FFFFFF},
+                    {0.64f, 0.06f, 0x12FFFFFF},
+            };
+            for (float[] layer : layers) {
+                float r = radius * layer[0];
+                paint.setStrokeWidth(radius * layer[1]);
+                paint.setColor((int) layer[2]);
+                RectF arc = new RectF(cx - r, cy - r, cx + r, cy + r);
+                canvas.drawArc(arc, -168, 58, false, paint);
+                canvas.drawArc(arc, 12, 58, false, paint);
+            }
         }
     }
 
     /**
-     * 唱针：右上转轴底座+金属臂+唱头。整 View 以转轴为 pivot 旋转，
-     * 播放 0° 针尖落在沟槽区，暂停 -24° 抬起移出盘面。
+     * 唱针（changes15 精致版）：分层转轴底座+圆柱配重+渐细金属臂+唱头/针尖。
+     * 整 View 以转轴为 pivot 旋转，播放 0° 针尖落在沟槽区，暂停 -30° 抬起。
      */
     static class TonearmView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -3284,52 +3543,101 @@ seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33EE2A44));
             float needleX = w * 0.46f;
             float needleY = h * 0.56f;
             float density = getResources().getDisplayMetrics().density;
-            // 配重（转轴另一侧短臂+圆锤）
+            float dx = needleX - pivotX;
+            float dy = needleY - pivotY;
+            float len = (float) Math.hypot(dx, dy);
+            float ux = dx / len;
+            float uy = dy / len;
+
+            // 落影：整臂先以半透明黑偏移画一遍，唱针像浮在盘面上方
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setColor(Color.rgb(120, 120, 120));
+            paint.setColor(0x40000000);
+            paint.setStrokeWidth(Math.max(3.5f, density * 3.5f));
+            canvas.drawLine(pivotX + density * 1.2f, pivotY + density * 2.2f,
+                    needleX + density * 1.2f, needleY + density * 2.2f, paint);
+
+            // 配重：转轴另一侧短臂+圆柱锤（分段明暗像金属圆柱）
+            float weightX = pivotX - ux * len * 0.30f;
+            float weightY = pivotY - uy * len * 0.30f;
+            paint.setColor(Color.rgb(105, 105, 110));
             paint.setStrokeWidth(Math.max(3f, density * 3f));
-            float weightX = pivotX + (pivotX - needleX) * 0.28f;
-            float weightY = pivotY + (pivotY - needleY) * 0.28f;
             canvas.drawLine(pivotX, pivotY, weightX, weightY, paint);
+            float weightR = w * 0.062f;
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.rgb(42, 42, 42));
-            canvas.drawCircle(weightX, weightY, w * 0.055f, paint);
+            paint.setColor(Color.rgb(34, 34, 37));
+            canvas.drawCircle(weightX, weightY, weightR, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setColor(Color.rgb(90, 90, 90));
-            paint.setStrokeWidth(Math.max(1.5f, density));
-            canvas.drawCircle(weightX, weightY, w * 0.055f, paint);
-            // 唱臂（带阴影的金属杆）
-            paint.setColor(0x55000000);
-            paint.setStrokeWidth(Math.max(4f, density * 4f));
-            canvas.drawLine(pivotX + density, pivotY + density * 1.5f,
-                    needleX + density, needleY + density * 1.5f, paint);
-            paint.setColor(Color.rgb(198, 198, 198));
-            paint.setStrokeWidth(Math.max(3f, density * 3f));
-            canvas.drawLine(pivotX, pivotY, needleX, needleY, paint);
-            // 唱头
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.rgb(30, 30, 30));
+            paint.setColor(Color.rgb(120, 120, 126));
+            paint.setStrokeWidth(Math.max(1.2f, density * 1.1f));
+            canvas.drawCircle(weightX, weightY, weightR, paint);
+            paint.setColor(0x66FFFFFF);
+            paint.setStrokeWidth(Math.max(1f, density * 0.9f));
+            RectF weightArc = new RectF(weightX - weightR * 0.82f, weightY - weightR * 0.82f,
+                    weightX + weightR * 0.82f, weightY + weightR * 0.82f);
+            canvas.drawArc(weightArc, -160, 90, false, paint);
+
+            // 唱臂：三段渐细金属杆（根部粗、针端细），上缘一道高光线
+            float[] segT = {0f, 0.45f, 0.8f, 1f};
+            float[] segW = {3.6f, 2.9f, 2.3f};
+            for (int i = 0; i < 3; i++) {
+                paint.setColor(Color.rgb(196, 198, 204));
+                paint.setStrokeWidth(Math.max(2.2f, density * segW[i]));
+                canvas.drawLine(pivotX + dx * segT[i], pivotY + dy * segT[i],
+                        pivotX + dx * segT[i + 1], pivotY + dy * segT[i + 1], paint);
+            }
+            paint.setColor(0xB3FFFFFF);
+            paint.setStrokeWidth(Math.max(1f, density * 0.9f));
+            float perpX = -uy * density * 0.9f;
+            float perpY = ux * density * 0.9f;
+            canvas.drawLine(pivotX + perpX, pivotY + perpY,
+                    needleX + perpX, needleY + perpY, paint);
+
+            // 唱头：沿臂向的圆角长方体+下探针杆+针尖亮点
+            float angle = (float) Math.toDegrees(Math.atan2(dy, dx));
             canvas.save();
             canvas.translate(needleX, needleY);
-            canvas.rotate(38f);
-            float headW = w * 0.16f;
-            float headH = h * 0.055f;
-            canvas.drawRoundRect(new RectF(-headW / 2f, -headH / 2f, headW / 2f, headH / 2f),
-                    headH / 2f, headH / 2f, paint);
-            canvas.restore();
-            paint.setColor(Color.rgb(230, 230, 230));
-            canvas.drawCircle(needleX, needleY, Math.max(2f, density * 2f), paint);
-            // 转轴底座
-            paint.setColor(Color.rgb(38, 38, 38));
-            canvas.drawCircle(pivotX, pivotY, w * 0.11f, paint);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setColor(Color.rgb(96, 96, 96));
-            paint.setStrokeWidth(Math.max(1.5f, density * 1.2f));
-            canvas.drawCircle(pivotX, pivotY, w * 0.11f, paint);
+            canvas.rotate(angle);
+            float headW = w * 0.17f;
+            float headH = h * 0.052f;
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.rgb(150, 150, 150));
-            canvas.drawCircle(pivotX, pivotY, w * 0.045f, paint);
+            paint.setColor(Color.rgb(26, 26, 29));
+            canvas.drawRoundRect(new RectF(-headW * 0.28f, -headH / 2f,
+                    headW * 0.72f, headH / 2f), headH * 0.42f, headH * 0.42f, paint);
+            paint.setColor(0x40FFFFFF);
+            canvas.drawRoundRect(new RectF(-headW * 0.28f, -headH / 2f,
+                    headW * 0.72f, -headH * 0.08f), headH * 0.42f, headH * 0.42f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(Color.rgb(150, 150, 156));
+            paint.setStrokeWidth(Math.max(1.4f, density * 1.3f));
+            canvas.drawLine(headW * 0.52f, headH * 0.3f, headW * 0.62f, headH * 0.95f, paint);
+            canvas.restore();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(240, 240, 244));
+            canvas.drawCircle(needleX + ux * w * 0.10f, needleY + uy * w * 0.10f + density * 1.6f,
+                    Math.max(1.8f, density * 1.7f), paint);
+
+            // 转轴底座：三层同心（外圈深色座+金属环+中心轴帽），比例像真唱机
+            paint.setColor(Color.rgb(30, 30, 33));
+            canvas.drawCircle(pivotX, pivotY, w * 0.115f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(Color.rgb(112, 112, 118));
+            paint.setStrokeWidth(Math.max(1.4f, density * 1.3f));
+            canvas.drawCircle(pivotX, pivotY, w * 0.115f, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(52, 52, 56));
+            canvas.drawCircle(pivotX, pivotY, w * 0.082f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(0x59FFFFFF);
+            paint.setStrokeWidth(Math.max(1f, density * 0.9f));
+            RectF baseArc = new RectF(pivotX - w * 0.082f, pivotY - w * 0.082f,
+                    pivotX + w * 0.082f, pivotY + w * 0.082f);
+            canvas.drawArc(baseArc, -170, 100, false, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(176, 178, 184));
+            canvas.drawCircle(pivotX, pivotY, w * 0.040f, paint);
+            paint.setColor(Color.rgb(84, 84, 90));
+            canvas.drawCircle(pivotX, pivotY, w * 0.018f, paint);
         }
     }
 
