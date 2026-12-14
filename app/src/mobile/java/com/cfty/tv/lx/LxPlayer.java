@@ -61,6 +61,8 @@ public class LxPlayer {
     private final Context context;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    /** setListener 注册的主监听（界面）；setListener(null) 只注销它，不影响 addListener 的服务监听。 */
+    private volatile Listener primaryListener;
     private final Random random = new Random();
     /** 随机模式的播放历史，prev 时回退。 */
     private final List<Integer> history = new ArrayList<>();
@@ -95,17 +97,25 @@ public class LxPlayer {
 
     // ---------- 监听 / 取链 ----------
 
-    /** 设置监听（可多个监听共存，界面与通知服务各注册各的；重复设置同一对象不重复添加）。 */
+    /**
+     * 设置主监听（界面用）：新主监听替换旧主监听；传 null 注销主监听。
+     * addListener 注册的监听（如通知服务）不受 setListener(null) 影响。
+     */
     public void setListener(Listener listener) {
+        Listener old = primaryListener;
+        if (old != null && old != listener) listeners.remove(old);
+        primaryListener = listener;
         if (listener != null && !listeners.contains(listener)) listeners.add(listener);
     }
 
     public void addListener(Listener listener) {
-        setListener(listener);
+        if (listener != null && !listeners.contains(listener)) listeners.add(listener);
     }
 
     public void removeListener(Listener listener) {
+        if (listener == null) return;
         listeners.remove(listener);
+        if (primaryListener == listener) primaryListener = null;
     }
 
     public void setUrlProvider(UrlProvider provider) {

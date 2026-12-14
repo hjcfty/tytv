@@ -1223,6 +1223,16 @@ public class LxApi {
         return first;
     }
 
+    /** 16 位十六进制转 long（溢出回绕，等价 Long.parseUnsignedLong(s,16)，兼容 minSdk 24）。 */
+    private static long parseHexLong(String data, int offset) {
+        long value = 0;
+        for (int i = 0; i < 16; i++) {
+            int digit = Character.digit(data.charAt(offset + i), 16);
+            value = (value << 4) | (digit & 0xFL);
+        }
+        return value;
+    }
+
     // 官方 mg/utils/mrc.js TEA 解密（64 位长整型版，Java long 溢出语义与官方 toLong 一致）
     private static String mrcDecrypt(String data) {
         if (data == null || data.length() < 32) return data == null ? "" : data;
@@ -1232,7 +1242,7 @@ public class LxApi {
         int len = data.length() / 16;
         long[] arr = new long[len];
         for (int i = 0; i < len; i++) {
-            arr[i] = Long.parseUnsignedLong(data.substring(i * 16, i * 16 + 16), 16);
+            arr[i] = parseHexLong(data, i * 16);
         }
         long delta = 2654435769L;
         if (len >= 1) {

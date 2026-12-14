@@ -329,7 +329,7 @@ public class LxActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 List<LxSong> result = LxApi.search(source, word, pageNo, PAGE_LIMIT);
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     if (pageNo == 1) searchSongs.clear();
                     if (result != null) searchSongs.addAll(result);
@@ -340,7 +340,7 @@ public class LxActivity extends AppCompatActivity {
                             ? View.VISIBLE : View.GONE);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     searchStatus.setText("搜索失败：" + msg(e));
                 });
@@ -385,7 +385,7 @@ public class LxActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 List<LxPlaylist> result = LxApi.songLists(source, pageNo);
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     playlistLoaded = true;
                     if (pageNo == 1) playlists.clear();
@@ -397,7 +397,7 @@ public class LxActivity extends AppCompatActivity {
                             ? View.VISIBLE : View.GONE);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     playlistStatus.setText("歌单加载失败：" + msg(e));
                 });
@@ -438,7 +438,7 @@ public class LxActivity extends AppCompatActivity {
         new Thread(() -> {
             try {
                 List<LxPlaylist> result = LxApi.boards(source);
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     boardLoaded = true;
                     boards.clear();
@@ -447,7 +447,7 @@ public class LxActivity extends AppCompatActivity {
                     boardStatus.setText("共 " + boards.size() + " 个榜单");
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     boardStatus.setText("排行榜加载失败：" + msg(e));
                 });
@@ -538,7 +538,7 @@ public class LxActivity extends AppCompatActivity {
                 List<LxSong> result = "board".equals(kind)
                         ? LxApi.boardDetail(source, id, pageNo)
                         : LxApi.songListDetail(source, id);
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     if (pageNo == 1) detailSongs.clear();
                     if (result != null) detailSongs.addAll(result);
@@ -550,7 +550,7 @@ public class LxActivity extends AppCompatActivity {
                             ? View.VISIBLE : View.GONE);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     detailStatus.setText("加载失败：" + msg(e));
                 });
@@ -795,12 +795,12 @@ public class LxActivity extends AppCompatActivity {
                 String name = parseScriptName(script);
                 if (name.isEmpty()) name = fileNameFromUrl(url);
                 final String finalName = name;
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     importScript(finalName, script);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> {
+                ui(() -> {
                     setLoading(false);
                     toast("下载失败：" + msg(e));
                 });
@@ -879,9 +879,9 @@ public class LxActivity extends AppCompatActivity {
                     String name = parseScriptName(script);
                     if (name.isEmpty()) name = displayName(uri);
                     final String finalName = name;
-                    runOnUiThread(() -> importScript(finalName, script));
+                    ui(() -> importScript(finalName, script));
                 } catch (Exception e) {
-                    runOnUiThread(() -> toast("导入失败：" + msg(e)));
+                    ui(() -> toast("导入失败：" + msg(e)));
                 }
             }).start();
         } else if (requestCode == REQ_BACKUP_EXPORT) {
@@ -892,9 +892,9 @@ public class LxActivity extends AppCompatActivity {
                         if (out == null) throw new Exception("打不开目标文件");
                         out.write((json == null ? "" : json).getBytes(StandardCharsets.UTF_8));
                     }
-                    runOnUiThread(() -> toast("备份已导出"));
+                    ui(() -> toast("备份已导出"));
                 } catch (Exception e) {
-                    runOnUiThread(() -> toast("导出失败：" + msg(e)));
+                    ui(() -> toast("导出失败：" + msg(e)));
                 }
             }).start();
         } else if (requestCode == REQ_BACKUP_IMPORT) {
@@ -906,12 +906,12 @@ public class LxActivity extends AppCompatActivity {
                         json = readAll(in);
                     }
                     store.importBackup(json);
-                    runOnUiThread(() -> {
+                    ui(() -> {
                         toast("备份已恢复");
                         refreshMyPage();
                     });
                 } catch (Exception e) {
-                    runOnUiThread(() -> toast("恢复失败：" + msg(e)));
+                    ui(() -> toast("恢复失败：" + msg(e)));
                 }
             }).start();
         }
@@ -941,7 +941,7 @@ public class LxActivity extends AppCompatActivity {
         engine.requestMusicUrl(song, quality(store), new LxScriptEngine.Callback() {
             @Override
             public void onResult(String url) {
-                runOnUiThread(() -> {
+                ui(() -> {
                     try {
                         LxPlayer player = LxPlayer.get(LxActivity.this);
                         player.setQueue(new ArrayList<>(queue), index);
@@ -955,7 +955,7 @@ public class LxActivity extends AppCompatActivity {
 
             @Override
             public void onError(String message) {
-                runOnUiThread(() -> toast(safe(song.name) + "：" + message));
+                ui(() -> toast(safe(song.name) + "：" + message));
             }
         });
     }
@@ -1278,12 +1278,13 @@ public class LxActivity extends AppCompatActivity {
 
     /** Glide 加载封面（壳子基线 Glide 5.0.7，用法同壳子内 Glide.with(ctx).load(url).into(iv)）。 */
     void loadCover(ImageView imageView, String url) {
+        if (!alive() || imageView == null) return;
         if (url == null || url.isEmpty()) {
-            Glide.with(imageView).clear(imageView);
+            Glide.with(getApplicationContext()).clear(imageView);
             imageView.setImageDrawable(new ColorDrawable(CHIP_BG));
             return;
         }
-        Glide.with(imageView)
+        Glide.with(getApplicationContext())
                 .load(url)
                 .placeholder(new ColorDrawable(CHIP_BG))
                 .error(new ColorDrawable(CHIP_BG))
@@ -1411,7 +1412,20 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void toast(String text) {
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+        if (!alive()) return;
+        Toast.makeText(getApplicationContext(), text, Toast.LENGTH_SHORT).show();
+    }
+
+    private boolean alive() {
+        return !isFinishing() && !isDestroyed();
+    }
+
+    /** 异步回调统一守卫：界面已销毁/正在关闭时丢弃 UI 更新，避免 Glide 等崩溃。 */
+    private void ui(Runnable action) {
+        if (action == null) return;
+        runOnUiThread(() -> {
+            if (alive()) action.run();
+        });
     }
 
     static String safe(String text) {

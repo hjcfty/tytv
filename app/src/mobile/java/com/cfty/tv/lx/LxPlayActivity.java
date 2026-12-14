@@ -41,11 +41,13 @@ import java.util.regex.Pattern;
  */
 public class LxPlayActivity extends AppCompatActivity {
 
-    private static final String[] MODE_NAMES = {"顺序播放", "随机播放", "单曲循环"};
+        // 与 LxPlayer.MODE_ORDER/RANDOM/SINGLE_LOOP/LIST_LOOP 一一对应
+    private static final String[] MODE_NAMES = {"顺序播放", "随机播放", "单曲循环", "列表循环"};
     private static final Pattern LRC_TAG = Pattern.compile("\\[(\\d+):(\\d+)(?:\\.(\\d+))\\]");
 
     private LxPlayer player;
     private LxStore store;
+    private LxPlayer.Listener playerListener;
 
     private ImageView cover;
     private TextView nameView;
@@ -86,15 +88,15 @@ public class LxPlayActivity extends AppCompatActivity {
         player = LxPlayer.get(this);
         getWindow().setStatusBarColor(LxActivity.PRIMARY);
         setContentView(buildUi());
-        player.setListener(new LxPlayer.Listener() {
+        playerListener = new LxPlayer.Listener() {
             @Override
             public void onSongChanged(LxSong song, int index) {
-                runOnUiThread(() -> showSong(song));
+                ui(() -> showSong(song));
             }
 
             @Override
             public void onPlayState(boolean playing) {
-                runOnUiThread(() -> updatePlayButton(playing));
+                ui(() -> updatePlayButton(playing));
             }
 
             @Override
@@ -103,9 +105,10 @@ public class LxPlayActivity extends AppCompatActivity {
 
             @Override
             public void onError(String message) {
-                runOnUiThread(() -> toast(message));
+                ui(() -> toast(message));
             }
-        });
+        };
+        player.setListener(playerListener);
         showSong(player.currentSong());
     }
 
@@ -125,9 +128,11 @@ public class LxPlayActivity extends AppCompatActivity {
     protected void onDestroy() {
         handler.removeCallbacks(ticker);
         try {
-            player.setListener(null);
+            if (player != null && playerListener != null) player.removeListener(playerListener);
+            if (player != null) player.setListener(null);
         } catch (Exception ignored) {
         }
+        playerListener = null;
         super.onDestroy();
     }
 
@@ -234,14 +239,15 @@ public class LxPlayActivity extends AppCompatActivity {
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER_VERTICAL);
         controls.setPadding(0, dp(8), 0, 0);
+        modeIndex = player.mode();
         modeButton = textButton(MODE_NAMES[modeIndex]);
         modeButton.setTextSize(13);
         modeButton.setOnClickListener(v -> {
             try {
-                player.cycleMode();
+                modeIndex = player.cycleMode();
             } catch (Exception ignored) {
+                modeIndex = player.mode();
             }
-            modeIndex = (modeIndex + 1) % MODE_NAMES.length;
             modeButton.setText(MODE_NAMES[modeIndex]);
             toast(MODE_NAMES[modeIndex]);
         });
@@ -324,6 +330,7 @@ public class LxPlayActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ 歌曲 / 歌词 / 封面
 
     private void showSong(LxSong song) {
+        if (!alive()) return;
         currentSong = song;
         if (song == null) {
             currentKey = "";
@@ -349,6 +356,7 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     private void loadCover(LxSong song) {
+        if (!alive()) return;
         if (song.img != null && !song.img.isEmpty()) {
             glideCover(song.img);
             return;
@@ -359,7 +367,7 @@ public class LxPlayActivity extends AppCompatActivity {
             try {
                 String pic = LxApi.pic(song);
                 if (pic != null && !pic.isEmpty()) {
-                    runOnUiThread(() -> {
+                    ui(() -> {
                         if (key.equals(currentKey)) glideCover(pic);
                     });
                 }
@@ -369,12 +377,13 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     private void glideCover(String url) {
+        if (!alive() || cover == null) return;
         if (url == null || url.isEmpty()) {
-            Glide.with(cover).clear(cover);
+            Glide.with(getApplicationContext()).clear(cover);
             cover.setImageDrawable(new ColorDrawable(LxActivity.CHIP_BG));
             return;
         }
-        Glide.with(cover)
+        Glide.with(getApplicationContext())
                 .load(url)
                 .placeholder(new ColorDrawable(LxActivity.CHIP_BG))
                 .error(new ColorDrawable(LxActivity.CHIP_BG))
@@ -384,6 +393,7 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     private void loadLyric(LxSong song, String key) {
+        if (!alive()) return;
         setLyricText("歌词加载中…");
         new Thread(() -> {
             String lyric = "";
@@ -392,13 +402,14 @@ public class LxPlayActivity extends AppCompatActivity {
             } catch (Exception ignored) {
             }
             final String text = lyric == null ? "" : lyric;
-            runOnUiThread(() -> {
+            ui(() -> {
                 if (key.equals(currentKey)) setLyricText(text);
             });
         }).start();
     }
 
     private void setLyricText(String lrc) {
+        if (!alive()) return;
         lyricLines.clear();
         lyricLines.addAll(parseLrc(lrc));
         if (lyricLines.isEmpty()) {
@@ -485,6 +496,7 @@ public class LxPlayActivity extends AppCompatActivity {
 
     /** 每 500ms 同步进度/歌词高亮/切歌（监听回调之外再兜底轮询）。 */
     private void tick() {
+        if (!alive()) return;
         try {
             LxSong song = player.currentSong();
             if (song != null && !LxActivity.songKey(song).equals(currentKey)) showSong(song);
@@ -519,10 +531,12 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     private void updatePlayButton(boolean playing) {
+        if (!alive() || playButton == null) return;
         playButton.setText(playing ? "❚❚" : "▶");
     }
 
     private void updateFavoriteButton(boolean favorite) {
+        if (!alive() || favoriteButton == null) return;
         favoriteButton.setText(favorite ? "♥ 已收藏" : "♡ 收藏");
         favoriteButton.setTextColor(favorite ? Color.rgb(220, 53, 69) : LxActivity.PRIMARY_DARK);
     }
@@ -534,7 +548,20 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     private void toast(String text) {
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+        if (!alive()) return;
+        Toast.makeText(getApplicationContext(), text, Toast.LENGTH_SHORT).show();
+    }
+
+    private boolean alive() {
+        return !isFinishing() && !isDestroyed();
+    }
+
+    /** 异步回调统一守卫：界面已销毁/正在关闭时丢弃 UI 更新，避免 Glide 等崩溃。 */
+    private void ui(Runnable action) {
+        if (action == null) return;
+        runOnUiThread(() -> {
+            if (alive()) action.run();
+        });
     }
 
     private int dp(int value) {
