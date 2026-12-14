@@ -472,7 +472,7 @@ public class LxScriptEngine {
         final String script;
         final int scriptHash;
         final String key = UUID.randomUUID().toString();
-        final ExecutorService jsThread = Executors.newSingleThreadExecutor(r -> daemon(r, "lx-js-" + name));
+        final ExecutorService jsThread;
         final CountDownLatch initLatch = new CountDownLatch(1);
         /** requestKey -> 等待中的宿主请求（musicUrl/lyric/pic）。 */
         final Map<String, Pending> pending = new ConcurrentHashMap<>();
@@ -490,6 +490,7 @@ public class LxScriptEngine {
             this.name = name;
             this.script = script;
             this.scriptHash = script.hashCode();
+            this.jsThread = Executors.newSingleThreadExecutor(r -> daemon(r, "lx-js-" + name));
         }
 
         /** 首次调用时在 JS 线程建上下文、注入原生函数、跑 preload + lx_setup + 用户脚本，并等 inited。
