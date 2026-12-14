@@ -1,6 +1,7 @@
 package com.cfty.tv.lx;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -62,6 +63,23 @@ public class LxPlayActivity extends AppCompatActivity {
     private Button playButton;
     private Button modeButton;
     private Button favoriteButton;
+    private Button commentButton;
+    private Button downloadButton;
+
+    // 评论对话框状态
+    private AlertDialog commentDialog;
+    private final List<LxComments.Comment> commentData = new ArrayList<>();
+    private CommentAdapter commentAdapter;
+    private TextView commentStatus;
+    private Button commentMoreButton;
+    private Button commentNewTab;
+    private Button commentHotTab;
+    private String commentKey = "";
+    private int commentPage = 0;
+    private boolean commentHot = false;
+    private boolean commentLoading = false;
+    private boolean commentHasMore = false;
+    private boolean downloading = false;
 
     private LxSong currentSong;
     private String currentKey = "";
@@ -127,6 +145,10 @@ public class LxPlayActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(ticker);
+        if (commentDialog != null) {
+            commentDialog.dismiss();
+            commentDialog = null;
+        }
         try {
             if (player != null && playerListener != null) player.removeListener(playerListener);
             if (player != null) player.setListener(null);
@@ -299,6 +321,20 @@ public class LxPlayActivity extends AppCompatActivity {
         });
         controls.addView(favoriteButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         root.addView(controls);
+
+        // 评论 / 下载
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER);
+        commentButton = textButton("评论");
+        commentButton.setTextSize(14);
+        commentButton.setOnClickListener(v -> showComments());
+        actions.addView(commentButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        downloadButton = textButton("下载");
+        downloadButton.setTextSize(14);
+        downloadButton.setOnClickListener(v -> downloadCurrent());
+        actions.addView(downloadButton, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(actions);
         return root;
     }
 
@@ -349,8 +385,12 @@ public class LxPlayActivity extends AppCompatActivity {
         singerView.setText(sub.toString());
         updateFavoriteButton(LxActivity.isFavorite(store, song));
         updatePlayButton(player.isPlaying());
+        updateDownloadButton(song);
         if (key.equals(currentKey)) return;
         currentKey = key;
+        if (commentDialog != null && commentDialog.isShowing() && !key.equals(commentKey)) {
+            commentDialog.dismiss();
+        }
         loadCover(song);
         loadLyric(song, key);
     }
@@ -490,6 +530,305 @@ public class LxPlayActivity extends AppCompatActivity {
             view.setTextColor(current ? LxActivity.PRIMARY_DARK : LxActivity.TEXT_SUB);
             return view;
         }
+    }
+
+
+    // ------------------------------------------------------------------ 评论 / 下载
+
+    private void showComments() {
+        if (!alive()) return;
+        if (currentSong == null) {
+            toast("暂无播放歌曲");
+            return;
+        }
+        if (LxDownload.isLocalSong(currentSong)) {
+            toast("本地歌曲暂无评论");
+            return;
+        }
+        final LxSong song = currentSong;
+        commentKey = LxActivity.songKey(song);
+        commentHot = false;
+        commentPage = 0;
+        commentHasMore = false;
+        commentData.clear();
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        commentNewTab = textButton("最新评论");
+        commentNewTab.setOnClickListener(v -> switchCommentTab(song, false));
+        tabs.addView(commentNewTab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        commentHotTab = textButton("热门评论");
+        commentHotTab.setOnClickListener(v -> switchCommentTab(song, true));
+        tabs.addView(commentHotTab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(tabs);
+
+        commentStatus = new TextView(this);
+        commentStatus.setTextSize(13);
+        commentStatus.setTextColor(LxActivity.TEXT_SUB);
+        commentStatus.setGravity(Gravity.CENTER);
+        commentStatus.setPadding(0, dp(8), 0, dp(8));
+        root.addView(commentStatus);
+
+        ListView list = new ListView(this);
+        list.setDivider(new ColorDrawable(LxActivity.DIVIDER));
+        list.setDividerHeight(1);
+        commentAdapter = new CommentAdapter();
+        list.setAdapter(commentAdapter);
+        root.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(420)));
+
+        commentMoreButton = textButton("加载更多");
+        commentMoreButton.setVisibility(View.GONE);
+        commentMoreButton.setOnClickListener(v -> loadComments(song, commentPage + 1));
+        root.addView(commentMoreButton);
+
+        commentDialog = new AlertDialog.Builder(this)
+                .setTitle(LxActivity.safe(song.name) + " · 评论")
+                .setView(root)
+                .setNegativeButton("关闭", null)
+                .create();
+        commentDialog.setOnDismissListener(d -> {
+            if (commentDialog == d) commentDialog = null;
+        });
+        commentDialog.show();
+        updateCommentTabs();
+        loadComments(song, 1);
+    }
+
+    private void switchCommentTab(LxSong song, boolean hot) {
+        if (commentHot == hot || commentLoading) return;
+        commentHot = hot;
+        commentPage = 0;
+        commentHasMore = false;
+        commentData.clear();
+        if (commentAdapter != null) commentAdapter.notifyDataSetChanged();
+        updateCommentTabs();
+        loadComments(song, 1);
+    }
+
+    private void updateCommentTabs() {
+        if (commentNewTab != null) {
+            commentNewTab.setTextColor(commentHot ? LxActivity.TEXT_SUB : LxActivity.PRIMARY_DARK);
+            commentNewTab.setTypeface(commentHot ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
+        }
+        if (commentHotTab != null) {
+            commentHotTab.setTextColor(commentHot ? LxActivity.PRIMARY_DARK : LxActivity.TEXT_SUB);
+            commentHotTab.setTypeface(commentHot ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        }
+    }
+
+    private void loadComments(LxSong song, int page) {
+        if (commentLoading || song == null) return;
+        final String key = LxActivity.songKey(song);
+        final boolean hot = commentHot;
+        commentLoading = true;
+        if (commentStatus != null) commentStatus.setText("评论加载中…");
+        if (commentMoreButton != null) commentMoreButton.setVisibility(View.GONE);
+        LxComments.load(song, page, 20, hot, new LxComments.Callback() {
+            @Override
+            public void onResult(LxComments.Page result) {
+                ui(() -> {
+                    commentLoading = false;
+                    // 切歌/切 tab/对话框已关：丢弃迟到结果
+                    if (!key.equals(commentKey) || hot != commentHot
+                            || commentDialog == null || !commentDialog.isShowing()) return;
+                    commentPage = result.page;
+                    commentHasMore = result.hasMore();
+                    if (page == 1) commentData.clear();
+                    commentData.addAll(result.comments);
+                    commentAdapter.notifyDataSetChanged();
+                    if (commentData.isEmpty()) {
+                        commentStatus.setText("暂无评论");
+                    } else {
+                        commentStatus.setText("共 " + result.total + " 条评论，已加载 " + commentData.size() + " 条");
+                    }
+                    commentMoreButton.setVisibility(commentHasMore ? View.VISIBLE : View.GONE);
+                });
+            }
+
+            @Override
+            public void onError(String message) {
+                ui(() -> {
+                    commentLoading = false;
+                    if (!key.equals(commentKey) || hot != commentHot
+                            || commentDialog == null || !commentDialog.isShowing()) return;
+                    commentStatus.setText(message == null ? "获取评论失败" : message);
+                    commentMoreButton.setVisibility(commentData.isEmpty() ? View.GONE : View.VISIBLE);
+                });
+            }
+        });
+    }
+
+    private class CommentAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return commentData.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return commentData.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            CommentHolder holder;
+            if (convertView != null && convertView.getTag() instanceof CommentHolder) {
+                holder = (CommentHolder) convertView.getTag();
+            } else {
+                LinearLayout row = new LinearLayout(LxPlayActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setPadding(dp(4), dp(10), dp(4), dp(10));
+                holder = new CommentHolder();
+                holder.avatar = new ImageView(LxPlayActivity.this);
+                holder.avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                holder.avatar.setBackground(rounded(LxActivity.CHIP_BG, dp(18)));
+                row.addView(holder.avatar, new LinearLayout.LayoutParams(dp(36), dp(36)));
+                LinearLayout texts = new LinearLayout(LxPlayActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setPadding(dp(10), 0, 0, 0);
+                holder.meta = new TextView(LxPlayActivity.this);
+                holder.meta.setTextSize(12);
+                holder.meta.setTextColor(LxActivity.TEXT_SUB);
+                texts.addView(holder.meta);
+                holder.content = new TextView(LxPlayActivity.this);
+                holder.content.setTextSize(15);
+                holder.content.setTextColor(LxActivity.TEXT_MAIN);
+                holder.content.setPadding(0, dp(3), 0, 0);
+                texts.addView(holder.content);
+                holder.reply = new TextView(LxPlayActivity.this);
+                holder.reply.setTextSize(13);
+                holder.reply.setTextColor(LxActivity.TEXT_SUB);
+                holder.reply.setBackground(rounded(LxActivity.CHIP_BG, dp(8)));
+                holder.reply.setPadding(dp(8), dp(6), dp(8), dp(6));
+                LinearLayout.LayoutParams replyLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                replyLp.topMargin = dp(6);
+                texts.addView(holder.reply, replyLp);
+                row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                row.setTag(holder);
+                convertView = row;
+            }
+            LxComments.Comment comment = commentData.get(position);
+            StringBuilder meta = new StringBuilder(LxActivity.safe(comment.user));
+            if (comment.time != null && !comment.time.isEmpty()) meta.append("  ·  ").append(comment.time);
+            if (comment.like > 0) meta.append("  ·  ♥ ").append(comment.like);
+            holder.meta.setText(meta.toString());
+            holder.content.setText(LxActivity.safe(comment.content));
+            if (comment.reply == null || comment.reply.isEmpty()) {
+                holder.reply.setVisibility(View.GONE);
+            } else {
+                holder.reply.setVisibility(View.VISIBLE);
+                StringBuilder reply = new StringBuilder();
+                for (LxComments.Comment r : comment.reply) {
+                    if (reply.length() > 0) reply.append('\n');
+                    reply.append(LxActivity.safe(r.user)).append("：").append(LxActivity.safe(r.content));
+                }
+                holder.reply.setText(reply.toString());
+            }
+            if (comment.avatar != null && comment.avatar.startsWith("http")) {
+                Glide.with(getApplicationContext())
+                        .load(comment.avatar)
+                        .placeholder(new ColorDrawable(LxActivity.CHIP_BG))
+                        .error(new ColorDrawable(LxActivity.CHIP_BG))
+                        .circleCrop()
+                        .into(holder.avatar);
+            } else {
+                Glide.with(getApplicationContext()).clear(holder.avatar);
+                holder.avatar.setImageDrawable(new ColorDrawable(LxActivity.CHIP_BG));
+            }
+            return convertView;
+        }
+    }
+
+    private static class CommentHolder {
+        ImageView avatar;
+        TextView meta;
+        TextView content;
+        TextView reply;
+    }
+
+    private void downloadCurrent() {
+        if (!alive() || downloading) return;
+        if (currentSong == null) {
+            toast("暂无播放歌曲");
+            return;
+        }
+        if (LxDownload.isLocalSong(currentSong)) {
+            toast("本地歌曲无需下载");
+            return;
+        }
+        final LxSong song = currentSong;
+        final String key = LxActivity.songKey(song);
+        final String quality = LxActivity.quality(store);
+        LxDownload.Item existing = LxDownload.find(this, song, quality);
+        if (existing != null) {
+            toast("已下载：" + existing.fileName);
+            updateDownloadButton(song);
+            return;
+        }
+        downloading = true;
+        downloadButton.setText("下载中…");
+        LxDownload.Callback callback = new LxDownload.Callback() {
+            @Override
+            public void onProgress(LxSong s, long downloaded, long total, int percent) {
+                ui(() -> {
+                    if (!key.equals(currentKey) || downloadButton == null) return;
+                    downloadButton.setText(percent >= 0 ? "下载中 " + percent + "%" : "下载中…");
+                });
+            }
+
+            @Override
+            public void onSuccess(LxDownload.Item item) {
+                ui(() -> {
+                    downloading = false;
+                    toast("已下载：" + item.fileName);
+                    if (key.equals(currentKey)) updateDownloadButton(song);
+                });
+            }
+
+            @Override
+            public void onError(LxSong s, String message) {
+                ui(() -> {
+                    downloading = false;
+                    toast(message == null ? "下载失败" : message);
+                    if (key.equals(currentKey)) updateDownloadButton(song);
+                });
+            }
+        };
+        // 正在播放这首且已有直链：复用免二次取链；否则走音源脚本取链下载
+        String url = player == null ? null : player.currentUrl();
+        LxSong playing = player == null ? null : player.currentSong();
+        if (url != null && url.startsWith("http") && playing != null
+                && key.equals(LxActivity.songKey(playing))) {
+            LxDownload.downloadWithUrl(this, song, quality, url, callback);
+        } else {
+            LxDownload.download(this, song, quality, callback);
+        }
+    }
+
+    private void updateDownloadButton(LxSong song) {
+        if (!alive() || downloadButton == null) return;
+        if (downloading) return;
+        if (song == null) {
+            downloadButton.setText("下载");
+            return;
+        }
+        if (LxDownload.isLocalSong(song)) {
+            downloadButton.setText("本地歌曲");
+            return;
+        }
+        downloadButton.setText(LxDownload.isDownloaded(this, song, LxActivity.quality(store))
+                ? "已下载" : "下载");
     }
 
     // ------------------------------------------------------------------ 进度同步

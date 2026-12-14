@@ -38,7 +38,8 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * 落雪五平台 API 层：搜索 / 歌单广场 / 歌单详情 / 排行榜 / 歌词 / 封面。
+ * 落雪五平台 API 层：搜索（歌曲/专辑/歌手）/ 热搜 / 搜索建议 / 歌单广场 / 歌单详情 /
+ * 排行榜 / 歌词（QQ QRC 解密）/ 封面。酷狗各音质 hash 填入 LxSong.hashes。
  * 接口与签名加密移植自官方 musicSdk（lyswhut/lx-music-mobile v1.9.4，Apache-2.0）：
  * kw 酷我、kg 酷狗、tx QQ（zzcSign SHA1 签名）、wy 网易（eapi AES-ECB + weapi AES-CBC/RSA）、
  * mg 咪咕（MD5 签名）。全部为同步方法，必须在子线程调用，失败抛 Exception。
@@ -156,6 +157,148 @@ public class LxApi {
         return img == null ? "" : img;
     }
 
+    /** 专辑搜索结果（searchAlbum 返回，albumDetail 入参）。id 为平台专辑 id/mid。 */
+    public static class Album {
+        public String id = "";
+        public String name = "";
+        public String singer = "";
+        public String img = "";
+        public String source = "";
+        /** 歌曲数，未知为 0 */
+        public int total;
+        public String desc = "";
+
+        @Override
+        public String toString() {
+            return name + (singer.isEmpty() ? "" : " - " + singer);
+        }
+    }
+
+    /** 歌手搜索结果（searchSinger 返回，singerSongs 入参）。id 为平台歌手 id/mid。 */
+    public static class Singer {
+        public String id = "";
+        public String name = "";
+        public String img = "";
+        public String source = "";
+        public String desc = "";
+        /** 歌曲数/专辑数，未知为 0 */
+        public int songCount;
+        public int albumCount;
+
+        @Override
+        public String toString() {
+            return name;
+        }
+    }
+
+    /** 完整歌词：原文/翻译/罗马音（tx QRC 三路，其它平台只有 lyric）。均为 LRC 文本。 */
+    public static class Lyric {
+        public String lyric = "";
+        public String tlyric = "";
+        public String rlyric = "";
+    }
+
+    /** 热搜词（官方各平台 hotSearch.js），五平台均支持。 */
+    public static List<String> hotSearch(String source) throws Exception {
+        if ("kw".equals(source)) return hotSearchKw();
+        if ("kg".equals(source)) return hotSearchKg();
+        if ("tx".equals(source)) return hotSearchTx();
+        if ("wy".equals(source)) return hotSearchWy();
+        if ("mg".equals(source)) return hotSearchMg();
+        return new ArrayList<>();
+    }
+
+    /** 搜索建议词（官方各平台 tipSearch.js），五平台均支持；keyword 为空返回空表。 */
+    public static List<String> tipSearch(String source, String keyword) throws Exception {
+        if (keyword == null || keyword.trim().isEmpty()) return new ArrayList<>();
+        if ("kw".equals(source)) return tipSearchKw(keyword);
+        if ("kg".equals(source)) return tipSearchKg(keyword);
+        if ("tx".equals(source)) return tipSearchTx(keyword);
+        if ("wy".equals(source)) return tipSearchWy(keyword);
+        if ("mg".equals(source)) return tipSearchMg(keyword);
+        return new ArrayList<>();
+    }
+
+    /** 专辑搜索分类。page 从 1 开始。 */
+    public static List<Album> searchAlbum(String source, String keyword, int page, int limit) throws Exception {
+        if (page < 1) page = 1;
+        if (limit < 1) limit = 30;
+        if ("kw".equals(source)) return searchAlbumKw(keyword, page, limit);
+        if ("kg".equals(source)) return searchAlbumKg(keyword, page, limit);
+        if ("tx".equals(source)) return searchAlbumTx(keyword, page, limit);
+        if ("wy".equals(source)) return searchAlbumWy(keyword, page, limit);
+        if ("mg".equals(source)) return searchAlbumMg(keyword, page, limit);
+        return new ArrayList<>();
+    }
+
+    /** 歌手搜索分类。page 从 1 开始。 */
+    public static List<Singer> searchSinger(String source, String keyword, int page, int limit) throws Exception {
+        if (page < 1) page = 1;
+        if (limit < 1) limit = 30;
+        if ("kw".equals(source)) return searchSingerKw(keyword, page, limit);
+        if ("kg".equals(source)) return searchSingerKg(keyword, page, limit);
+        if ("tx".equals(source)) return searchSingerTx(keyword, page, limit);
+        if ("wy".equals(source)) return searchSingerWy(keyword, page, limit);
+        if ("mg".equals(source)) return searchSingerMg(keyword, page, limit);
+        return new ArrayList<>();
+    }
+
+    /** 专辑内歌曲（尽量一次取全）。 */
+    public static List<LxSong> albumDetail(Album album) throws Exception {
+        if (album == null) return new ArrayList<>();
+        return albumDetail(album.source, album.id);
+    }
+
+    /** 专辑内歌曲。id 用 searchAlbum 返回的 Album.id（或歌曲的 albumId）。 */
+    public static List<LxSong> albumDetail(String source, String albumId) throws Exception {
+        if (albumId == null || albumId.isEmpty()) return new ArrayList<>();
+        if ("kw".equals(source)) return albumDetailKw(albumId);
+        if ("kg".equals(source)) return albumDetailKg(albumId);
+        if ("tx".equals(source)) return albumDetailTx(albumId);
+        if ("wy".equals(source)) return albumDetailWy(albumId);
+        if ("mg".equals(source)) return albumDetailMg(albumId);
+        return new ArrayList<>();
+    }
+
+    /**
+     * 歌手歌曲。优先用 Singer 模型版：tx/mg 无公开的按歌手 id 取歌接口，
+     * 需要歌手名走搜索兜底；只有 id 时这两平台返回空表。
+     */
+    public static List<LxSong> singerSongs(Singer singer, int page, int limit) throws Exception {
+        if (singer == null) return new ArrayList<>();
+        if (page < 1) page = 1;
+        if (limit < 1) limit = 30;
+        if ("tx".equals(singer.source) || "mg".equals(singer.source)) {
+            return search(singer.source, singer.name, page, limit);
+        }
+        return singerSongs(singer.source, singer.id, page, limit);
+    }
+
+    /** 歌手歌曲（kw/kg/wy 按歌手 id；tx/mg 请用 Singer 模型版）。page 从 1 开始。 */
+    public static List<LxSong> singerSongs(String source, String singerId, int page, int limit) throws Exception {
+        if (singerId == null || singerId.isEmpty()) return new ArrayList<>();
+        if (page < 1) page = 1;
+        if (limit < 1) limit = 30;
+        if ("kw".equals(source)) return singerSongsKw(singerId, page, limit);
+        if ("kg".equals(source)) return singerSongsKg(singerId, page, limit);
+        if ("wy".equals(source)) return singerSongsWy(singerId, page, limit);
+        return new ArrayList<>();
+    }
+
+    /** 完整歌词（原文+翻译+罗马音）。tx 走 QRC 解密，其它平台只有原文。 */
+    public static Lyric lyricFull(LxSong song) throws Exception {
+        Lyric result = new Lyric();
+        if (song == null || song.source == null) return result;
+        if ("tx".equals(song.source)) {
+            Lyric qrc = lyricTxQrc(song);
+            if (qrc != null && !qrc.lyric.isEmpty()) return qrc;
+            result.lyric = lyricTxLegacy(song);
+            return result;
+        }
+        result.lyric = lyric(song);
+        return result;
+    }
+
     // ================= 搜索 =================
 
     // 官方 kw/musicSearch.js
@@ -215,6 +358,11 @@ public class LxApi {
         song.songmid = str(info, "Audioid");
         song.hash = str(info, "FileHash");
         song.duration = parseInt(str(info, "Duration"));
+        // 官方 kg/musicSearch.js：各音质独立 hash，取链必须按音质取
+        song.putHash("128k", str(info, "FileHash"));
+        song.putHash("320k", str(info, "HQFileHash"));
+        song.putHash("flac", str(info, "SQFileHash"));
+        song.putHash("flac24bit", str(info, "ResFileHash"));
         List<String> types = new ArrayList<>();
         if (lng(info, "FileSize") != 0) types.add("128k");
         if (lng(info, "HQFileSize") != 0) types.add("320k");
@@ -226,6 +374,16 @@ public class LxApi {
 
     // 官方 tx/musicSearch.js + tx/utils zzcSign
     private static List<LxSong> searchTx(String keyword, int page, int limit) throws Exception {
+        JsonObject bodyObj = txSearchBody(keyword, page, limit, 0);
+        JsonObject songObj = obj(bodyObj, "song");
+        return txSongs(arr(songObj, "list"));
+    }
+
+    /**
+     * QQ 搜索原始 body（search_type：0 单曲 / 1 歌手 / 2 专辑 / 3 歌单），
+     * 返回 data.body，内含 song/singer/album 等分类对象（各带 list）。
+     */
+    private static JsonObject txSearchBody(String keyword, int page, int limit, int searchType) throws Exception {
         JsonObject comm = new JsonObject();
         comm.addProperty("_channelid", "0");
         comm.addProperty("_os_version", "6.2.9200-2");
@@ -247,7 +405,7 @@ public class LxApi {
         param.addProperty("page_num", page);
         param.addProperty("query", keyword);
         param.addProperty("remoteplace", "txt.newclient.top");
-        param.addProperty("search_type", 0);
+        param.addProperty("search_type", searchType);
         param.addProperty("searchid", txSearchId());
         JsonObject req = new JsonObject();
         req.addProperty("module", "music.search.SearchCgiService");
@@ -263,8 +421,7 @@ public class LxApi {
         if (service == null) service = obj(root, "req");
         JsonObject dataObj = obj(service, "data");
         JsonObject bodyObj = obj(dataObj, "body");
-        JsonObject songObj = obj(bodyObj, "song");
-        return txSongs(arr(songObj, "list"));
+        return bodyObj == null ? new JsonObject() : bodyObj;
     }
 
     private static String txSearchId() {
@@ -717,6 +874,11 @@ public class LxApi {
             song.songmid = str(item, "audio_id");
             if (song.songmid.isEmpty()) song.songmid = str(item, "album_audio_id");
             song.hash = str(item, "hash");
+            // 官方 kg/songList.js filterData：hash/hash_320/hash_flac（高品 hash_high 尽力）
+            song.putHash("128k", str(item, "hash"));
+            song.putHash("320k", str(item, "hash_320"));
+            song.putHash("flac", str(item, "hash_flac"));
+            song.putHash("flac24bit", str(item, "hash_high"));
             song.duration = (int) (lng(item, "duration") / 1000);
             JsonObject trans = obj(item, "trans_param");
             if (trans != null) song.img = str(trans, "union_cover").replace("{size}", "240");
@@ -1000,6 +1162,11 @@ public class LxApi {
             song.albumId = str(item, "album_id");
             song.songmid = str(item, "audio_id");
             song.hash = str(item, "hash");
+            // 官方 kg/leaderboard.js：hash/320hash/sqhash/hash_high
+            song.putHash("128k", str(item, "hash"));
+            song.putHash("320k", str(item, "320hash"));
+            song.putHash("flac", str(item, "sqhash"));
+            song.putHash("flac24bit", str(item, "hash_high"));
             song.duration = parseInt(str(item, "duration"));
             List<String> types = new ArrayList<>();
             if (lng(item, "filesize") != 0) types.add("128k");
@@ -1149,8 +1316,126 @@ public class LxApi {
         return decodeName(sb.toString().trim());
     }
 
-    // QQ 歌词：官方现行 QRC 需非标准 3DES 解密，这里用官方注释保留的旧接口（songmid 直查，base64 LRC，实测可用）
+    // QQ 歌词：官方现行 QRC（GetPlayLyricInfo + 非标准 3DES 解密）首选，失败回退旧接口
     private static String lyricTx(LxSong song) throws Exception {
+        Lyric qrc = lyricTxQrc(song);
+        if (qrc != null && !qrc.lyric.isEmpty()) return qrc.lyric;
+        return lyricTxLegacy(song);
+    }
+
+    /** 官方 tx/lyric.js getLyric：先 songmid 查数字 songId，再取 QRC 三路歌词解密。失败返回 null。 */
+    private static Lyric lyricTxQrc(LxSong song) {
+        try {
+            long songId = txSongId(song.songmid);
+            if (songId <= 0) return null;
+            JsonObject param = new JsonObject();
+            param.addProperty("format", "json");
+            param.addProperty("crypt", 1);
+            param.addProperty("ct", 19);
+            param.addProperty("cv", 1873);
+            param.addProperty("interval", 0);
+            param.addProperty("lrc_t", 0);
+            param.addProperty("qrc", 1);
+            param.addProperty("qrc_t", 0);
+            param.addProperty("roma", 1);
+            param.addProperty("roma_t", 0);
+            param.addProperty("songID", songId);
+            param.addProperty("trans", 1);
+            param.addProperty("trans_t", 0);
+            param.addProperty("type", -1);
+            JsonObject req = new JsonObject();
+            req.addProperty("module", "music.musichallSong.PlayLyricInfo");
+            req.addProperty("method", "GetPlayLyricInfo");
+            req.add("param", param);
+            JsonObject comm = new JsonObject();
+            comm.addProperty("ct", "19");
+            comm.addProperty("cv", "1859");
+            comm.addProperty("uin", "0");
+            JsonObject data = new JsonObject();
+            data.add("comm", comm);
+            data.add("req", req);
+            JsonObject root = parseObj(postJson("https://u.y.qq.com/cgi-bin/musicu.fcg",
+                    headers("User-Agent", UA_PC, "Referer", "https://y.qq.com"), data.toString()));
+            JsonObject reqObj = obj(root, "req");
+            if (parseInt(str(root, "code")) != 0 || parseInt(str(reqObj, "code")) != 0) return null;
+            JsonObject body = obj(reqObj, "data");
+            if (body == null) return null;
+            Lyric lyric = new Lyric();
+            lyric.lyric = qrcToLrc(decodeQrc(str(body, "lyric")));
+            lyric.tlyric = qrcToLrc(decodeQrc(str(body, "trans")));
+            lyric.rlyric = qrcToLrc(decodeQrc(str(body, "roma")));
+            return lyric;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static final Map<String, Long> TX_SONG_ID_CACHE = new HashMap<>();
+
+    /** 官方 tx/musicInfo.js：songmid -> 数字 songId（track_info.id），带缓存。 */
+    private static long txSongId(String songmid) throws Exception {
+        if (songmid == null || songmid.isEmpty()) return 0;
+        synchronized (TX_SONG_ID_CACHE) {
+            Long cached = TX_SONG_ID_CACHE.get(songmid);
+            if (cached != null) return cached;
+        }
+        JsonObject param = new JsonObject();
+        param.addProperty("song_type", 0);
+        param.addProperty("song_mid", songmid);
+        JsonObject req = new JsonObject();
+        req.addProperty("module", "music.pf_song_detail_svr");
+        req.addProperty("method", "get_song_detail_yqq");
+        req.add("param", param);
+        JsonObject comm = new JsonObject();
+        comm.addProperty("ct", "19");
+        comm.addProperty("cv", "1859");
+        comm.addProperty("uin", "0");
+        JsonObject data = new JsonObject();
+        data.add("comm", comm);
+        data.add("req", req);
+        JsonObject root = parseObj(postJson("https://u.y.qq.com/cgi-bin/musicu.fcg",
+                headers("User-Agent", "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)"),
+                data.toString()));
+        JsonObject track = obj(obj(obj(root, "req"), "data"), "track_info");
+        long id = track == null ? 0 : lng(track, "id");
+        if (id > 0) {
+            synchronized (TX_SONG_ID_CACHE) {
+                if (TX_SONG_ID_CACHE.size() > 512) TX_SONG_ID_CACHE.clear();
+                TX_SONG_ID_CACHE.put(songmid, id);
+            }
+        }
+        return id;
+    }
+
+    /** QRC 解密后文本（XML 包裹 + [毫秒,时长]字(偏移,时长)）转标准 LRC。官方 tx/lyric.js parseTools。 */
+    private static String qrcToLrc(String text) {
+        if (text == null || text.trim().isEmpty()) return "";
+        // removeTag：剥掉 LyricContent="..." 外壳
+        int start = text.indexOf("LyricContent=\"");
+        if (start >= 0) {
+            text = text.substring(start + "LyricContent=\"".length());
+            int end = text.lastIndexOf("\"/>");
+            if (end >= 0) text = text.substring(0, end);
+        }
+        StringBuilder sb = new StringBuilder();
+        Pattern lineTime = Pattern.compile("^\\[(\\d+),\\d+\\](.*)$");
+        for (String line : text.replace("\r", "").split("\n")) {
+            line = line.trim();
+            Matcher m = lineTime.matcher(line);
+            if (m.matches()) {
+                long ms = parseLong(m.group(1));
+                String words = m.group(2).replaceAll("\\(\\d+,\\d+\\)", "");
+                sb.append(String.format("[%02d:%02d.%03d]", ms / 60000, (ms / 1000) % 60, ms % 1000))
+                        .append(words).append('\n');
+            } else if (line.startsWith("[offset") || line.matches("^\\[[\\d:.]+\\].*")) {
+                sb.append(line).append('\n');
+            }
+        }
+        return decodeName(sb.toString().trim());
+    }
+
+    // 官方注释保留的旧接口（songmid 直查，base64 LRC），QRC 失败时回退
+    private static String lyricTxLegacy(LxSong song) throws Exception {
         String url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=" + song.songmid
                 + "&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&platform=yqq";
         JsonObject root = parseObj(get(url, headers("User-Agent", UA_PC,
@@ -1281,6 +1566,207 @@ public class LxApi {
         return sb.toString();
     }
 
+
+    // ================= QQ QRC 解密 =================
+    // 移植自官方 tx/qrcDecode.js（原 C++ native 插件 1:1 纯 JS 版）：
+    // hex -> 字节 -> 3DES-EDE3-ECB 解密（非标准 S-box）-> zlib inflate -> UTF-8。
+    // Java int 即 32 位，>>> 保证与 JS >>>0 / C++ uint32_t 溢出语义一致。
+
+    // 官方 tx/qrcDecode.js：非标准 DES 变体（S2[23]=15、S4[53]=10 与标准 DES 不同，不可改标准值）
+    private static final int[][] QRC_SBOX = {
+            {14, 4, 13, 1, 2, 15, 11, 8, 3, 10, 6, 12, 5, 9, 0, 7, 0, 15, 7, 4, 14, 2, 13, 1, 10, 6, 12, 11, 9, 5, 3, 8, 4, 1, 14, 8, 13, 6, 2, 11, 15, 12, 9, 7, 3, 10, 5, 0, 15, 12, 8, 2, 4, 9, 1, 7, 5, 11, 3, 14, 10, 0, 6, 13},
+            {15, 1, 8, 14, 6, 11, 3, 4, 9, 7, 2, 13, 12, 0, 5, 10, 3, 13, 4, 7, 15, 2, 8, 15, 12, 0, 1, 10, 6, 9, 11, 5, 0, 14, 7, 11, 10, 4, 13, 1, 5, 8, 12, 6, 9, 3, 2, 15, 13, 8, 10, 1, 3, 15, 4, 2, 11, 6, 7, 12, 0, 5, 14, 9},
+            {10, 0, 9, 14, 6, 3, 15, 5, 1, 13, 12, 7, 11, 4, 2, 8, 13, 7, 0, 9, 3, 4, 6, 10, 2, 8, 5, 14, 12, 11, 15, 1, 13, 6, 4, 9, 8, 15, 3, 0, 11, 1, 2, 12, 5, 10, 14, 7, 1, 10, 13, 0, 6, 9, 8, 7, 4, 15, 14, 3, 11, 5, 2, 12},
+            {7, 13, 14, 3, 0, 6, 9, 10, 1, 2, 8, 5, 11, 12, 4, 15, 13, 8, 11, 5, 6, 15, 0, 3, 4, 7, 2, 12, 1, 10, 14, 9, 10, 6, 9, 0, 12, 11, 7, 13, 15, 1, 3, 14, 5, 2, 8, 4, 3, 15, 0, 6, 10, 10, 13, 8, 9, 4, 5, 11, 12, 7, 2, 14},
+            {2, 12, 4, 1, 7, 10, 11, 6, 8, 5, 3, 15, 13, 0, 14, 9, 14, 11, 2, 12, 4, 7, 13, 1, 5, 0, 15, 10, 3, 9, 8, 6, 4, 2, 1, 11, 10, 13, 7, 8, 15, 9, 12, 5, 6, 3, 0, 14, 11, 8, 12, 7, 1, 14, 2, 13, 6, 15, 0, 9, 10, 4, 5, 3},
+            {12, 1, 10, 15, 9, 2, 6, 8, 0, 13, 3, 4, 14, 7, 5, 11, 10, 15, 4, 2, 7, 12, 9, 5, 6, 1, 13, 14, 0, 11, 3, 8, 9, 14, 15, 5, 2, 8, 12, 3, 7, 0, 4, 10, 1, 13, 11, 6, 4, 3, 2, 12, 9, 5, 15, 10, 11, 14, 1, 7, 6, 0, 8, 13},
+            {4, 11, 2, 14, 15, 0, 8, 13, 3, 12, 9, 7, 5, 10, 6, 1, 13, 0, 11, 7, 4, 9, 1, 10, 14, 3, 5, 12, 2, 15, 8, 6, 1, 4, 11, 13, 12, 3, 7, 14, 10, 15, 6, 8, 0, 5, 9, 2, 6, 11, 13, 8, 1, 4, 10, 7, 9, 5, 0, 15, 14, 2, 3, 12},
+            {13, 2, 8, 4, 6, 15, 11, 1, 10, 9, 3, 14, 5, 0, 12, 7, 1, 15, 13, 8, 10, 3, 7, 4, 12, 5, 6, 11, 0, 14, 9, 2, 7, 11, 4, 1, 9, 12, 14, 2, 0, 6, 10, 13, 15, 3, 5, 8, 2, 1, 14, 7, 4, 10, 8, 13, 15, 12, 9, 0, 3, 5, 6, 11},
+    };
+    private static final int[] QRC_KEY_RND_SHIFT = {1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1};
+    private static final int[] QRC_KEY_PERM_C = {56, 48, 40, 32, 24, 16, 8, 0, 57, 49, 41, 33, 25, 17, 9, 1, 58, 50, 42, 34, 26, 18, 10, 2, 59, 51, 43, 35};
+    private static final int[] QRC_KEY_PERM_D = {62, 54, 46, 38, 30, 22, 14, 6, 61, 53, 45, 37, 29, 21, 13, 5, 60, 52, 44, 36, 28, 20, 12, 4, 27, 19, 11, 3};
+    private static final int[] QRC_KEY_COMPRESSION = {13, 16, 10, 23, 0, 4, 2, 27, 14, 5, 20, 9, 22, 18, 11, 3, 25, 7, 15, 6, 26, 19, 12, 1, 40, 51, 30, 36, 46, 54, 29, 39, 50, 44, 32, 47, 43, 48, 38, 55, 33, 52, 45, 41, 49, 35, 28, 31};
+    // QRC 固定密钥：!@#)(*$%123ZXC!@!@#)(NHL
+    private static final byte[] QRC_KEY = {
+            0x21, 0x40, 0x23, 0x29, 0x28, 0x2a, 0x24, 0x25, 0x31, 0x32, 0x33, 0x5a,
+            0x58, 0x43, 0x21, 0x40, 0x21, 0x40, 0x23, 0x29, 0x28, 0x4e, 0x48, 0x4c,
+    };
+
+    /**
+     * 解密 QQ QRC 歌词 hex 串，返回解密解压后的原文（XML 包裹的逐字歌词）；
+     * 输入为空/奇数长/解压失败返回空串。
+     */
+    public static String decodeQrc(String hexData) {
+        if (hexData == null || hexData.isEmpty() || hexData.length() % 2 != 0) return "";
+        byte[] encrypted = new byte[hexData.length() / 2];
+        for (int i = 0; i < encrypted.length; i++) {
+            int hi = Character.digit(hexData.charAt(i * 2), 16);
+            int lo = Character.digit(hexData.charAt(i * 2 + 1), 16);
+            if (hi < 0 || lo < 0) return "";
+            encrypted[i] = (byte) ((hi << 4) | lo);
+        }
+        byte[][][] schedule = qrcTripleDesKeySetup(QRC_KEY);
+        byte[] block = new byte[8];
+        byte[] input = new byte[8];
+        for (int i = 0; i + 8 <= encrypted.length; i += 8) {
+            System.arraycopy(encrypted, i, input, 0, 8);
+            qrcTripleDesCrypt(input, schedule, block);
+            System.arraycopy(block, 0, encrypted, i, 8);
+        }
+        try {
+            // 尾部可能有不完整块残留，InflaterInputStream 读到流尾即止（对应官方 Z_SYNC_FLUSH 容忍）
+            return inflateToString(encrypted, 0, encrypted.length);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static int qrcBitnum(byte[] a, int b, int c) {
+        return ((a[(b / 32) * 4 + 3 - ((b % 32) / 8)] >>> (7 - (b % 8))) & 1) << c;
+    }
+
+    private static int qrcBitnumIntr(int a, int b, int c) {
+        return ((a >>> (31 - b)) & 1) << c;
+    }
+
+    private static int qrcBitnumIntl(int a, int b, int c) {
+        return ((a << b) & 0x80000000) >>> c;
+    }
+
+    private static int qrcSboxBit(int a) {
+        return (a & 32) | ((a & 31) >>> 1) | ((a & 1) << 4);
+    }
+
+    /** 初始置换，返回 [s0, s1]。 */
+    private static int[] qrcInitialPermutation(byte[] input) {
+        int s0 = qrcBitnum(input, 57, 31) | qrcBitnum(input, 49, 30) | qrcBitnum(input, 41, 29) | qrcBitnum(input, 33, 28)
+                | qrcBitnum(input, 25, 27) | qrcBitnum(input, 17, 26) | qrcBitnum(input, 9, 25) | qrcBitnum(input, 1, 24)
+                | qrcBitnum(input, 59, 23) | qrcBitnum(input, 51, 22) | qrcBitnum(input, 43, 21) | qrcBitnum(input, 35, 20)
+                | qrcBitnum(input, 27, 19) | qrcBitnum(input, 19, 18) | qrcBitnum(input, 11, 17) | qrcBitnum(input, 3, 16)
+                | qrcBitnum(input, 61, 15) | qrcBitnum(input, 53, 14) | qrcBitnum(input, 45, 13) | qrcBitnum(input, 37, 12)
+                | qrcBitnum(input, 29, 11) | qrcBitnum(input, 21, 10) | qrcBitnum(input, 13, 9) | qrcBitnum(input, 5, 8)
+                | qrcBitnum(input, 63, 7) | qrcBitnum(input, 55, 6) | qrcBitnum(input, 47, 5) | qrcBitnum(input, 39, 4)
+                | qrcBitnum(input, 31, 3) | qrcBitnum(input, 23, 2) | qrcBitnum(input, 15, 1) | qrcBitnum(input, 7, 0);
+        int s1 = qrcBitnum(input, 56, 31) | qrcBitnum(input, 48, 30) | qrcBitnum(input, 40, 29) | qrcBitnum(input, 32, 28)
+                | qrcBitnum(input, 24, 27) | qrcBitnum(input, 16, 26) | qrcBitnum(input, 8, 25) | qrcBitnum(input, 0, 24)
+                | qrcBitnum(input, 58, 23) | qrcBitnum(input, 50, 22) | qrcBitnum(input, 42, 21) | qrcBitnum(input, 34, 20)
+                | qrcBitnum(input, 26, 19) | qrcBitnum(input, 18, 18) | qrcBitnum(input, 10, 17) | qrcBitnum(input, 2, 16)
+                | qrcBitnum(input, 60, 15) | qrcBitnum(input, 52, 14) | qrcBitnum(input, 44, 13) | qrcBitnum(input, 36, 12)
+                | qrcBitnum(input, 28, 11) | qrcBitnum(input, 20, 10) | qrcBitnum(input, 12, 9) | qrcBitnum(input, 4, 8)
+                | qrcBitnum(input, 62, 7) | qrcBitnum(input, 54, 6) | qrcBitnum(input, 46, 5) | qrcBitnum(input, 38, 4)
+                | qrcBitnum(input, 30, 3) | qrcBitnum(input, 22, 2) | qrcBitnum(input, 14, 1) | qrcBitnum(input, 6, 0);
+        return new int[]{s0, s1};
+    }
+
+    /** 逆置换：将 s0/s1 写回 8 字节 out。 */
+    private static void qrcInversePermutation(int s0, int s1, byte[] out) {
+        out[3] = (byte) (qrcBitnumIntr(s1, 7, 7) | qrcBitnumIntr(s0, 7, 6) | qrcBitnumIntr(s1, 15, 5) | qrcBitnumIntr(s0, 15, 4)
+                | qrcBitnumIntr(s1, 23, 3) | qrcBitnumIntr(s0, 23, 2) | qrcBitnumIntr(s1, 31, 1) | qrcBitnumIntr(s0, 31, 0));
+        out[2] = (byte) (qrcBitnumIntr(s1, 6, 7) | qrcBitnumIntr(s0, 6, 6) | qrcBitnumIntr(s1, 14, 5) | qrcBitnumIntr(s0, 14, 4)
+                | qrcBitnumIntr(s1, 22, 3) | qrcBitnumIntr(s0, 22, 2) | qrcBitnumIntr(s1, 30, 1) | qrcBitnumIntr(s0, 30, 0));
+        out[1] = (byte) (qrcBitnumIntr(s1, 5, 7) | qrcBitnumIntr(s0, 5, 6) | qrcBitnumIntr(s1, 13, 5) | qrcBitnumIntr(s0, 13, 4)
+                | qrcBitnumIntr(s1, 21, 3) | qrcBitnumIntr(s0, 21, 2) | qrcBitnumIntr(s1, 29, 1) | qrcBitnumIntr(s0, 29, 0));
+        out[0] = (byte) (qrcBitnumIntr(s1, 4, 7) | qrcBitnumIntr(s0, 4, 6) | qrcBitnumIntr(s1, 12, 5) | qrcBitnumIntr(s0, 12, 4)
+                | qrcBitnumIntr(s1, 20, 3) | qrcBitnumIntr(s0, 20, 2) | qrcBitnumIntr(s1, 28, 1) | qrcBitnumIntr(s0, 28, 0));
+        out[7] = (byte) (qrcBitnumIntr(s1, 3, 7) | qrcBitnumIntr(s0, 3, 6) | qrcBitnumIntr(s1, 11, 5) | qrcBitnumIntr(s0, 11, 4)
+                | qrcBitnumIntr(s1, 19, 3) | qrcBitnumIntr(s0, 19, 2) | qrcBitnumIntr(s1, 27, 1) | qrcBitnumIntr(s0, 27, 0));
+        out[6] = (byte) (qrcBitnumIntr(s1, 2, 7) | qrcBitnumIntr(s0, 2, 6) | qrcBitnumIntr(s1, 10, 5) | qrcBitnumIntr(s0, 10, 4)
+                | qrcBitnumIntr(s1, 18, 3) | qrcBitnumIntr(s0, 18, 2) | qrcBitnumIntr(s1, 26, 1) | qrcBitnumIntr(s0, 26, 0));
+        out[5] = (byte) (qrcBitnumIntr(s1, 1, 7) | qrcBitnumIntr(s0, 1, 6) | qrcBitnumIntr(s1, 9, 5) | qrcBitnumIntr(s0, 9, 4)
+                | qrcBitnumIntr(s1, 17, 3) | qrcBitnumIntr(s0, 17, 2) | qrcBitnumIntr(s1, 25, 1) | qrcBitnumIntr(s0, 25, 0));
+        out[4] = (byte) (qrcBitnumIntr(s1, 0, 7) | qrcBitnumIntr(s0, 0, 6) | qrcBitnumIntr(s1, 8, 5) | qrcBitnumIntr(s0, 8, 4)
+                | qrcBitnumIntr(s1, 16, 3) | qrcBitnumIntr(s0, 16, 2) | qrcBitnumIntr(s1, 24, 1) | qrcBitnumIntr(s0, 24, 0));
+    }
+
+    /** Feistel 轮函数 f(state, key)。 */
+    private static int qrcDesF(int state, byte[] key) {
+        int t1 = qrcBitnumIntl(state, 31, 0) | ((state & 0xF0000000) >>> 1) | qrcBitnumIntl(state, 4, 5)
+                | qrcBitnumIntl(state, 3, 6) | ((state & 0x0F000000) >>> 3) | qrcBitnumIntl(state, 8, 11)
+                | qrcBitnumIntl(state, 7, 12) | ((state & 0x00F00000) >>> 5) | qrcBitnumIntl(state, 12, 17)
+                | qrcBitnumIntl(state, 11, 18) | ((state & 0x000F0000) >>> 7) | qrcBitnumIntl(state, 16, 23);
+        int t2 = qrcBitnumIntl(state, 15, 0) | ((state & 0x0000F000) << 15) | qrcBitnumIntl(state, 20, 5)
+                | qrcBitnumIntl(state, 19, 6) | ((state & 0x00000F00) << 13) | qrcBitnumIntl(state, 24, 11)
+                | qrcBitnumIntl(state, 23, 12) | ((state & 0x000000F0) << 11) | qrcBitnumIntl(state, 28, 17)
+                | qrcBitnumIntl(state, 27, 18) | ((state & 0x0000000F) << 9) | qrcBitnumIntl(state, 0, 23);
+        int[] lrg = {(t1 >>> 24) & 0xFF, (t1 >>> 16) & 0xFF, (t1 >>> 8) & 0xFF,
+                (t2 >>> 24) & 0xFF, (t2 >>> 16) & 0xFF, (t2 >>> 8) & 0xFF};
+        for (int i = 0; i < 6; i++) lrg[i] ^= key[i] & 0xFF;
+        int s = (QRC_SBOX[0][qrcSboxBit(lrg[0] >>> 2)] << 28)
+                | (QRC_SBOX[1][qrcSboxBit(((lrg[0] & 0x03) << 4) | (lrg[1] >>> 4))] << 24)
+                | (QRC_SBOX[2][qrcSboxBit(((lrg[1] & 0x0F) << 2) | (lrg[2] >>> 6))] << 20)
+                | (QRC_SBOX[3][qrcSboxBit(lrg[2] & 0x3F)] << 16)
+                | (QRC_SBOX[4][qrcSboxBit(lrg[3] >>> 2)] << 12)
+                | (QRC_SBOX[5][qrcSboxBit(((lrg[3] & 0x03) << 4) | (lrg[4] >>> 4))] << 8)
+                | (QRC_SBOX[6][qrcSboxBit(((lrg[4] & 0x0F) << 2) | (lrg[5] >>> 6))] << 4)
+                | QRC_SBOX[7][qrcSboxBit(lrg[5] & 0x3F)];
+        return qrcBitnumIntl(s, 15, 0) | qrcBitnumIntl(s, 6, 1) | qrcBitnumIntl(s, 19, 2) | qrcBitnumIntl(s, 20, 3)
+                | qrcBitnumIntl(s, 28, 4) | qrcBitnumIntl(s, 11, 5) | qrcBitnumIntl(s, 27, 6) | qrcBitnumIntl(s, 16, 7)
+                | qrcBitnumIntl(s, 0, 8) | qrcBitnumIntl(s, 14, 9) | qrcBitnumIntl(s, 22, 10) | qrcBitnumIntl(s, 25, 11)
+                | qrcBitnumIntl(s, 4, 12) | qrcBitnumIntl(s, 17, 13) | qrcBitnumIntl(s, 30, 14) | qrcBitnumIntl(s, 9, 15)
+                | qrcBitnumIntl(s, 1, 16) | qrcBitnumIntl(s, 7, 17) | qrcBitnumIntl(s, 23, 18) | qrcBitnumIntl(s, 13, 19)
+                | qrcBitnumIntl(s, 31, 20) | qrcBitnumIntl(s, 26, 21) | qrcBitnumIntl(s, 2, 22) | qrcBitnumIntl(s, 8, 23)
+                | qrcBitnumIntl(s, 18, 24) | qrcBitnumIntl(s, 12, 25) | qrcBitnumIntl(s, 29, 26) | qrcBitnumIntl(s, 5, 27)
+                | qrcBitnumIntl(s, 21, 28) | qrcBitnumIntl(s, 10, 29) | qrcBitnumIntl(s, 3, 30) | qrcBitnumIntl(s, 24, 31);
+    }
+
+    /** 单次 DES 加/解密一个 8 字节分组（schedule 为 16x6 轮密钥）。 */
+    private static void qrcDesCrypt(byte[] input, byte[][] schedule, byte[] output) {
+        int[] state = qrcInitialPermutation(input);
+        int s0 = state[0];
+        int s1 = state[1];
+        for (int i = 0; i < 15; i++) {
+            int prev = s1;
+            s1 = qrcDesF(s1, schedule[i]) ^ s0;
+            s0 = prev;
+        }
+        s0 = qrcDesF(s1, schedule[15]) ^ s0;
+        qrcInversePermutation(s0, s1, output);
+    }
+
+    /** 生成 16 轮子密钥；decrypt=true 时轮序逆排。key 为 8 字节切片（offset 起）。 */
+    private static byte[][] qrcKeySchedule(byte[] key, int offset, boolean decrypt) {
+        byte[][] schedule = new byte[16][6];
+        byte[] slice = new byte[8];
+        System.arraycopy(key, offset, slice, 0, 8);
+        int c = 0;
+        int d = 0;
+        for (int i = 0; i < 28; i++) {
+            c |= qrcBitnum(slice, QRC_KEY_PERM_C[i], 31 - i);
+            d |= qrcBitnum(slice, QRC_KEY_PERM_D[i], 31 - i);
+        }
+        for (int i = 0; i < 16; i++) {
+            int shift = QRC_KEY_RND_SHIFT[i];
+            c = ((c << shift) | (c >>> (28 - shift))) & 0xFFFFFFF0;
+            d = ((d << shift) | (d >>> (28 - shift))) & 0xFFFFFFF0;
+            int togen = decrypt ? 15 - i : i;
+            for (int j = 0; j < 24; j++) {
+                schedule[togen][j / 8] |= (byte) qrcBitnumIntr(c, QRC_KEY_COMPRESSION[j], 7 - (j % 8));
+            }
+            for (int j = 24; j < 48; j++) {
+                schedule[togen][j / 8] |= (byte) qrcBitnumIntr(d, QRC_KEY_COMPRESSION[j] - 27, 7 - (j % 8));
+            }
+        }
+        return schedule;
+    }
+
+    /** 3DES（EDE3）解密密钥编排，返回 3 组 schedule。 */
+    private static byte[][][] qrcTripleDesKeySetup(byte[] key) {
+        return new byte[][][]{
+                qrcKeySchedule(key, 16, true),
+                qrcKeySchedule(key, 8, false),
+                qrcKeySchedule(key, 0, true),
+        };
+    }
+
+    private static void qrcTripleDesCrypt(byte[] input, byte[][][] schedule, byte[] output) {
+        byte[] buf = new byte[8];
+        qrcDesCrypt(input, schedule[0], buf);
+        qrcDesCrypt(buf, schedule[1], output);
+        qrcDesCrypt(output, schedule[2], buf);
+        System.arraycopy(buf, 0, output, 0, 8);
+    }
+
     // ================= 封面 =================
 
     // 官方 kw/pic.js
@@ -1347,6 +1833,691 @@ public class LxApi {
         JsonObject item = mgLookup(song);
         if (item == null) return "";
         return mgImg(str(item, "img3"), str(item, "img2"), str(item, "img1"));
+    }
+
+    // ================= 热搜 / 搜索建议 =================
+
+    // 官方 kw/hotSearch.js
+    private static List<String> hotSearchKw() throws Exception {
+        String url = "http://hotword.kuwo.cn/hotword.s?prod=kwplayer_ar_9.3.0.1&corp=kuwo&newver=2&vipver=9.3.0.1"
+                + "&source=kwplayer_ar_9.3.0.1_40.apk&p2p=1&notrace=0&uid=0&plat=kwplayer_ar&rformat=json&encoding=utf8&tabid=1";
+        JsonObject root = parseObj(get(url, headers("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 9;)")));
+        List<String> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "tagvalue")) {
+            String key = str(obj(el), "key");
+            if (!key.isEmpty()) list.add(decodeName(key));
+        }
+        return list;
+    }
+
+    // 官方 kg/hotSearch.js
+    private static List<String> hotSearchKg() throws Exception {
+        String url = "http://gateway.kugou.com/api/v3/search/hot_tab?signature=ee44edb9d7155821412d220bcaf509dd&appid=1005&clientver=10026&plat=0";
+        Map<String, String> h = headers(
+                "dfid", "1ssiv93oVqMp27cirf2CvoF1",
+                "mid", "156798703528610303473757548878786007104",
+                "clienttime", "1584257267",
+                "x-router", "msearch.kugou.com",
+                "User-Agent", "Android9-AndroidPhone-10020-130-0-searchrecommendprotocol-wifi",
+                "kg-rc", "1");
+        JsonObject root = parseObj(get(url, h));
+        List<String> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "data"), "list")) {
+            for (JsonElement k : arr(obj(el), "keywords")) {
+                String word = str(obj(k), "keyword");
+                if (!word.isEmpty()) list.add(decodeName(word));
+            }
+        }
+        return list;
+    }
+
+    // 官方 tx/hotSearch.js
+    private static List<String> hotSearchTx() throws Exception {
+        JsonObject param = new JsonObject();
+        param.addProperty("search_id", "");
+        param.addProperty("uin", 0);
+        JsonObject hotkey = new JsonObject();
+        hotkey.addProperty("method", "GetHotkeyForQQMusicPC");
+        hotkey.addProperty("module", "tencent_musicsoso_hotkey.HotkeyService");
+        hotkey.add("param", param);
+        JsonObject comm = new JsonObject();
+        comm.addProperty("ct", "19");
+        comm.addProperty("cv", "1803");
+        comm.addProperty("guid", "0");
+        comm.addProperty("patch", "118");
+        comm.addProperty("psrf_access_token_expiresAt", 0);
+        comm.addProperty("psrf_qqaccess_token", "");
+        comm.addProperty("psrf_qqopenid", "");
+        comm.addProperty("psrf_qqunionid", "");
+        comm.addProperty("tmeAppID", "qqmusic");
+        comm.addProperty("tmeLoginType", 0);
+        comm.addProperty("uin", "0");
+        comm.addProperty("wid", "0");
+        JsonObject data = new JsonObject();
+        data.add("comm", comm);
+        data.add("hotkey", hotkey);
+        JsonObject root = parseObj(postJson("https://u.y.qq.com/cgi-bin/musicu.fcg",
+                headers("User-Agent", UA_PC, "Referer", "https://y.qq.com/portal/player.html"), data.toString()));
+        List<String> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(obj(root, "hotkey"), "data"), "vec_hotkey")) {
+            String query = str(obj(el), "query");
+            if (!query.isEmpty()) list.add(decodeName(query));
+        }
+        return list;
+    }
+
+    // 官方 wy/hotSearch.js（eapi）
+    private static List<String> hotSearchWy() throws Exception {
+        JsonObject param = new JsonObject();
+        param.addProperty("id", "HOT_SEARCH_SONG#@#");
+        JsonObject root = wyEapi("/api/search/chart/detail", param);
+        List<String> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "data"), "itemList")) {
+            String word = str(obj(el), "searchWord");
+            if (!word.isEmpty()) list.add(word);
+        }
+        return list;
+    }
+
+    // 官方 mg/hotSearch.js
+    private static List<String> hotSearchMg() throws Exception {
+        JsonObject root = parseObj(get("http://jadeite.migu.cn:7090/music_search/v3/search/hotword",
+                headers("User-Agent", UA_MOBILE)));
+        List<String> list = new ArrayList<>();
+        JsonArray hotwords = arr(obj(root, "data"), "hotwords");
+        if (hotwords.size() > 0) {
+            for (JsonElement el : arr(obj(hotwords.get(0)), "hotwordList")) {
+                JsonObject item = obj(el);
+                if (item != null && "song".equals(str(item, "resourceType"))) {
+                    String word = str(item, "word");
+                    if (!word.isEmpty()) list.add(word);
+                }
+            }
+        }
+        return list;
+    }
+
+    // 官方 kw/tipSearch.js
+    private static List<String> tipSearchKw(String keyword) throws Exception {
+        // https 证书链在部分环境校验失败，http 与酷我其它接口一致可用
+        String url = "http://tips.kuwo.cn/t.s?corp=kuwo&newver=3&p2p=1&notrace=0&c=mbox&w=" + enc(keyword)
+                + "&encoding=utf8&rformat=json";
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE, "Referer", "http://www.kuwo.cn/")));
+        List<String> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "WORDITEMS")) {
+            String word = str(obj(el), "RELWORD");
+            if (!word.isEmpty()) list.add(decodeName(word));
+        }
+        return list;
+    }
+
+    // 官方 kg/tipSearch.js（官方 createHttpFetch 返回 body.data，故取 data[0]）
+    private static List<String> tipSearchKg(String keyword) throws Exception {
+        String url = "https://searchtip.kugou.com/getSearchTip?MusicTipCount=10&keyword=" + enc(keyword);
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_PC, "Referer", "https://www.kugou.com/")));
+        List<String> list = new ArrayList<>();
+        JsonArray data = arr(root, "data");
+        if (data.size() > 0) {
+            for (JsonElement el : arr(obj(data.get(0)), "RecordDatas")) {
+                String word = str(obj(el), "HintInfo");
+                if (!word.isEmpty()) list.add(decodeName(word));
+            }
+        }
+        return list;
+    }
+
+    // 官方 tx/tipSearch.js（smartbox，取歌曲建议拼 "歌名 - 歌手"）
+    private static List<String> tipSearchTx(String keyword) throws Exception {
+        String url = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?is_xml=0&format=json&key=" + enc(keyword)
+                + "&loginUin=0&hostUin=0&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0";
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_PC,
+                "Referer", "https://y.qq.com/portal/player.html")));
+        List<String> list = new ArrayList<>();
+        JsonObject song = obj(obj(root, "data"), "song");
+        for (JsonElement el : arr(song, "itemlist")) {
+            JsonObject item = obj(el);
+            if (item == null || str(item, "name").isEmpty()) continue;
+            String singer = str(item, "singer");
+            list.add(decodeName(str(item, "name")) + (singer.isEmpty() ? "" : " - " + decodeName(singer)));
+        }
+        return list;
+    }
+
+    // 官方 wy/tipSearch.js（weapi suggest/web）
+    private static List<String> tipSearchWy(String keyword) throws Exception {
+        JsonObject param = new JsonObject();
+        param.addProperty("s", keyword);
+        JsonObject root = wyWeapi("https://music.163.com/weapi/search/suggest/web", param);
+        List<String> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "result"), "songs")) {
+            JsonObject item = obj(el);
+            if (item == null || str(item, "name").isEmpty()) continue;
+            String singer = joinNames(arr(item, "artists"), "name");
+            list.add(str(item, "name") + (singer.isEmpty() ? "" : " - " + singer));
+        }
+        return list;
+    }
+
+    // 官方 mg/tipSearch.js 的 music.migu.cn/v3/api/search/suggest 已下线（返回网页），
+    // 改用咪咕搜索接口取歌曲拼 "歌名 - 歌手" 作建议。
+    private static List<String> tipSearchMg(String keyword) throws Exception {
+        List<String> list = new ArrayList<>();
+        for (LxSong song : searchMg(keyword, 1, 10)) {
+            list.add(song.name + (song.singer.isEmpty() ? "" : " - " + song.singer));
+            if (list.size() >= 10) break;
+        }
+        return list;
+    }
+
+    // ================= 专辑 / 歌手搜索 =================
+
+    private static Album newAlbum(String source) {
+        Album album = new Album();
+        album.source = source;
+        return album;
+    }
+
+    private static Singer newSinger(String source) {
+        Singer singer = new Singer();
+        singer.source = source;
+        return singer;
+    }
+
+    /** 去掉 QQ 搜索高亮标签 <em>...</em> 并解实体。 */
+    private static String stripTags(String s) {
+        return decodeName(s == null ? "" : s.replaceAll("<[^>]+>", ""));
+    }
+
+    // 酷我专辑搜索：r.s ft=album&stype=albumlist（单引号伪 JSON，albumlist 数组）
+    private static List<Album> searchAlbumKw(String keyword, int page, int limit) throws Exception {
+        String url = "http://search.kuwo.cn/r.s?all=" + enc(keyword) + "&pn=" + (page - 1) + "&rn=" + limit
+                + "&encoding=utf8&rformat=json&ft=album&stype=albumlist";
+        JsonObject root = parseKwObj(get(url, headers("User-Agent", UA_MOBILE)));
+        List<Album> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "albumlist")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Album album = newAlbum("kw");
+            album.id = str(item, "albumid");
+            if (album.id.isEmpty()) album.id = str(item, "id");
+            album.name = decodeName(str(item, "name"));
+            album.singer = decodeName(str(item, "artist")).replace("&", "、");
+            album.img = str(item, "hts_img");
+            if (album.img.isEmpty()) album.img = str(item, "img");
+            album.total = parseInt(str(item, "songnum"));
+            album.desc = decodeName(str(item, "info"));
+            if (!album.id.isEmpty()) list.add(album);
+        }
+        return list;
+    }
+
+    // 酷我歌手搜索：r.s ft=artist（abslist，封面 BASEPICPATH+PICPATH）
+    private static List<Singer> searchSingerKw(String keyword, int page, int limit) throws Exception {
+        String url = "http://search.kuwo.cn/r.s?client=kt&all=" + enc(keyword) + "&pn=" + (page - 1) + "&rn=" + limit
+                + "&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1&show_copyright_off=1&newver=1"
+                + "&ft=artist&cluster=0&strategy=2012&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1";
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE)));
+        String basePic = str(root, "BASEPICPATH");
+        List<Singer> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "abslist")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Singer singer = newSinger("kw");
+            singer.id = str(item, "ARTISTID");
+            singer.name = decodeName(str(item, "ARTIST"));
+            String pic = str(item, "PICPATH");
+            singer.img = pic.isEmpty() ? "" : (pic.startsWith("http") ? pic : basePic + pic);
+            singer.songCount = parseInt(str(item, "SONGNUM"));
+            singer.albumCount = parseInt(str(item, "ALBUMNUM"));
+            singer.desc = decodeName(str(item, "desc"));
+            if (!singer.id.isEmpty()) list.add(singer);
+        }
+        return list;
+    }
+
+    // 酷狗专辑搜索：mobilecdn api/v3/search/album
+    private static List<Album> searchAlbumKg(String keyword, int page, int limit) throws Exception {
+        String url = "http://mobilecdn.kugou.com/api/v3/search/album?format=json&keyword=" + enc(keyword)
+                + "&page=" + page + "&pagesize=" + limit + "&showtype=1";
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE)));
+        List<Album> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "data"), "info")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Album album = newAlbum("kg");
+            album.id = str(item, "albumid");
+            album.name = decodeName(str(item, "albumname"));
+            album.singer = decodeName(str(item, "singername"));
+            album.img = str(item, "imgurl").replace("{size}", "240");
+            album.total = parseInt(str(item, "songcount"));
+            album.desc = decodeName(str(item, "intro"));
+            if (!album.id.isEmpty()) list.add(album);
+        }
+        return list;
+    }
+
+    // 酷狗歌手搜索：mobilecdn api/v3/search/singer（只有 id+名，无封面/计数）
+    private static List<Singer> searchSingerKg(String keyword, int page, int limit) throws Exception {
+        String url = "http://mobilecdn.kugou.com/api/v3/search/singer?format=json&keyword=" + enc(keyword)
+                + "&page=" + page + "&pagesize=" + limit + "&showtype=1";
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE)));
+        List<Singer> list = new ArrayList<>();
+        JsonElement data = root.get("data");
+        if (data != null && data.isJsonArray()) {
+            for (JsonElement el : data.getAsJsonArray()) {
+                JsonObject item = obj(el);
+                if (item == null) continue;
+                Singer singer = newSinger("kg");
+                singer.id = str(item, "singerid");
+                singer.name = decodeName(str(item, "singername"));
+                if (!singer.id.isEmpty() && !"0".equals(singer.id)) list.add(singer);
+                if (list.size() >= limit) break;
+            }
+        }
+        return list;
+    }
+
+    // QQ 专辑搜索：DoSearchForQQMusicDesktop search_type=2
+    private static List<Album> searchAlbumTx(String keyword, int page, int limit) throws Exception {
+        JsonObject body = txSearchBody(keyword, page, limit, 2);
+        List<Album> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(body, "album"), "list")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Album album = newAlbum("tx");
+            album.id = str(item, "albumMID");
+            album.name = stripTags(str(item, "albumName"));
+            album.singer = stripTags(str(item, "singerName"));
+            album.img = str(item, "albumPic");
+            if (album.img.isEmpty()) album.img = txImg(album.id, "");
+            album.desc = str(item, "publicTime");
+            if (!album.id.isEmpty()) list.add(album);
+        }
+        return list;
+    }
+
+    // QQ 歌手搜索：search_type=1
+    private static List<Singer> searchSingerTx(String keyword, int page, int limit) throws Exception {
+        JsonObject body = txSearchBody(keyword, page, limit, 1);
+        List<Singer> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(body, "singer"), "list")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Singer singer = newSinger("tx");
+            singer.id = str(item, "singerMID");
+            singer.name = stripTags(str(item, "singerName"));
+            singer.img = str(item, "singerPic");
+            singer.songCount = parseInt(str(item, "songNum"));
+            singer.albumCount = parseInt(str(item, "albumNum"));
+            if (!singer.id.isEmpty()) list.add(singer);
+        }
+        return list;
+    }
+
+    // 网易专辑搜索：cloudsearch type=10
+    private static List<Album> searchAlbumWy(String keyword, int page, int limit) throws Exception {
+        JsonObject root = wyCloudSearch(keyword, 10, page, limit);
+        List<Album> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "result"), "albums")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Album album = newAlbum("wy");
+            album.id = str(item, "id");
+            album.name = str(item, "name");
+            JsonObject artist = obj(item, "artist");
+            album.singer = artist == null ? "" : str(artist, "name");
+            album.img = str(item, "picUrl");
+            album.total = parseInt(str(item, "size"));
+            album.desc = str(item, "description");
+            if (!album.id.isEmpty()) list.add(album);
+        }
+        return list;
+    }
+
+    // 网易歌手搜索：cloudsearch type=100
+    private static List<Singer> searchSingerWy(String keyword, int page, int limit) throws Exception {
+        JsonObject root = wyCloudSearch(keyword, 100, page, limit);
+        List<Singer> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "result"), "artists")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Singer singer = newSinger("wy");
+            singer.id = str(item, "id");
+            singer.name = str(item, "name");
+            singer.img = str(item, "picUrl");
+            singer.songCount = parseInt(str(item, "musicSize"));
+            singer.albumCount = parseInt(str(item, "albumSize"));
+            singer.desc = str(item, "briefDesc");
+            if (!singer.id.isEmpty()) list.add(singer);
+        }
+        return list;
+    }
+
+    private static JsonObject wyCloudSearch(String keyword, int type, int page, int limit) throws Exception {
+        JsonObject param = new JsonObject();
+        param.addProperty("s", keyword);
+        param.addProperty("type", type);
+        param.addProperty("limit", limit);
+        param.addProperty("total", page == 1);
+        param.addProperty("offset", limit * (page - 1));
+        return wyEapi("/api/cloudsearch/pc", param);
+    }
+
+    // 咪咕专辑搜索：searchSwitch album=1
+    private static List<Album> searchAlbumMg(String keyword, int page, int limit) throws Exception {
+        JsonObject root = mgSearchRaw(keyword, page, limit,
+                "{\"song\":0,\"album\":1,\"singer\":0,\"tagSong\":0,\"mvSong\":0,\"bestShow\":0,\"songlist\":0,\"lyricSong\":0}");
+        List<Album> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "albumResultData"), "result")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Album album = newAlbum("mg");
+            album.id = str(item, "id");
+            album.name = str(item, "name");
+            album.singer = str(item, "singer");
+            album.img = mgFirstImg(arr(item, "imgItems"));
+            album.desc = str(item, "desc");
+            if (!album.id.isEmpty()) list.add(album);
+        }
+        return list;
+    }
+
+    // 咪咕歌手搜索：searchSwitch singer=1
+    private static List<Singer> searchSingerMg(String keyword, int page, int limit) throws Exception {
+        JsonObject root = mgSearchRaw(keyword, page, limit,
+                "{\"song\":0,\"album\":0,\"singer\":1,\"tagSong\":0,\"mvSong\":0,\"bestShow\":0,\"songlist\":0,\"lyricSong\":0}");
+        List<Singer> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "singerResultData"), "result")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            Singer singer = newSinger("mg");
+            singer.id = str(item, "id");
+            singer.name = str(item, "name");
+            singer.img = mgFirstImg(arr(item, "singerPicUrl"));
+            singer.songCount = parseInt(str(item, "songCount"));
+            singer.albumCount = parseInt(str(item, "albumCount"));
+            if (!singer.id.isEmpty()) list.add(singer);
+        }
+        return list;
+    }
+
+    private static String mgFirstImg(JsonArray imgs) {
+        if (imgs != null && imgs.size() > 0 && obj(imgs.get(0)) != null) {
+            return mgImg(str(obj(imgs.get(0)), "img"));
+        }
+        return "";
+    }
+
+    // ================= 专辑详情 / 歌手歌曲 =================
+
+    // 官方 kw/album.js getAlbumListDetail（stype=albuminfo，伪 JSON）
+    private static List<LxSong> albumDetailKw(String albumId) throws Exception {
+        String url = "http://search.kuwo.cn/r.s?pn=0&rn=1000&stype=albuminfo&albumid=" + albumId
+                + "&show_copyright_off=0&encoding=utf&vipver=MUSIC_9.1.0";
+        JsonObject root = parseKwObj(get(url, headers("User-Agent", UA_MOBILE)));
+        String albumName = decodeName(str(root, "name"));
+        String img = str(root, "hts_img");
+        if (img.isEmpty()) img = str(root, "img");
+        List<LxSong> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "musiclist")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            LxSong song = kwMusicItem(item);
+            song.albumName = albumName;
+            song.albumId = albumId;
+            if (song.img.isEmpty()) song.img = img;
+            list.add(song);
+        }
+        return list;
+    }
+
+    // 酷我歌手歌曲：stype=artist2music
+    private static List<LxSong> singerSongsKw(String singerId, int page, int limit) throws Exception {
+        String url = "http://search.kuwo.cn/r.s?pn=" + (page - 1) + "&rn=" + limit
+                + "&stype=artist2music&artistid=" + singerId
+                + "&show_copyright_off=0&encoding=utf8&rformat=json&vermerge=1&mobi=1&client=kt";
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE)));
+        List<LxSong> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "musiclist")) {
+            JsonObject item = obj(el);
+            if (item != null) list.add(kwMusicItem(item));
+        }
+        return list;
+    }
+
+    /** 酷我 musiclist 项（专辑详情/歌手歌曲字段一致，大小写两套键名都认）。 */
+    private static LxSong kwMusicItem(JsonObject item) {
+        LxSong song = newSong("kw");
+        song.name = decodeName(firstStr(item, "name", "SONGNAME"));
+        song.singer = decodeName(firstStr(item, "artist", "ARTIST")).replace("&", "、");
+        song.albumName = decodeName(firstStr(item, "album", "ALBUM"));
+        song.albumId = firstStr(item, "albumid", "ALBUMID");
+        song.songmid = firstStr(item, "id", "MUSICRID").replace("MUSIC_", "");
+        song.duration = parseInt(firstStr(item, "duration", "DURATION"));
+        song.img = str(item, "pic");
+        String formats = str(item, "formats");
+        if (!formats.isEmpty()) {
+            List<String> types = new ArrayList<>();
+            if (formats.contains("MP3128")) types.add("128k");
+            if (formats.contains("MP3H")) types.add("320k");
+            if (formats.contains("ALFLAC")) types.add("flac");
+            if (formats.contains("HIRFLAC")) types.add("flac24bit");
+            song.types = joinTypes(types);
+        } else {
+            song.types = kwTypes(firstStr(item, "N_MINFO", "MINFO"));
+        }
+        return song;
+    }
+
+    private static String firstStr(JsonObject item, String... keys) {
+        for (String key : keys) {
+            String value = str(item, key);
+            if (!value.isEmpty()) return value;
+        }
+        return "";
+    }
+
+    // 官方 kg/album.js getAlbumDetail（mobiles api/v3/album/song，分页取全）
+    private static List<LxSong> albumDetailKg(String albumId) throws Exception {
+        List<LxSong> list = new ArrayList<>();
+        for (int page = 1; page <= 10; page++) {
+            String url = "http://mobiles.kugou.com/api/v3/album/song?version=9108&albumid=" + albumId
+                    + "&plat=0&pagesize=200&area_code=0&page=" + page + "&with_res_tag=0";
+            JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE)));
+            JsonObject data = obj(root, "data");
+            JsonArray info = arr(data, "info");
+            if (info.size() == 0) break;
+            for (JsonElement el : info) {
+                JsonObject item = obj(el);
+                if (item != null) list.add(kgMobileSong(item));
+            }
+            int total = parseInt(str(data, "total"));
+            if (info.size() < 200 || (total > 0 && list.size() >= total)) break;
+        }
+        return list;
+    }
+
+    // 官方 kg/singer.js getSingerSongList（mobiles api/v5/singer/song）
+    private static List<LxSong> singerSongsKg(String singerId, int page, int limit) throws Exception {
+        String url = "http://mobiles.kugou.com/api/v5/singer/song?singerid=" + singerId
+                + "&page=" + page + "&pagesize=" + limit;
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE)));
+        List<LxSong> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "data"), "info")) {
+            JsonObject item = obj(el);
+            if (item != null) list.add(kgMobileSong(item));
+        }
+        return list;
+    }
+
+    /** 酷狗 mobiles 接口歌曲项（专辑详情/歌手歌曲）：filename="歌手 - 歌名"，各音质 hash 齐全。 */
+    private static LxSong kgMobileSong(JsonObject item) {
+        LxSong song = newSong("kg");
+        String filename = decodeName(str(item, "filename"));
+        int sep = filename.indexOf(" - ");
+        if (sep > 0) {
+            song.singer = filename.substring(0, sep).trim();
+            song.name = filename.substring(sep + 3).trim();
+        } else {
+            song.name = filename;
+        }
+        if (!str(item, "songname").isEmpty()) song.name = decodeName(str(item, "songname"));
+        if (!str(item, "singername").isEmpty()) song.singer = decodeName(str(item, "singername"));
+        song.albumName = decodeName(str(item, "album_name"));
+        song.albumId = str(item, "album_id");
+        song.songmid = str(item, "audio_id");
+        if (song.songmid.isEmpty()) song.songmid = str(item, "album_audio_id");
+        song.hash = str(item, "hash");
+        song.putHash("128k", str(item, "hash"));
+        song.putHash("320k", str(item, "320hash"));
+        song.putHash("flac", str(item, "sqhash"));
+        song.putHash("flac24bit", str(item, "hash_high"));
+        song.duration = parseInt(str(item, "duration"));
+        JsonObject trans = obj(item, "trans_param");
+        if (trans != null) song.img = str(trans, "union_cover").replace("{size}", "240");
+        List<String> types = new ArrayList<>();
+        if (lng(item, "filesize") != 0) types.add("128k");
+        if (lng(item, "320filesize") != 0) types.add("320k");
+        if (lng(item, "sqfilesize") != 0) types.add("flac");
+        if (lng(item, "filesize_high") != 0) types.add("flac24bit");
+        song.types = joinTypes(types);
+        return song;
+    }
+
+    // QQ 专辑详情：c.y.qq.com fcg_v8_album_info_cp（data.list）
+    private static List<LxSong> albumDetailTx(String albumMid) throws Exception {
+        String url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_album_info_cp.fcg?albummid=" + albumMid
+                + "&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0";
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_PC, "Referer", "https://y.qq.com/")));
+        JsonObject data = obj(root, "data");
+        List<LxSong> list = new ArrayList<>();
+        for (JsonElement el : arr(data, "list")) {
+            JsonObject item = obj(el);
+            if (item == null || str(item, "songmid").isEmpty()) continue;
+            LxSong song = newSong("tx");
+            song.name = decodeName(str(item, "songname"));
+            song.singer = joinNames(arr(item, "singer"), "name");
+            song.albumName = decodeName(str(item, "albumname"));
+            song.albumId = str(item, "albummid");
+            song.songmid = str(item, "songmid");
+            song.duration = parseInt(str(item, "interval"));
+            song.img = txImg(song.albumId, "");
+            List<String> types = new ArrayList<>();
+            if (lng(item, "size128") != 0) types.add("128k");
+            if (lng(item, "size320") != 0) types.add("320k");
+            if (lng(item, "sizeflac") != 0) types.add("flac");
+            song.types = joinTypes(types);
+            list.add(song);
+        }
+        return list;
+    }
+
+    // 网易专辑详情：eapi /api/v1/album/{id}（songs 无 privilege，types 为空）
+    private static List<LxSong> albumDetailWy(String albumId) throws Exception {
+        JsonObject param = new JsonObject();
+        param.addProperty("id", parseLong(albumId));
+        JsonObject root = wyEapi("/api/v1/album/" + albumId, param);
+        List<LxSong> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "songs")) {
+            JsonObject item = obj(el);
+            if (item != null) list.add(wySong(item, obj(item, "privilege")));
+        }
+        return list;
+    }
+
+    // 网易歌手热门歌曲：eapi /api/artist/top/song（约 50 首，本地分页）
+    private static List<LxSong> singerSongsWy(String singerId, int page, int limit) throws Exception {
+        JsonObject param = new JsonObject();
+        param.addProperty("id", parseLong(singerId));
+        JsonObject root = wyEapi("/api/artist/top/song", param);
+        List<LxSong> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "songs")) {
+            JsonObject item = obj(el);
+            if (item != null) list.add(wySong(item, obj(item, "privilege")));
+        }
+        return slice(list, page, limit);
+    }
+
+    // 官方 mg/album.js getAlbumDetail（queryAlbumSong，分页取全上限 5 页）
+    private static List<LxSong> albumDetailMg(String albumId) throws Exception {
+        List<LxSong> list = new ArrayList<>();
+        Set<String> ids = new HashSet<>();
+        for (int page = 1; page <= 5; page++) {
+            String url = "http://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/queryAlbumSong?albumId=" + albumId
+                    + "&pageNo=" + page;
+            JsonObject root = parseObj(get(url, mgHeaders()));
+            JsonArray songs = arr(root, "songList");
+            if (songs.size() == 0) songs = arr(obj(root, "data"), "songList");
+            if (songs.size() == 0) break;
+            int before = list.size();
+            for (JsonElement el : songs) {
+                JsonObject item = obj(el);
+                if (item == null || str(item, "songId").isEmpty() || !ids.add(str(item, "songId"))) continue;
+                LxSong song = newSong("mg");
+                song.name = str(item, "songName");
+                song.singer = joinNames(arr(item, "artists"), "name");
+                song.albumName = str(item, "album");
+                song.albumId = str(item, "albumId");
+                song.songmid = str(item, "songId");
+                song.duration = parseDuration(str(item, "length"));
+                JsonArray imgs = arr(item, "albumImgs");
+                if (imgs.size() > 0 && obj(imgs.get(0)) != null) song.img = str(obj(imgs.get(0)), "img");
+                song.types = mgTypes(arr(item, "newRateFormats"));
+                list.add(song);
+            }
+            if (list.size() == before) break;
+        }
+        return list;
+    }
+
+    /**
+     * 酷我单引号伪 JSON 转标准 JSON（官方 kw/util objStr2JSON 的等价实现）：
+     * 扫描器处理字符串内撇号（后跟 , } ] : 才算结束）、双引号转义与 \'。
+     */
+    private static JsonObject parseKwObj(String body) {
+        if (body == null || body.trim().isEmpty()) return new JsonObject();
+        String text = body.trim();
+        if (!text.startsWith("{'") && !text.startsWith("[{'")) return parseObj(text);
+        StringBuilder sb = new StringBuilder(text.length() + 64);
+        boolean inStr = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!inStr) {
+                if (c == '\'') {
+                    inStr = true;
+                    sb.append('"');
+                } else {
+                    sb.append(c);
+                }
+            } else if (c == '\\' && i + 1 < text.length()) {
+                char next = text.charAt(i + 1);
+                if (next == '\'') {
+                    sb.append('\'');
+                    i++;
+                } else {
+                    sb.append(c).append(next);
+                    i++;
+                }
+            } else if (c == '\'') {
+                int j = i + 1;
+                while (j < text.length() && Character.isWhitespace(text.charAt(j))) j++;
+                if (j >= text.length() || ",}]:".indexOf(text.charAt(j)) >= 0) {
+                    inStr = false;
+                    sb.append('"');
+                } else {
+                    sb.append(c);
+                }
+            } else if (c == '"') {
+                sb.append("\\\"");
+            } else if (c == '\n') {
+                sb.append("\\n");
+            } else if (c == '\r') {
+                sb.append("\\r");
+            } else {
+                sb.append(c);
+            }
+        }
+        return parseObj(sb.toString());
     }
 
     // ================= 签名 / 加密 =================

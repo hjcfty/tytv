@@ -347,7 +347,7 @@ public class LxScriptEngine {
      * 按 LX 脚本生态的扁平字段构建 musicInfo（脚本实际读取的形态），
      * 同时附官方新版 meta 嵌套结构，两边脚本都能用：
      * {id,name,singer,albumName,albumId,source,songmid,hash,interval,img,
-     *  types:[{type,size,hash?}],_types:{128k:{size}},picUrl,songId,
+     *  types:[{type,size,hash?}],_types:{128k:{size,hash?}},picUrl,songId,
      *  meta:{songId,albumName,albumId,picUrl,qualitys,_qualitys,hash,strMediaMid,copyrightId}}
      * LxSong.img / types 若存在则反射读取（兼容字段类型 String / 集合 / 数组 / 带 type,size,hash 的对象），
      * 旧版 LxSong 无此二字段时 img=null、types=[]，不影响编译与取链。
@@ -356,6 +356,7 @@ public class LxScriptEngine {
         JsonObject info = new JsonObject();
         String img = readStringField(song, "img");
         JsonArray types = readTypes(song);
+        fillTypeHashes(song, types);
         JsonObject typesMap = new JsonObject();
         for (JsonElement el : types) {
             if (!el.isJsonObject()) continue;
@@ -430,7 +431,12 @@ public class LxScriptEngine {
         else if (raw.getClass().isArray()) {
             for (int i = 0; i < Array.getLength(raw); i++) items.add(Array.get(raw, i));
         } else if (raw instanceof String && !((String) raw).isEmpty()) {
-            for (String part : ((String) raw).split("[,|]")) items.add(part.trim());
+            // LxApi 约定 types 为斜杠分隔（"128k/320k/flac/flac24bit"），
+            // 同时兼容逗号/竖线/空白分隔的旧数据
+            for (String part : ((String) raw).split("[/,|\\s]+")) {
+                String type = part.trim();
+                if (!type.isEmpty()) items.add(type);
+            }
         }
         for (Object item : items) {
             if (item == null) continue;
@@ -454,6 +460,47 @@ public class LxScriptEngine {
             if (!str(t, "type").isEmpty()) result.add(t);
         }
         return result;
+    }
+
+    /**
+     * 把酷狗各音质 hash（LxSong.hashes）填进 types[] 各音质的 hash，
+     * buildMusicInfo 随后据此生成 _types[type].hash 与 meta.qualitys/_qualitys，
+     * 脚本按音质取 hash（官方 kg 取链必需）时才拿得到对应音质的文件 hash。
+     * 已有 hash 的条目不覆盖；128k 缺失时用 song.hash（即 128k 的 hash）补；
+     * types 里没有、但 hashes 里有的音质补一条 {type,size:null,hash}，
+     * 避免 types 为空时脚本完全拿不到音质/hash 信息。
+     * 注意不能用 song.hashFor(quality)：它无记录时回退 128k hash，
+     * 会把 128k 的 hash 错填到 flac 等音质上。
+     */
+    private static void fillTypeHashes(LxSong song, JsonArray types) {
+        if (song == null || types == null) return;
+        Map<String, String> hashes = song.hashes;
+        java.util.Set<String> present = new java.util.HashSet<>();
+        for (JsonElement el : types) {
+            if (!el.isJsonObject()) continue;
+            JsonObject t = el.getAsJsonObject();
+            String type = str(t, "type");
+            if (type.isEmpty()) continue;
+            present.add(type);
+            if (!str(t, "hash").isEmpty()) continue;
+            String hash = hashes == null ? null : hashes.get(type);
+            if ((hash == null || hash.isEmpty()) && "128k".equals(type)) hash = song.hash;
+            if (hash != null && !hash.isEmpty()) t.addProperty("hash", hash);
+        }
+        if (hashes != null) {
+            for (Map.Entry<String, String> entry : hashes.entrySet()) {
+                String type = entry.getKey();
+                String hash = entry.getValue();
+                if (type == null || type.isEmpty() || present.contains(type)) continue;
+                if (hash == null || hash.isEmpty()) continue;
+                JsonObject t = new JsonObject();
+                t.addProperty("type", type);
+                t.add("size", null);
+                t.addProperty("hash", hash);
+                types.add(t);
+                present.add(type);
+            }
+        }
     }
 
     /** 脚本头部注释元信息（@name/@description/@version/@author/@homepage），照官方 parseScriptInfo。 */

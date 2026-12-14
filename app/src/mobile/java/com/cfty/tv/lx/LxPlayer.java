@@ -9,11 +9,13 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -34,6 +36,11 @@ public class LxPlayer {
         void onError(String message);
         /** 一首播完（已按播放模式决定下一步之前回调；顺序模式播到队尾也会回调且随后停止）。 */
         void onCompletion(LxSong song);
+    }
+
+    /** 定时关闭到时回调（主线程）。到时已自动暂停，界面只需刷新定时按钮状态。 */
+    public interface SleepTimerListener {
+        void onSleepTimerFinished();
     }
 
     /** 取链回调：界面层用 LxScriptEngine.requestMusicUrl 实现。 */
@@ -81,6 +88,26 @@ public class LxPlayer {
     private AudioManager audioManager;
     private AudioFocusRequest focusRequest;
     private boolean resumeOnFocusGain;
+    /** 不喜欢列表读写（切歌时现读，保证界面直接改 LxStore 也立即生效）。 */
+    private LxStore store;
+    /** 定时关闭截止时刻（elapsedRealtime 基准），0 表示未设置。 */
+    private volatile long sleepDeadlineMs;
+    /** 定时到时正赶上 prepare 中：先记下，prepared 后不自动开播。 */
+    private boolean sleepPausePending;
+    private SleepTimerListener sleepTimerListener;
+    private final Runnable sleepTimerRunnable = () -> {
+        sleepDeadlineMs = 0;
+        if (player != null && prepared) {
+            pauseInternal();
+        } else if (player != null) {
+            // 还在 prepare：prepared 回调里看到此标记就不 start
+            sleepPausePending = true;
+            playing = false;
+            notifyPlayState();
+        }
+        SleepTimerListener listener = sleepTimerListener;
+        if (listener != null) listener.onSleepTimerFinished();
+    };
 
     private LxPlayer(Context context) {
         this.context = context.getApplicationContext();
@@ -222,9 +249,12 @@ public class LxPlayer {
         runOnMain(() -> step(false, false));
     }
 
-    /** 停止播放并撤下通知服务，保留队列。 */
+    /** 停止播放并撤下通知服务，保留队列；同时取消定时关闭。 */
     public void stop() {
         runOnMain(() -> {
+            mainHandler.removeCallbacks(sleepTimerRunnable);
+            sleepDeadlineMs = 0;
+            sleepPausePending = false;
             generation++;
             releasePlayer();
             playing = false;
@@ -296,36 +326,160 @@ public class LxPlayer {
         });
     }
 
+    // ---------- 定时关闭 ----------
+
+    /**
+     * 设置定时关闭：minutes 分钟后自动暂停（不退出、不清队列，点播放可继续）。
+     * minutes <= 0 等同取消。重复调用以最后一次为准。
+     */
+    public void setSleepTimer(int minutes) {
+        if (minutes <= 0) {
+            cancelSleepTimer();
+            return;
+        }
+        setSleepTimerMs(minutes * 60_000L);
+    }
+
+    /** 同 setSleepTimer，毫秒粒度（测试/自定义时长用）；<=0 取消。 */
+    public void setSleepTimerMs(long delayMs) {
+        runOnMain(() -> {
+            mainHandler.removeCallbacks(sleepTimerRunnable);
+            sleepPausePending = false;
+            if (delayMs <= 0) {
+                sleepDeadlineMs = 0;
+                return;
+            }
+            sleepDeadlineMs = SystemClock.elapsedRealtime() + delayMs;
+            mainHandler.postDelayed(sleepTimerRunnable, delayMs);
+        });
+    }
+
+    public void cancelSleepTimer() {
+        runOnMain(() -> {
+            mainHandler.removeCallbacks(sleepTimerRunnable);
+            sleepDeadlineMs = 0;
+            sleepPausePending = false;
+        });
+    }
+
+    public boolean isSleepTimerActive() {
+        return sleepDeadlineMs > SystemClock.elapsedRealtime();
+    }
+
+    /** 定时关闭剩余毫秒，未设置/已到时返回 0。 */
+    public long getSleepTimerRemainingMs() {
+        long remaining = sleepDeadlineMs - SystemClock.elapsedRealtime();
+        return Math.max(0, remaining);
+    }
+
+    public void setSleepTimerListener(SleepTimerListener listener) {
+        this.sleepTimerListener = listener;
+    }
+
+    // ---------- 不喜欢 ----------
+
+    private LxStore store() {
+        if (store == null) store = new LxStore(context);
+        return store;
+    }
+
+    public boolean isDisliked(LxSong song) {
+        return store().isDisliked(song);
+    }
+
+    /**
+     * 切换不喜欢状态，返回切换后是否已不喜欢。
+     * 若当前正在播的正是这首且刚被标记不喜欢，立即切到下一首（同样跳过不喜欢）；
+     * 队列全被不喜欢时停止播放。
+     */
+    public boolean toggleDislike(LxSong song) {
+        boolean now = store().toggleDislike(song);
+        if (now && song != null) {
+            String id = LxStore.songId(song);
+            runOnMain(() -> {
+                LxSong current = currentSong();
+                if (current != null && id.equals(LxStore.songId(current))) step(true, false);
+            });
+        }
+        return now;
+    }
+
+    /** 设置/取消不喜欢（不自动切歌，需要切歌时界面自己调 next()）。 */
+    public boolean setDisliked(LxSong song, boolean disliked) {
+        return store().setDisliked(song, disliked);
+    }
+
     // ---------- 内部 ----------
 
+    /**
+     * 切歌核心：按模式算目标下标，同时跳过不喜欢列表里的歌。
+     * 防死循环：所有扫描最多绕队列一圈；全队列都不喜欢则停播并报错，
+     * 只有当前曲没被不喜欢时目标就是当前曲（重播）。
+     * 显式点歌 playSong/playCurrent 不走这里，用户点哪首播哪首，不受不喜欢影响。
+     */
     private void step(boolean forward, boolean auto) {
         if (queue.isEmpty()) return;
+        Set<String> disliked = store().loadDislikeIds();
         int target;
-        if (mode == MODE_SINGLE_LOOP && auto) {
+        if (mode == MODE_SINGLE_LOOP && auto && !isDislikedAt(index, disliked)) {
             target = index;
+        } else if (mode == MODE_RANDOM && forward) {
+            target = randomIndex(disliked);
+            if (target < 0) {
+                stopAllDisliked();
+                return;
+            }
         } else if (mode == MODE_RANDOM) {
-            if (forward) {
-                target = randomIndex();
-            } else if (history.size() > 1) {
+            // 随机上一首：沿历史回退，跳过已被不喜欢的历史曲目
+            target = -1;
+            while (history.size() > 1) {
                 history.remove(history.size() - 1);
-                target = history.get(history.size() - 1);
-            } else {
-                target = index;
+                int candidate = history.get(history.size() - 1);
+                if (!isDislikedAt(candidate, disliked)) {
+                    target = candidate;
+                    break;
+                }
+            }
+            if (target < 0) {
+                if (!isDislikedAt(index, disliked)) {
+                    target = index;
+                } else {
+                    target = scanBackward(disliked);
+                    if (target < 0) {
+                        stopAllDisliked();
+                        return;
+                    }
+                }
             }
         } else if (forward) {
-            if (index + 1 < queue.size()) {
-                target = index + 1;
-            } else if (mode == MODE_ORDER && auto) {
-                // 顺序模式自动播到队尾：停止（onCompletion 已在调用前发出）
-                playing = false;
-                completed = true;
-                notifyPlayState();
-                return;
+            if (mode == MODE_ORDER && auto) {
+                // 顺序模式自动下一首：只向后找，队尾之后（含全是不喜欢）就停止，不回绕
+                target = -1;
+                for (int i = index + 1; i < queue.size(); i++) {
+                    if (!isDislikedAt(i, disliked)) {
+                        target = i;
+                        break;
+                    }
+                }
+                if (target < 0) {
+                    playing = false;
+                    completed = true;
+                    notifyPlayState();
+                    return;
+                }
             } else {
-                target = 0;
+                target = scanForward(disliked);
+                if (target < 0) {
+                    stopAllDisliked();
+                    return;
+                }
             }
         } else {
-            target = index - 1 >= 0 ? index - 1 : queue.size() - 1;
+            target = scanBackward(disliked);
+            if (target < 0) {
+                stopAllDisliked();
+                return;
+            }
         }
         index = target;
         if (mode != MODE_RANDOM || forward) {
@@ -334,20 +488,57 @@ public class LxPlayer {
         LxSong song = currentSong();
         notifySongChanged();
         if (song == null) return;
-        if (mode == MODE_SINGLE_LOOP && auto && currentUrl != null) {
+        if (mode == MODE_SINGLE_LOOP && auto && target == index && currentUrl != null
+                && !isDislikedAt(index, disliked)) {
             startUrl(song, currentUrl);
         } else {
             fetchAndPlay(song);
         }
     }
 
-    private int randomIndex() {
-        if (queue.size() <= 1) return index;
-        int target;
-        do {
-            target = random.nextInt(queue.size());
-        } while (target == index);
-        return target;
+    private boolean isDislikedAt(int at, Set<String> disliked) {
+        if (disliked.isEmpty() || at < 0 || at >= queue.size()) return false;
+        String id = LxStore.songId(queue.get(at));
+        return !id.isEmpty() && disliked.contains(id);
+    }
+
+    /** 从当前曲之后向前绕一圈找第一首没被不喜欢的（含当前曲本身最后兜底），全不喜欢返回 -1。 */
+    private int scanForward(Set<String> disliked) {
+        for (int step = 1; step <= queue.size(); step++) {
+            int candidate = (index + step) % queue.size();
+            if (!isDislikedAt(candidate, disliked)) return candidate;
+        }
+        return -1;
+    }
+
+    /** 从当前曲之前向后绕一圈找第一首没被不喜欢的（含当前曲本身最后兜底），全不喜欢返回 -1。 */
+    private int scanBackward(Set<String> disliked) {
+        for (int step = 1; step <= queue.size(); step++) {
+            int candidate = (index - step + queue.size() * step) % queue.size();
+            if (!isDislikedAt(candidate, disliked)) return candidate;
+        }
+        return -1;
+    }
+
+    /** 随机抽一首没被不喜欢且不同于当前曲的；只剩当前曲可播返回当前曲，全不喜欢返回 -1。 */
+    private int randomIndex(Set<String> disliked) {
+        List<Integer> candidates = new ArrayList<>();
+        for (int i = 0; i < queue.size(); i++) {
+            if (i != index && !isDislikedAt(i, disliked)) candidates.add(i);
+        }
+        if (!candidates.isEmpty()) return candidates.get(random.nextInt(candidates.size()));
+        return isDislikedAt(index, disliked) ? -1 : index;
+    }
+
+    /** 队列全被不喜欢：停播（保留队列与当前下标，取消不喜欢后可继续播）。 */
+    private void stopAllDisliked() {
+        generation++;
+        releasePlayer();
+        playing = false;
+        prepared = false;
+        completed = false;
+        notifyPlayState();
+        notifyError("队列中的歌曲都在不喜欢列表中，已停止播放");
     }
 
     private void fetchAndPlay(LxSong song) {
@@ -383,6 +574,7 @@ public class LxPlayer {
 
     private void startUrl(LxSong song, String url) {
         int gen = ++generation;
+        sleepPausePending = false;
         currentUrl = url;
         completed = false;
         prepared = false;
@@ -399,6 +591,13 @@ public class LxPlayer {
             player.setOnPreparedListener(mp -> {
                 if (gen != generation) return;
                 prepared = true;
+                if (sleepPausePending) {
+                    // 定时关闭在 prepare 期间到时：备好但不自动开播
+                    sleepPausePending = false;
+                    playing = false;
+                    notifyPlayState();
+                    return;
+                }
                 mp.start();
                 playing = true;
                 notifyPlayState();
@@ -441,6 +640,7 @@ public class LxPlayer {
 
     private void resumeInternal() {
         if (player == null || !prepared) return;
+        sleepPausePending = false;
         requestFocus();
         try {
             player.start();
