@@ -1,5 +1,7 @@
 package com.cfty.tv.lx;
 
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Base64;
 
 import com.github.catvod.net.OkHttp;
@@ -25,12 +27,17 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.regex.Matcher;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 import java.util.zip.InflaterInputStream;
 
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import okhttp3.FormBody;
 import okhttp3.MediaType;
@@ -49,6 +56,8 @@ import okhttp3.Response;
  * - LxSong.img 能从列表结果直接拿到的已填好；kw/kg 搜索结果无封面，为空串，用 pic() 补。
  * - boards() 返回的 LxPlaylist.id 是纯数字 bangid，boardDetail 也接受官方的 "kw__93" 形式。
  * - songLists() 返回的 id 原样传给 songListDetail()（kw 为 "digest-8__123"、kg 为 "id_123" 形式）。
+ * - songListTags()/songList() 为歌单广场分类筛选接口（Callback 主线程回调，JSONObject）；
+ *   同步版 songListTags(source)/songLists(source, tagId, sortId, page) 须在子线程调用。
  * - lyric() 返回 LRC 原文（[mm:ss.xx]行），无歌词时返回空串。
  */
 public class LxApi {
@@ -57,6 +66,79 @@ public class LxApi {
     private static final String UA_PC = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/86.0.4240.198 Safari/537.36";
     private static final MediaType JSON_TYPE = MediaType.parse("application/json; charset=utf-8");
     private static final Random RANDOM = new Random();
+    private static volatile Handler mainHandler;
+    private static final ExecutorService WORKER = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "lx-api");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** 歌单分类/列表异步回调，统一切回主线程，界面可直接更新 UI。 */
+    public interface Callback {
+        void onResult(JSONObject result);
+        void onError(String message);
+    }
+
+    // 官方各平台 songList.js sortList（顺序即官方顺序）：{id, tid, name}，id 为传给接口的官方值
+    private static final String[][] SORTS_KW = {{"new", "new", "最新"}, {"hot", "hot", "最热"}};
+    private static final String[][] SORTS_KG = {{"5", "recommend", "推荐"}, {"6", "hot", "最热"},
+            {"7", "new", "最新"}, {"3", "hot_collect", "热藏"}, {"8", "rise", "飙升"}};
+    private static final String[][] SORTS_TX = {{"-1", "recommend", "推荐"}, {"3", "hot", "最热"}, {"2", "new", "最新"}};
+    private static final String[][] SORTS_WY = {{"hot", "hot", "最热"}};
+    private static final String[][] SORTS_MG = {{"15127315", "recommend", "推荐"}};
+
+    private static String[][] sortsOf(String source) {
+        if ("kw".equals(source)) return SORTS_KW;
+        if ("kg".equals(source)) return SORTS_KG;
+        if ("tx".equals(source)) return SORTS_TX;
+        if ("wy".equals(source)) return SORTS_WY;
+        if ("mg".equals(source)) return SORTS_MG;
+        return new String[0][];
+    }
+
+    /** 各平台默认排序 id（与既有 songLists(source, page) 行为一致；kw 官方 sortList 首项为 new，既有广场用 hot）。 */
+    public static String defaultSortId(String source) {
+        if ("kw".equals(source)) return "hot";
+        if ("kg".equals(source)) return "5";
+        if ("tx".equals(source)) return "-1";
+        if ("wy".equals(source)) return "hot";
+        if ("mg".equals(source)) return "15127315";
+        return "";
+    }
+
+    /** 官方排序表（不发网络请求）：[{id, tid, name}]，id 原样传给 songList 的 sortId。 */
+    public static JSONArray songListSortList(String source) {
+        JSONArray arr = new JSONArray();
+        for (String[] row : sortsOf(source)) {
+            JSONObject item = new JSONObject();
+            try {
+                item.put("id", row[0]);
+                item.put("tid", row[1]);
+                item.put("name", row[2]);
+            } catch (Exception ignored) {
+            }
+            arr.put(item);
+        }
+        return arr;
+    }
+
+    /** sortId 归一化：接受官方 id 或 tid 别名（如 kg 的 hot/new），空/非法回退平台默认。 */
+    private static String normalizeSortId(String source, String sortId) {
+        if (sortId != null && !sortId.trim().isEmpty()) {
+            String v = sortId.trim();
+            for (String[] row : sortsOf(source)) {
+                if (row[0].equals(v) || row[1].equals(v)) return row[0];
+            }
+        }
+        return defaultSortId(source);
+    }
+
+    private static String normalizeTagId(String source, String tagId) {
+        if (tagId == null) return "";
+        String v = tagId.trim();
+        if ("wy".equals(source) && "全部".equals(v)) return "";
+        return v;
+    }
 
     // ================= 公共入口 =================
 
@@ -74,13 +156,113 @@ public class LxApi {
 
     /** 歌单广场（推荐/最热）。page 从 1 开始。 */
     public static List<LxPlaylist> songLists(String source, int page) throws Exception {
+        return songLists(source, "", "", page);
+    }
+
+    /**
+     * 歌单广场分类+排序（同步，子线程调用）。tagId 用 songListTags 返回的 id，空串=全部；
+     * sortId 用官方值（见 songListSortList，也接受 tid 别名），空串=平台默认。page 从 1 开始。
+     * 平台能力（官方 songList.js）：kw 选分类后排序不生效；tx 选分类后排序不生效、无分类时
+     * 排序即分类（-1 推荐/3 最热/2 最新）；wy 只有最热（官方最新已注释，实测 order=new 返回空，
+     * 故归一化为 hot）；mg 只有推荐、排序不生效；kg 分类与排序可叠加。
+     */
+    public static List<LxPlaylist> songLists(String source, String tagId, String sortId, int page) throws Exception {
         if (page < 1) page = 1;
-        if ("kw".equals(source)) return songListsKw(page);
-        if ("kg".equals(source)) return songListsKg(page);
-        if ("tx".equals(source)) return songListsTx(page);
-        if ("wy".equals(source)) return songListsWy(page);
-        if ("mg".equals(source)) return songListsMg(page);
+        String tag = normalizeTagId(source, tagId);
+        String sort = normalizeSortId(source, sortId);
+        if ("kw".equals(source)) return songListsKw(tag, sort, page);
+        if ("kg".equals(source)) return songListsKg(tag, sort, page);
+        if ("tx".equals(source)) return songListsTx(tag, sort, page);
+        if ("wy".equals(source)) return songListsWy(tag, sort, page);
+        if ("mg".equals(source)) return songListsMg(tag, sort, page);
         return new ArrayList<>();
+    }
+
+    /**
+     * 歌单广场分类+排序（异步，主线程回调）。结果 JSONObject：
+     * {source, tagId, sortId, page, list:[{id, name, img, desc, source, total, playCount, play_count}]}
+     * list 项字段与既有 LxPlaylist 一致（play_count 为官方字段名别名），id 原样传 songListDetail。
+     */
+    public static void songList(String source, String tagId, String sortId, int page, Callback cb) {
+        if (cb == null) return;
+        final int p = Math.max(1, page);
+        runAsync(cb, () -> {
+            List<LxPlaylist> list = songLists(source, tagId, sortId, p);
+            JSONObject result = new JSONObject();
+            result.put("source", source == null ? "" : source);
+            result.put("tagId", normalizeTagId(source, tagId));
+            result.put("sortId", normalizeSortId(source, sortId));
+            result.put("page", p);
+            JSONArray arr = new JSONArray();
+            for (LxPlaylist item : list) arr.put(playlistToJson(item));
+            result.put("list", arr);
+            return result;
+        }, "获取歌单失败");
+    }
+
+    /**
+     * 歌单分类标签（异步，主线程回调）。结果 JSONObject：
+     * {source, tags:[{id, name, group, source}], hotTags:[{id, name, source}], hotTag: 同 hotTags,
+     *  groups:[{name, list:[同 tags 项]}], sorts:[{id, tid, name}], defaultSortId}
+     * tags 为扁平数组、group 为官方分组名（无分组时为空串）；groups 为官方分组形状。
+     * 热门标签请求失败时降级为空数组，不拖垮全部分类（官方 Promise.all 会整体失败）。
+     */
+    public static void songListTags(String source, Callback cb) {
+        if (cb == null) return;
+        runAsync(cb, () -> songListTags(source), "获取歌单分类失败");
+    }
+
+    /** 歌单分类标签（同步，子线程调用），结构同 songListTags(source, Callback)。未知平台抛 Exception。 */
+    public static JSONObject songListTags(String source) throws Exception {
+        if ("kw".equals(source)) return songListTagsKw();
+        if ("kg".equals(source)) return songListTagsKg();
+        if ("tx".equals(source)) return songListTagsTx();
+        if ("wy".equals(source)) return songListTagsWy();
+        if ("mg".equals(source)) return songListTagsMg();
+        throw new Exception("未知平台: " + source);
+    }
+
+    private interface JsonTask {
+        JSONObject run() throws Exception;
+    }
+
+    private static void runAsync(Callback cb, JsonTask task, String errText) {
+        WORKER.execute(() -> {
+            try {
+                JSONObject result = task.run();
+                postMain(() -> cb.onResult(result));
+            } catch (Exception e) {
+                String msg = e.getMessage() == null || e.getMessage().isEmpty() ? errText : e.getMessage();
+                postMain(() -> cb.onError(msg));
+            }
+        });
+    }
+
+    private static void postMain(Runnable r) {
+        Handler h = mainHandler;
+        if (h == null) {
+            synchronized (LxApi.class) {
+                h = mainHandler;
+                if (h == null) {
+                    h = new Handler(Looper.getMainLooper());
+                    mainHandler = h;
+                }
+            }
+        }
+        h.post(r);
+    }
+
+    private static JSONObject playlistToJson(LxPlaylist p) throws Exception {
+        JSONObject item = new JSONObject();
+        item.put("id", p.id == null ? "" : p.id);
+        item.put("name", p.name == null ? "" : p.name);
+        item.put("img", p.img == null ? "" : p.img);
+        item.put("desc", p.desc == null ? "" : p.desc);
+        item.put("source", p.source == null ? "" : p.source);
+        item.put("total", p.total);
+        item.put("playCount", p.playCount == null ? "" : p.playCount);
+        item.put("play_count", p.playCount == null ? "" : p.playCount);
+        return item;
     }
 
     /** 歌单详情歌曲（尽量一次取全，上限约 3000 首）。id 用 songLists 返回的 id。 */
@@ -638,14 +820,147 @@ public class LxApi {
 
     // ================= 歌单广场 =================
 
-    // 官方 kw/songList.js getList（无标签、最热）
-    private static List<LxPlaylist> songListsKw(int page) throws Exception {
-        String url = "http://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&appUid=76039576&&pn="
-                + page + "&rn=36&order=hot";
-        JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE)));
-        JsonObject data = obj(root, "data");
+    /** 分类收集器：扁平 tags（带 group）+ hotTags + 官方分组 groups，统一组装结果。 */
+    private static class TagCollector {
+        final String source;
+        final JSONArray tags = new JSONArray();
+        final JSONArray hotTags = new JSONArray();
+        final LinkedHashMap<String, JSONArray> groups = new LinkedHashMap<>();
+
+        TagCollector(String source) {
+            this.source = source;
+        }
+
+        void add(String id, String name, String group) throws Exception {
+            if (id == null || id.isEmpty() || name == null || name.isEmpty()) return;
+            JSONObject item = new JSONObject();
+            item.put("id", id);
+            item.put("name", name);
+            item.put("group", group == null ? "" : group);
+            item.put("source", source);
+            tags.put(item);
+            String g = group == null ? "" : group;
+            JSONArray list = groups.get(g);
+            if (list == null) {
+                list = new JSONArray();
+                groups.put(g, list);
+            }
+            list.put(item);
+        }
+
+        void addHot(String id, String name) throws Exception {
+            if (id == null || id.isEmpty() || name == null || name.isEmpty()) return;
+            JSONObject item = new JSONObject();
+            item.put("id", id);
+            item.put("name", name);
+            item.put("source", source);
+            hotTags.put(item);
+        }
+
+        JSONObject build() throws Exception {
+            JSONObject result = new JSONObject();
+            result.put("source", source);
+            result.put("tags", tags);
+            result.put("hotTags", hotTags);
+            result.put("hotTag", hotTags);
+            JSONArray groupArr = new JSONArray();
+            for (Map.Entry<String, JSONArray> e : groups.entrySet()) {
+                JSONObject g = new JSONObject();
+                g.put("name", e.getKey());
+                g.put("list", e.getValue());
+                groupArr.put(g);
+            }
+            result.put("groups", groupArr);
+            result.put("sorts", songListSortList(source));
+            result.put("defaultSortId", defaultSortId(source));
+            return result;
+        }
+    }
+
+    private interface JsonCall {
+        JsonObject run() throws Exception;
+    }
+
+    /** 官方 tryNum 重试：业务 code 不符时最多请求 3 次，仍不符抛 Exception（既有列表原不校验 code）。 */
+    private static JsonObject retryCode(JsonCall call, String key, String ok, String what) throws Exception {
+        JsonObject root = null;
+        for (int i = 0; i < 3; i++) {
+            root = call.run();
+            if (ok.equals(str(root, key))) return root;
+        }
+        throw new Exception(what + "失败（" + key + "=" + str(root, key) + "）");
+    }
+
+    // ---- kw 酷我：官方 kw/songList.js getTag/getHotTag/getList，sortList 最新 new/最热 hot ----
+
+    private static JSONObject songListTagsKw() throws Exception {
+        TagCollector collector = new TagCollector("kw");
+        String tagsUrl = "http://wapi.kuwo.cn/api/pc/classify/playlist/getTagList?cmd=rcm_keyword_playlist&user=0&prod=kwplayer_pc_9.0.5.0&vipver=9.0.5.0&source=kwplayer_pc_9.0.5.0&loginUid=0&loginSid=0&appUid=76039576";
+        JsonObject root = retryCode(() -> parseObj(get(tagsUrl, headers("User-Agent", UA_MOBILE))),
+                "code", "200", "酷我歌单分类");
+        for (JsonElement el : arr(root, "data")) {
+            JsonObject type = obj(el);
+            if (type == null) continue;
+            for (JsonElement sub : arr(type, "data")) {
+                JsonObject item = obj(sub);
+                if (item == null) continue;
+                collector.add(str(item, "id") + "-" + str(item, "digest"),
+                        decodeName(str(item, "name")), decodeName(str(type, "name")));
+            }
+        }
+        try {
+            String hotUrl = "http://wapi.kuwo.cn/api/pc/classify/playlist/getRcmTagList?loginUid=0&loginSid=0&appUid=76039576";
+            JsonObject hotRoot = retryCode(() -> parseObj(get(hotUrl, headers("User-Agent", UA_MOBILE))),
+                    "code", "200", "酷我热门标签");
+            JsonArray data = arr(hotRoot, "data");
+            JsonObject first = data.size() > 0 ? obj(data.get(0)) : null;
+            for (JsonElement el : arr(first, "data")) {
+                JsonObject item = obj(el);
+                if (item == null) continue;
+                collector.addHot(str(item, "id") + "-" + str(item, "digest"), decodeName(str(item, "name")));
+            }
+        } catch (Exception ignored) {
+            // 热门标签降级为空，不拖垮全部分类
+        }
+        return collector.build();
+    }
+
+    // 官方 kw getList：无标签 order=sortId；标签 id-digest 中 digest=10000 走 getTagPlayList、
+    // digest=43（专区）走 er.s 且无分页（官方 total/limit 固定 1000，page 不生效）；选分类后排序不生效
+    private static List<LxPlaylist> songListsKw(String tagId, String sortId, int page) throws Exception {
+        if (tagId.isEmpty()) {
+            String url = "http://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList?loginUid=0&loginSid=0&appUid=76039576&&pn="
+                    + page + "&rn=36&order=" + sortId;
+            JsonObject root = retryCode(() -> parseObj(get(url, headers("User-Agent", UA_MOBILE))),
+                    "code", "200", "酷我歌单");
+            return kwPlaylists(arr(obj(root, "data"), "data"));
+        }
+        int dash = tagId.lastIndexOf('-');
+        String id = dash > 0 ? tagId.substring(0, dash) : tagId;
+        String type = dash > 0 ? tagId.substring(dash + 1) : "10000";
+        if ("10000".equals(type)) {
+            String url = "http://wapi.kuwo.cn/api/pc/classify/playlist/getTagPlayList?loginUid=0&loginSid=0&appUid=76039576&pn="
+                    + page + "&id=" + enc(id) + "&rn=36";
+            JsonObject root = retryCode(() -> parseObj(get(url, headers("User-Agent", UA_MOBILE))),
+                    "code", "200", "酷我分类歌单");
+            return kwPlaylists(arr(obj(root, "data"), "data"));
+        }
+        if ("43".equals(type)) {
+            String url = "http://mobileinterfaces.kuwo.cn/er.s?type=get_pc_qz_data&f=web&id=" + enc(id) + "&prod=pc";
+            String body = "";
+            for (int i = 0; i < 3 && (body == null || body.trim().isEmpty() || "[]".equals(body.trim())); i++) {
+                body = get(url, headers("User-Agent", UA_MOBILE));
+            }
+            return kwPlaylists43(body);
+        }
+        throw new Exception("酷我分类类型不支持: " + type);
+    }
+
+    // 官方 kw filterList
+    private static List<LxPlaylist> kwPlaylists(JsonArray raw) {
         List<LxPlaylist> list = new ArrayList<>();
-        for (JsonElement el : arr(data, "data")) {
+        if (raw == null) return list;
+        for (JsonElement el : raw) {
             JsonObject item = obj(el);
             if (item == null) continue;
             LxPlaylist p = newPlaylist("kw");
@@ -660,10 +975,74 @@ public class LxApi {
         return list;
     }
 
-    // 官方 kg/songList.js getSongList（推荐 t=5）
-    private static List<LxPlaylist> songListsKg(int page) throws Exception {
-        String url = "http://www2.kugou.kugou.com/yueku/v9/special/getSpecial?is_ajax=1&cdn=cdn&t=5&c=&p=" + page;
-        JsonObject root = parseObj(get(url, headers("User-Agent", UA_PC)));
+    // 官方 kw filterList2（专区数组）；官方还收 album，本壳歌单详情不支持 digest-13 专辑，故只收 songlist/list
+    private static List<LxPlaylist> kwPlaylists43(String body) {
+        List<LxPlaylist> list = new ArrayList<>();
+        if (body == null || body.trim().isEmpty()) return list;
+        JsonElement root = JsonParser.parseString(body.trim());
+        if (root == null || !root.isJsonArray()) return list;
+        for (JsonElement sectionEl : root.getAsJsonArray()) {
+            JsonObject section = obj(sectionEl);
+            if (section == null) continue;
+            for (JsonElement el : arr(section, "list")) {
+                JsonObject item = obj(el);
+                if (item == null) continue;
+                String type = str(item, "type");
+                if (!"songlist".equals(type) && !"list".equals(type)) continue;
+                LxPlaylist p = newPlaylist("kw");
+                p.id = "digest-" + str(item, "digest") + "__" + str(item, "id");
+                p.name = decodeName(str(item, "name"));
+                p.img = str(item, "img");
+                p.desc = decodeName(str(item, "desc"));
+                p.total = parseInt(str(item, "total"));
+                long listen = lng(item, "listencnt");
+                p.playCount = listen > 0 ? formatPlayCount(listen) : str(item, "play_count");
+                list.add(p);
+            }
+        }
+        return list;
+    }
+
+    // ---- kg 酷狗：官方 kg/songList.js getTags/getSongList，sortList 5推荐/6最热/7最新/3热藏/8飙升 ----
+
+    private static JSONObject songListTagsKg() throws Exception {
+        TagCollector collector = new TagCollector("kg");
+        String url = "http://www2.kugou.kugou.com/yueku/v9/special/getSpecial?is_smarty=1&";
+        JsonObject root = retryCode(() -> parseObj(get(url, headers("User-Agent", UA_PC))),
+                "status", "1", "酷狗歌单分类");
+        JsonObject data = obj(root, "data");
+        JsonObject tagids = obj(data, "tagids");
+        if (tagids != null) {
+            for (Map.Entry<String, JsonElement> entry : tagids.entrySet()) {
+                JsonObject group = obj(entry.getValue());
+                for (JsonElement el : arr(group, "data")) {
+                    JsonObject item = obj(el);
+                    if (item == null) continue;
+                    collector.add(str(item, "id"), decodeName(str(item, "name")), entry.getKey());
+                }
+            }
+        }
+        JsonObject hotTag = obj(data, "hotTag");
+        if (hotTag != null && "1".equals(str(hotTag, "status"))) {
+            JsonObject hotData = obj(hotTag, "data");
+            if (hotData != null) {
+                for (Map.Entry<String, JsonElement> entry : hotData.entrySet()) {
+                    JsonObject item = obj(entry.getValue());
+                    if (item == null) continue;
+                    collector.addHot(str(item, "special_id"), decodeName(str(item, "special_name")));
+                }
+            }
+        }
+        return collector.build();
+    }
+
+    // 官方 kg getSongList：t=sortId、c=tagId 可叠加。官方 getList 在无分类/第1页/推荐时还会
+    // 前置 guess_special_recommend 推荐列表，既有广场未做此事，为保持旧方法行为一致此处不前置
+    private static List<LxPlaylist> songListsKg(String tagId, String sortId, int page) throws Exception {
+        String url = "http://www2.kugou.kugou.com/yueku/v9/special/getSpecial?is_ajax=1&cdn=cdn&t="
+                + sortId + "&c=" + enc(tagId) + "&p=" + page;
+        JsonObject root = retryCode(() -> parseObj(get(url, headers("User-Agent", UA_PC))),
+                "status", "1", "酷狗歌单");
         List<LxPlaylist> list = new ArrayList<>();
         for (JsonElement el : arr(root, "special_db")) {
             JsonObject item = obj(el);
@@ -683,8 +1062,92 @@ public class LxApi {
         return list;
     }
 
+    // ---- tx QQ：官方 tx/songList.js getTag/getHotTag/getList，sortList -1推荐/3最热/2最新 ----
+
+    private static JSONObject songListTagsTx() throws Exception {
+        TagCollector collector = new TagCollector("tx");
+        String tagsUrl = "https://u.y.qq.com/cgi-bin/musicu.fcg?loginUin=0&hostUin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=wk_v15.json&needNewCode=0&data=%7B%22tags%22%3A%7B%22method%22%3A%22get_all_categories%22%2C%22param%22%3A%7B%22qq%22%3A%22%22%7D%2C%22module%22%3A%22playlist.PlaylistAllCategoriesServer%22%7D%7D";
+        JsonObject root = retryCode(() -> parseObj(get(tagsUrl, headers("User-Agent", UA_PC))),
+                "code", "0", "QQ歌单分类");
+        JsonObject data = obj(obj(root, "tags"), "data");
+        for (JsonElement el : arr(data, "v_group")) {
+            JsonObject group = obj(el);
+            if (group == null) continue;
+            for (JsonElement sub : arr(group, "v_item")) {
+                JsonObject item = obj(sub);
+                if (item == null) continue;
+                collector.add(str(item, "id"), decodeName(str(item, "name")),
+                        decodeName(str(group, "group_name")));
+            }
+        }
+        try {
+            // 官方 getHotTag：抓 category_playlist.html 里的 js_tag_item
+            String html = get("https://c.y.qq.com/node/pc/wk_v15/category_playlist.html",
+                    headers("User-Agent", UA_PC));
+            Matcher m = Pattern.compile("class=\"c_bg_link js_tag_item\" data-id=\"(\\w+)\">(.+?)</a>")
+                    .matcher(html == null ? "" : html);
+            while (m.find()) {
+                collector.addHot(m.group(1), decodeName(m.group(2).replaceAll("<[^>]+>", "")).trim());
+            }
+        } catch (Exception ignored) {
+            // 热门标签降级为空，不拖垮全部分类
+        }
+        return collector.build();
+    }
+
+    // 官方 tx getList：无分类且 sort=-1 走推荐流；无分类 sort=3/2 时把 sortId 当分类 id；
+    // 有分类时按分类取列表、排序不生效
+    private static List<LxPlaylist> songListsTx(String tagId, String sortId, int page) throws Exception {
+        if (tagId.isEmpty() && "-1".equals(sortId)) return songListsTxRecommend(page);
+        String categoryId = tagId.isEmpty() ? sortId : tagId;
+        int id;
+        try {
+            id = Integer.parseInt(categoryId);
+        } catch (Exception e) {
+            throw new Exception("QQ分类 id 不合法: " + categoryId);
+        }
+        JsonObject param = new JsonObject();
+        param.addProperty("titleid", id);
+        param.addProperty("caller", "0");
+        param.addProperty("category_id", id);
+        param.addProperty("size", 36);
+        param.addProperty("page", page - 1);
+        param.addProperty("use_page", 1);
+        JsonObject playlist = new JsonObject();
+        playlist.addProperty("method", "get_category_content");
+        playlist.add("param", param);
+        playlist.addProperty("module", "playlist.PlayListCategoryServer");
+        JsonObject comm = new JsonObject();
+        comm.addProperty("cv", 1602);
+        comm.addProperty("ct", 20);
+        JsonObject data = new JsonObject();
+        data.add("comm", comm);
+        data.add("playlist", playlist);
+        String url = "https://u.y.qq.com/cgi-bin/musicu.fcg?loginUin=0&hostUin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=wk_v15.json&needNewCode=0&data="
+                + enc(data.toString());
+        JsonObject root = retryCode(() -> parseObj(get(url, headers("User-Agent", UA_PC))),
+                "code", "0", "QQ分类歌单");
+        JsonObject content = obj(obj(obj(root, "playlist"), "data"), "content");
+        List<LxPlaylist> list = new ArrayList<>();
+        for (JsonElement el : arr(content, "v_item")) {
+            JsonObject basic = obj(obj(el), "basic");
+            if (basic == null) continue;
+            LxPlaylist p = newPlaylist("tx");
+            p.id = str(basic, "tid");
+            p.name = decodeName(str(basic, "title"));
+            JsonObject cover = obj(basic, "cover");
+            p.img = cover == null ? "" : str(cover, "medium_url");
+            if (p.img.isEmpty() && cover != null) p.img = str(cover, "default_url");
+            p.desc = decodeName(str(basic, "desc")).replace("<br>", "\n");
+            p.total = parseInt(str(basic, "song_cnt"));
+            p.playCount = formatPlayCount(lng(basic, "play_cnt"));
+            list.add(p);
+        }
+        return list;
+    }
+
     // 官方 tx/songList.js getRecommendList
-    private static List<LxPlaylist> songListsTx(int page) throws Exception {
+    private static List<LxPlaylist> songListsTxRecommend(int page) throws Exception {
         JsonObject feedReq = new JsonObject();
         feedReq.addProperty("From", (page - 1) * 36);
         feedReq.addProperty("Size", 36);
@@ -703,7 +1166,8 @@ public class LxApi {
         data.add("playlist", playlist);
         String url = "https://u.y.qq.com/cgi-bin/musicu.fcg?loginUin=0&hostUin=0&format=json&inCharset=utf-8&outCharset=utf-8&notice=0&platform=wk_v15.json&needNewCode=0&data="
                 + enc(data.toString());
-        JsonObject root = parseObj(get(url, headers("User-Agent", UA_PC)));
+        JsonObject root = retryCode(() -> parseObj(get(url, headers("User-Agent", UA_PC))),
+                "code", "0", "QQ推荐歌单");
         JsonObject feedRsp = obj(obj(obj(root, "playlist"), "data"), "FeedRsp");
         List<LxPlaylist> list = new ArrayList<>();
         for (JsonElement el : arr(feedRsp, "List")) {
@@ -723,15 +1187,54 @@ public class LxApi {
         return list;
     }
 
-    // 官方 wy/songList.js getList（weapi，全部/最热）
-    private static List<LxPlaylist> songListsWy(int page) throws Exception {
+    // ---- wy 网易：官方 wy/songList.js getTag/getHotTag/getList，sortList 只有最热 hot ----
+
+    private static JSONObject songListTagsWy() throws Exception {
+        TagCollector collector = new TagCollector("wy");
+        JsonObject root = retryCode(
+                () -> wyWeapi("https://music.163.com/weapi/playlist/catalogue", new JsonObject()),
+                "code", "200", "网易歌单分类");
+        JsonObject categories = obj(root, "categories");
+        JsonArray sub = arr(root, "sub");
+        if (categories != null) {
+            // 官方 filterTagInfo：按 categories 分组，标签 id 即分类名（cat 参数）
+            for (Map.Entry<String, JsonElement> entry : categories.entrySet()) {
+                String groupName = entry.getValue().isJsonPrimitive()
+                        ? entry.getValue().getAsString() : "";
+                for (JsonElement el : sub) {
+                    JsonObject item = obj(el);
+                    if (item == null || !entry.getKey().equals(str(item, "category"))) continue;
+                    collector.add(str(item, "name"), str(item, "name"), groupName);
+                }
+            }
+        }
+        try {
+            JsonObject hotRoot = retryCode(
+                    () -> wyWeapi("https://music.163.com/weapi/playlist/hottags", new JsonObject()),
+                    "code", "200", "网易热门标签");
+            for (JsonElement el : arr(hotRoot, "tags")) {
+                JsonObject tag = obj(obj(el), "playlistTag");
+                if (tag == null) continue;
+                collector.addHot(str(tag, "name"), str(tag, "name"));
+            }
+        } catch (Exception ignored) {
+            // 热门标签降级为空，不拖垮全部分类
+        }
+        return collector.build();
+    }
+
+    // 官方 wy getList（weapi）：cat=分类名（空=全部）、order=sortId；官方 sortList 只有 hot，
+    // new 已被官方注释且实测返回空列表，normalizeSortId 已把非法排序归一化为 hot
+    private static List<LxPlaylist> songListsWy(String tagId, String sortId, int page) throws Exception {
         JsonObject param = new JsonObject();
-        param.addProperty("cat", "全部");
-        param.addProperty("order", "hot");
+        param.addProperty("cat", tagId.isEmpty() ? "全部" : tagId);
+        param.addProperty("order", sortId);
         param.addProperty("limit", 30);
         param.addProperty("offset", 30 * (page - 1));
         param.addProperty("total", true);
-        JsonObject root = wyWeapi("https://music.163.com/weapi/playlist/list", param);
+        JsonObject root = retryCode(
+                () -> wyWeapi("https://music.163.com/weapi/playlist/list", param),
+                "code", "200", "网易歌单");
         List<LxPlaylist> list = new ArrayList<>();
         for (JsonElement el : arr(root, "playlists")) {
             JsonObject item = obj(el);
@@ -748,13 +1251,72 @@ public class LxApi {
         return list;
     }
 
-    // 官方 mg/songList.js getList（推荐广场，递归 contents 中 resType=2021）
-    private static List<LxPlaylist> songListsMg(int page) throws Exception {
-        String url = "https://app.c.nf.migu.cn/pc/bmw/page-data/playlist-square-recommend/v1.0?templateVersion=2&pageNo=" + page;
-        JsonObject root = parseObj(get(url, mgHeaders()));
+    // ---- mg 咪咕：官方 mg/songList.js getTag/getList，sortList 只有推荐 15127315 ----
+
+    private static JSONObject songListTagsMg() throws Exception {
+        TagCollector collector = new TagCollector("mg");
+        String url = "https://app.c.nf.migu.cn/pc/v1.0/template/musiclistplaza-taglist/release";
+        JsonObject root = retryCode(() -> parseObj(get(url, mgHeaders())),
+                "code", "000000", "咪咕歌单分类");
+        // 官方 filterTagInfo：data[0] 为热门，其余为分组，content[].texts=[name, id]
+        JsonArray data = arr(root, "data");
+        for (int i = 0; i < data.size(); i++) {
+            JsonObject section = obj(data.get(i));
+            if (section == null) continue;
+            String group = i == 0 ? "" : str(obj(section, "header"), "title");
+            for (JsonElement el : arr(section, "content")) {
+                JsonArray texts = arr(obj(el), "texts");
+                if (texts.size() < 2) continue;
+                String name = texts.get(0).isJsonPrimitive() ? texts.get(0).getAsString() : "";
+                String id = texts.get(1).isJsonPrimitive() ? texts.get(1).getAsString() : "";
+                if (i == 0) collector.addHot(id, name);
+                else collector.add(id, name, group);
+            }
+        }
+        return collector.build();
+    }
+
+    // 官方 mg getList：无分类走推荐广场 contents（resType=2021），有分类走 listbytag；
+    // 排序 sortId 不进 URL（官方只有推荐一项）。有分类返回 contents 走 filterList2 递归，
+    // 否则取 contentItemList[1].itemList 走 filterList
+    private static List<LxPlaylist> songListsMg(String tagId, String sortId, int page) throws Exception {
+        String url = tagId.isEmpty()
+                ? "https://app.c.nf.migu.cn/pc/bmw/page-data/playlist-square-recommend/v1.0?templateVersion=2&pageNo=" + page
+                : "https://app.c.nf.migu.cn/pc/v1.0/template/musiclistplaza-listbytag/release?pageNumber="
+                        + page + "&templateVersion=2&tagId=" + enc(tagId);
+        JsonObject root = retryCode(() -> parseObj(get(url, mgHeaders())),
+                "code", "000000", "咪咕歌单");
+        JsonObject data = obj(root, "data");
         List<LxPlaylist> list = new ArrayList<>();
-        Set<String> ids = new HashSet<>();
-        mgCollectPlaylists(arr(obj(root, "data"), "contents"), list, ids);
+        JsonArray contents = arr(data, "contents");
+        if (contents.size() > 0) {
+            mgCollectPlaylists(contents, list, new HashSet<>());
+            return list;
+        }
+        JsonArray contentItemList = arr(data, "contentItemList");
+        JsonObject section = contentItemList.size() > 1 ? obj(contentItemList.get(1)) : null;
+        if (section == null || arr(section, "itemList").size() == 0) {
+            for (JsonElement el : contentItemList) {
+                JsonObject candidate = obj(el);
+                if (candidate != null && arr(candidate, "itemList").size() > 0) {
+                    section = candidate;
+                    break;
+                }
+            }
+        }
+        for (JsonElement el : arr(section, "itemList")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            LxPlaylist p = newPlaylist("mg");
+            p.id = str(obj(item, "logEvent"), "contentId");
+            if (p.id.isEmpty()) continue;
+            p.name = str(item, "title");
+            p.img = str(item, "imageUrl");
+            p.desc = "";
+            JsonArray barList = arr(item, "barList");
+            p.playCount = barList.size() > 0 ? str(obj(barList.get(0)), "title") : "";
+            list.add(p);
+        }
         return list;
     }
 

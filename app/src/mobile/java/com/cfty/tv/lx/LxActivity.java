@@ -5,7 +5,12 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -22,6 +27,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -68,6 +74,15 @@ import java.util.regex.Pattern;
  * （搜索 / 歌单 / 排行榜 / 我的），green 主题 c-primary rgb(77,175,124)。
  * 界面全部程序化构建，不依赖壳子资源，避免与上游资源冲突。
  * 数据层走并行开发的 LxApi / LxScriptEngine / LxPlayer / LxStore。
+ *
+ * 第九刀 A 界面精修（尺寸对照官方 lx-music-mobile v1.9.4 源码，见 changes9_notes_A.md）：
+ * 顶栏 42dp（HEADER_HEIGHT）、搜索栏 38dp / 输入框高 32~36dp 圆角 4、
+ * 平台/分类/排序为横向滚动下划线 tab（SourceSelector/SortTab/SearchTypeSelector 形态，
+ * 字号 15、横向内边距 14~15、下划线 1.4dp，绝不挤压竖排）、
+ * 歌曲行 54dp（LIST_ITEM_HEIGHT，序号宽 38、标题 15、副标题 11、时长 12、徽标 9）、
+ * 歌单封面圆角 4 + 来源角标 9、标签按钮圆角 4 字号 13 内边距 12/8（TagGroup）、
+ * 迷你播放栏封面 46dp 圆角 2~4 / 控制钮 46dp 图标 24（PlayerBar）、
+ * 分割线 0.4~1px（BorderWidths.normal）、正文字号 15（Text 默认）。
  */
 public class LxActivity extends AppCompatActivity {
 
@@ -108,12 +123,40 @@ public class LxActivity extends AppCompatActivity {
     private FrameLayout content;
     private View searchRow;
     private View bottomNav;
-    private final List<TextView> tabViews = new ArrayList<>();
+    private final List<LinearLayout> tabViews = new ArrayList<>();
+    private final List<ImageView> tabIconViews = new ArrayList<>();
+    private final List<TextView> tabLabelViews = new ArrayList<>();
     private View[] pages;
     private int currentTab = 0;
 
+    // 迷你播放栏（官方 PlayerBar：封面 46 + 歌名/歌手 + 播放/下一首 + 细进度条）
+    private View miniPlayer;
+    private ImageView miniCover;
+    private TextView miniTitle;
+    private TextView miniSub;
+    private ImageView miniPlayBtn;
+    private FrameLayout miniProgressTrack;
+    private View miniProgressFill;
+    private String miniSongKey = "";
+    private Boolean miniPlaying;
+    private final Runnable miniTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!alive()) return;
+            refreshMiniPlayer();
+            mainHandler.postDelayed(this, 500);
+        }
+    };
+    private final LxPlayer.Listener miniPlayerListener = new LxPlayer.Listener() {
+        @Override public void onSongChanged(LxSong song, int index) { ui(() -> refreshMiniPlayer()); }
+        @Override public void onPlayState(boolean playing) { ui(() -> refreshMiniPlayer()); }
+        @Override public void onError(String message) { ui(() -> refreshMiniPlayer()); }
+        @Override public void onCompletion(LxSong song) { ui(() -> refreshMiniPlayer()); }
+    };
+
     // 搜索页
     private EditText searchInput;
+    private TextView searchClearBtn;
     private String searchSource = "kw";
     private String keyword = "";
     private int searchPage = 1;
@@ -138,7 +181,7 @@ public class LxActivity extends AppCompatActivity {
     private int tipSeq = 0;
     private Runnable tipRunnable;
 
-    // 歌单页
+    // 歌单页（分类筛选：排序 sortId + 标签 tagId，官方 SongList HeaderBar 形态）
     private String playlistSource = "kw";
     private int playlistPage = 1;
     private final List<LxPlaylist> playlists = new ArrayList<>();
@@ -147,6 +190,20 @@ public class LxActivity extends AppCompatActivity {
     private Button playlistMore;
     private LinearLayout playlistChips;
     private boolean playlistLoaded = false;
+    private String playlistSortId = defaultSortId("kw");
+    private String playlistTagId = "";
+    private String playlistTagName = "默认";
+    private LinearLayout playlistSortChips;
+    private TextView playlistTagBtn;
+    private String playlistTagsSource = "";
+    private List<PlaylistTagGroup> playlistTagGroups;
+    private boolean playlistTagsLoading = false;
+
+    /** 歌单标签分组（官方 TagInfo.tags[]：{name, list:[{id,name,parent_id,parent_name,source}]}）。 */
+    private static class PlaylistTagGroup {
+        String name = "";
+        final List<String[]> tags = new ArrayList<>(); // 每项 {id, name}
+    }
 
     // 排行榜页
     private String boardSource = "kw";
@@ -255,6 +312,9 @@ public class LxActivity extends AppCompatActivity {
         }
         getWindow().setStatusBarColor(primary());
         setContentView(buildUi());
+        // 迷你播放栏：addListener 不占主监听（播放页 setListener 不受影响），onDestroy 注销
+        LxPlayer.get(this).addListener(miniPlayerListener);
+        refreshMiniPlayer();
         int tab = savedInstanceState == null ? 0 : savedInstanceState.getInt("tab", 0);
         showTab(tab >= 0 && tab < pages.length ? tab : 0);
         // 桌面歌词开关同步：enable 开着且有权限则恢复悬浮窗
@@ -301,6 +361,9 @@ public class LxActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        refreshMiniPlayer();
+        mainHandler.removeCallbacks(miniTick);
+        mainHandler.postDelayed(miniTick, 500);
         // 从悬浮窗权限设置页回来：已授权则直接打开桌面歌词
         if (pendingDesktopLyric && LxDesktopLyric.canDraw(this)) {
             pendingDesktopLyric = false;
@@ -314,7 +377,18 @@ public class LxActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onPause() {
+        mainHandler.removeCallbacks(miniTick);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        mainHandler.removeCallbacks(miniTick);
+        try {
+            LxPlayer.get(this).removeListener(miniPlayerListener);
+        } catch (Exception ignored) {
+        }
         mainHandler.removeCallbacks(sleepTick);
         if (tipRunnable != null) mainHandler.removeCallbacks(tipRunnable);
         super.onDestroy();
@@ -368,40 +442,30 @@ public class LxActivity extends AppCompatActivity {
             root.setPadding(0, statusBarHeight, 0, 0);
         }
 
-        // 顶部标题栏（官方 Home header，绿色主题）
+        // 顶部标题栏：官方 HEADER_HEIGHT=42，标题 18（Vertical/Header），
+        // 右侧动作钮等高紧凑排布（去 Button 默认 minWidth/minHeight，避免挤压标题）
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackgroundColor(primary());
-        header.setPadding(dp(16), dp(12), dp(8), dp(12));
+        header.setPadding(dp(16), 0, dp(6), 0);
         TextView title = new TextView(this);
         title.setText("落雪音乐");
-        title.setTextSize(sp(20));
+        title.setTextSize(sp(18));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(theme.onPrimaryColor());
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setIncludeFontPadding(false);
         header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        headerBackBtn = new Button(this);
-        headerBackBtn.setText("返回桌面");
-        headerBackBtn.setTextColor(theme.onPrimaryColor());
-        headerBackBtn.setTextSize(sp(14));
-        headerBackBtn.setBackgroundColor(Color.TRANSPARENT);
-        headerBackBtn.setAllCaps(false);
+        headerBackBtn = headerActionButton("返回桌面");
         headerBackBtn.setOnClickListener(v -> moveTaskToBack(true));
         header.addView(headerBackBtn);
-        headerExitBtn = new Button(this);
-        headerExitBtn.setText("退出应用");
-        headerExitBtn.setTextColor(theme.onPrimaryColor());
-        headerExitBtn.setTextSize(sp(14));
-        headerExitBtn.setBackgroundColor(Color.TRANSPARENT);
-        headerExitBtn.setAllCaps(false);
+        headerExitBtn = headerActionButton("退出应用");
         headerExitBtn.setOnClickListener(v -> finishAffinity());
         header.addView(headerExitBtn);
         refreshHeaderButtons();
-        Button nowPlaying = new Button(this);
-        nowPlaying.setText("正在播放");
-        nowPlaying.setTextColor(theme.onPrimaryColor());
-        nowPlaying.setTextSize(sp(14));
-        nowPlaying.setBackgroundColor(Color.TRANSPARENT);
+        Button nowPlaying = headerActionButton("♪ 正在播放");
         nowPlaying.setOnClickListener(v -> {
             LxSong current = null;
             try {
@@ -412,19 +476,20 @@ public class LxActivity extends AppCompatActivity {
             else toast("还没有播放的歌曲");
         });
         header.addView(nowPlaying);
-        root.addView(header);
+        root.addView(header, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
 
         // 搜索栏（常驻顶部，提交后跳到搜索页签）
         searchRow = buildSearchRow();
         root.addView(searchRow);
 
-        // 加载指示
-        progress = new ProgressBar(this);
+        // 加载指示：细进度条贴搜索栏下，不占整行高度（原 28dp 居中转圈太糙）
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
         progress.setVisibility(View.GONE);
-        LinearLayout progressRow = new LinearLayout(this);
-        progressRow.setGravity(Gravity.CENTER);
-        progressRow.addView(progress, new LinearLayout.LayoutParams(dp(28), dp(28)));
-        root.addView(progressRow);
+        progress.setIndeterminateTintList(ColorStateList.valueOf(primary()));
+        root.addView(progress, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
 
         // 四页签内容
         content = new FrameLayout(this);
@@ -441,40 +506,226 @@ public class LxActivity extends AppCompatActivity {
         root.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        // 底部导航
+        // 迷你播放栏（无正在播放时隐藏）+ 底部导航
+        miniPlayer = buildMiniPlayer();
+        root.addView(miniPlayer);
         root.addView(divider());
         bottomNav = buildBottomNav();
         root.addView(bottomNav);
         return root;
     }
 
-    private View buildSearchRow() {
+    /** 顶栏动作钮：42dp 等高、14sp、紧凑内边距，单行不挤压。 */
+    private Button headerActionButton(String text) {
+        Button button = new Button(this);
+        button.setText(text);
+        button.setTextSize(sp(14));
+        button.setTextColor(theme.onPrimaryColor());
+        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setAllCaps(false);
+        button.setSingleLine(true);
+        button.setIncludeFontPadding(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setPadding(dp(8), 0, dp(8), 0);
+        button.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
+        return button;
+    }
+
+    // ------------------------------------------------------------------ 迷你播放栏
+
+    /** 官方 PlayerBar：上细进度条，封面 46 + 歌名/歌手 + 播放暂停/下一首（钮 46、图标 24），点栏进播放页。 */
+    private View buildMiniPlayer() {
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setBackgroundColor(theme.mainBackgroundColor());
+        wrap.setVisibility(View.GONE);
+
+        miniProgressTrack = new FrameLayout(this);
+        miniProgressTrack.setBackgroundColor(DIVIDER);
+        miniProgressFill = new View(this);
+        miniProgressFill.setBackgroundColor(primary());
+        miniProgressTrack.addView(miniProgressFill, new FrameLayout.LayoutParams(0, dp(2)));
+        wrap.addView(miniProgressTrack, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
+
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(8), dp(12), dp(4));
+        row.setPadding(dp(8), dp(5), dp(4), dp(5));
+        miniCover = new ImageView(this);
+        miniCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        miniCover.setBackground(rounded(CHIP_BG, dp(4)));
+        row.addView(miniCover, new LinearLayout.LayoutParams(dp(46), dp(46)));
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setGravity(Gravity.CENTER_VERTICAL);
+        texts.setPadding(dp(10), 0, dp(4), 0);
+        miniTitle = new TextView(this);
+        miniTitle.setTextSize(sp(15));
+        miniTitle.setTextColor(TEXT_MAIN);
+        miniTitle.setSingleLine(true);
+        miniTitle.setEllipsize(TextUtils.TruncateAt.END);
+        miniTitle.setIncludeFontPadding(false);
+        texts.addView(miniTitle);
+        miniSub = new TextView(this);
+        miniSub.setTextSize(sp(12));
+        miniSub.setTextColor(TEXT_SUB);
+        miniSub.setSingleLine(true);
+        miniSub.setEllipsize(TextUtils.TruncateAt.END);
+        miniSub.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(3);
+        texts.addView(miniSub, subLp);
+        row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        miniPlayBtn = miniControlButton(NavIconDrawable.PLAY, v -> {
+            try {
+                LxPlayer.get(this).toggle();
+            } catch (Exception ignored) {
+            }
+            mainHandler.postDelayed(() -> refreshMiniPlayer(), 250);
+        });
+        row.addView(miniPlayBtn);
+        ImageView nextBtn = miniControlButton(NavIconDrawable.NEXT, v -> {
+            try {
+                LxPlayer.get(this).next();
+            } catch (Exception ignored) {
+            }
+            mainHandler.postDelayed(() -> refreshMiniPlayer(), 250);
+        });
+        row.addView(nextBtn);
+        row.setOnClickListener(v -> {
+            LxSong current = null;
+            try {
+                current = LxPlayer.get(this).currentSong();
+            } catch (Exception ignored) {
+            }
+            if (current != null) LxPlayActivity.start(this);
+        });
+        wrap.addView(row);
+        return wrap;
+    }
+
+    private ImageView miniControlButton(int iconType, View.OnClickListener listener) {
+        ImageView button = new ImageView(this);
+        button.setImageDrawable(new NavIconDrawable(iconType, primaryDark(), dp(24)));
+        button.setScaleType(ImageView.ScaleType.CENTER);
+        button.setPadding(dp(11), dp(11), dp(11), dp(11));
+        button.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+        button.setOnClickListener(listener);
+        return button;
+    }
+
+    /** 刷新迷你播放栏（销毁守卫：alive 才动 UI，封面只在切歌时重载）。 */
+    private void refreshMiniPlayer() {
+        if (!alive() || miniPlayer == null) return;
+        LxSong current = null;
+        boolean playing = false;
+        int position = 0;
+        int duration = 0;
+        try {
+            LxPlayer player = LxPlayer.get(this);
+            current = player.currentSong();
+            playing = player.isPlaying();
+            position = player.getPosition();
+            duration = player.getDuration();
+        } catch (Exception ignored) {
+        }
+        if (current == null) {
+            miniPlayer.setVisibility(View.GONE);
+            miniSongKey = "";
+            return;
+        }
+        miniPlayer.setVisibility(View.VISIBLE);
+        String key = songKey(current);
+        if (!key.equals(miniSongKey)) {
+            miniSongKey = key;
+            loadCover(miniCover, current.img);
+        }
+        if (!safe(current.name).contentEquals(miniTitle.getText())) {
+            miniTitle.setText(safe(current.name));
+        }
+        StringBuilder sub = new StringBuilder(safe(current.singer));
+        String sourceName = shortSourceName(safe(current.source));
+        if (!sourceName.isEmpty() && !"local".equals(current.source)) {
+            if (sub.length() > 0) sub.append(" · ");
+            sub.append(sourceName);
+        }
+        if (!sub.toString().contentEquals(miniSub.getText())) miniSub.setText(sub.toString());
+        if (miniPlaying == null || miniPlaying != playing) {
+            miniPlaying = playing;
+            miniPlayBtn.setImageDrawable(new NavIconDrawable(
+                    playing ? NavIconDrawable.PAUSE : NavIconDrawable.PLAY, primaryDark(), dp(24)));
+        }
+        if (duration <= 0 && current.duration > 0) duration = current.duration * 1000;
+        final float fraction = duration > 0
+                ? Math.max(0f, Math.min(1f, position * 1f / duration)) : 0f;
+        miniProgressTrack.post(() -> {
+            if (!alive() || miniProgressFill == null) return;
+            int width = (int) (miniProgressTrack.getWidth() * fraction);
+            ViewGroup.LayoutParams lp = miniProgressFill.getLayoutParams();
+            if (lp.width != width) {
+                lp.width = width;
+                miniProgressFill.setLayoutParams(lp);
+            }
+        });
+    }
+
+    /** 来源短名（去「音乐」后缀）：小蜗/酷我、本地等，徽标与迷你栏共用。 */
+    private String shortSourceName(String code) {
+        String name = LxSettingsUi.sourceName(code, LxSettingsUi.isRealSourceName(store));
+        if (name.endsWith("音乐") && name.length() > 2) name = name.substring(0, name.length() - 2);
+        return name;
+    }
+
+    private View buildSearchRow() {
+        // 官方 Search HeaderBar 高 38、Input 高 32 圆角 2 字号 14；此处等高对齐：
+        // 容器 46（含上下 5），输入框与搜索钮同高 36、圆角 4，底分割线 0.4~1px
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setBackgroundColor(theme.mainBackgroundColor());
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(5), dp(12), dp(5));
+
+        LinearLayout inputBox = new LinearLayout(this);
+        inputBox.setOrientation(LinearLayout.HORIZONTAL);
+        inputBox.setGravity(Gravity.CENTER_VERTICAL);
+        inputBox.setBackground(rounded(CHIP_BG, dp(4)));
         searchInput = new EditText(this);
         searchInput.setHint("搜索歌曲 / 歌手");
         searchInput.setHintTextColor(TEXT_SUB);
         searchInput.setTextColor(TEXT_MAIN);
         searchInput.setSingleLine(true);
-        searchInput.setTextSize(sp(15));
+        searchInput.setTextSize(sp(14));
+        searchInput.setBackgroundColor(Color.TRANSPARENT);
+        searchInput.setPadding(dp(12), 0, dp(4), 0);
+        searchInput.setIncludeFontPadding(false);
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence cs, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence cs, int a, int b, int c) { }
             @Override public void afterTextChanged(Editable editable) {
+                String text = editable == null ? "" : editable.toString().trim();
+                if (searchClearBtn != null) {
+                    searchClearBtn.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+                }
                 if (suppressTip) return;
                 if (tipRunnable != null) mainHandler.removeCallbacks(tipRunnable);
-                final String text = editable == null ? "" : editable.toString().trim();
+                final String query = text;
                 tipRunnable = () -> {
-                    if (text.isEmpty()) loadHotSearch();
-                    else loadTipSearch(text);
+                    if (query.isEmpty()) loadHotSearch();
+                    else loadTipSearch(query);
                 };
                 mainHandler.postDelayed(tipRunnable, 400);
             }
         });
-        searchInput.setBackground(rounded(CHIP_BG, dp(18)));
-        searchInput.setPadding(dp(14), dp(8), dp(14), dp(8));
         searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         searchInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
@@ -483,31 +734,65 @@ public class LxActivity extends AppCompatActivity {
             }
             return false;
         });
-        row.addView(searchInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        inputBox.addView(searchInput, new LinearLayout.LayoutParams(0, dp(36), 1));
+        // 官方 Input clearBtn：有字才显示的清除钮
+        searchClearBtn = new TextView(this);
+        searchClearBtn.setText("✕");
+        searchClearBtn.setTextSize(sp(13));
+        searchClearBtn.setTextColor(TEXT_SUB);
+        searchClearBtn.setGravity(Gravity.CENTER);
+        searchClearBtn.setVisibility(View.GONE);
+        searchClearBtn.setOnClickListener(v -> {
+            searchInput.setText("");
+            searchInput.requestFocus();
+        });
+        inputBox.addView(searchClearBtn, new LinearLayout.LayoutParams(dp(32), dp(36)));
+        row.addView(inputBox, new LinearLayout.LayoutParams(0, dp(36), 1));
+
         Button search = primaryButton("搜索");
         search.setOnClickListener(v -> doSearch(true));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
         lp.leftMargin = dp(8);
         row.addView(search, lp);
-        return row;
+        wrap.addView(row);
+        wrap.addView(divider());
+        return wrap;
     }
 
     private View buildBottomNav() {
+        // 底栏 56dp：矢量图标 22 + 标签 11，选中主题色（官方 DrawerNav 选中 c-primary-font）
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setBackgroundColor(theme.mainBackgroundColor());
+        nav.setPadding(0, dp(4), 0, dp(4));
         String[] names = {"搜索", "歌单", "排行榜", "我的"};
+        int[] icons = {NavIconDrawable.SEARCH, NavIconDrawable.ALBUM,
+                NavIconDrawable.CHART, NavIconDrawable.PERSON};
         for (int i = 0; i < names.length; i++) {
             final int index = i;
-            TextView tab = new TextView(this);
-            tab.setText(names[i]);
-            tab.setTextSize(sp(15));
+            LinearLayout tab = new LinearLayout(this);
+            tab.setOrientation(LinearLayout.VERTICAL);
             tab.setGravity(Gravity.CENTER);
-            tab.setPadding(0, dp(12), 0, dp(12));
+            ImageView icon = new ImageView(this);
+            icon.setImageDrawable(new NavIconDrawable(icons[i], TEXT_SUB, dp(22)));
+            icon.setScaleType(ImageView.ScaleType.CENTER);
+            tab.addView(icon, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            TextView label = new TextView(this);
+            label.setText(names[i]);
+            label.setTextSize(sp(11));
+            label.setGravity(Gravity.CENTER);
+            label.setSingleLine(true);
+            label.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            labelLp.topMargin = dp(2);
+            tab.addView(label, labelLp);
             tab.setOnClickListener(v -> showTab(index));
             tabViews.add(tab);
-            nav.addView(tab, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            tabIconViews.add(icon);
+            tabLabelViews.add(label);
+            nav.addView(tab, new LinearLayout.LayoutParams(0, dp(48), 1));
         }
         return nav;
     }
@@ -515,11 +800,16 @@ public class LxActivity extends AppCompatActivity {
     private void showTab(int index) {
         currentTab = index;
         closeDetail();
+        int[] icons = {NavIconDrawable.SEARCH, NavIconDrawable.ALBUM,
+                NavIconDrawable.CHART, NavIconDrawable.PERSON};
         for (int i = 0; i < pages.length; i++) {
             pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
-            TextView tab = tabViews.get(i);
-            tab.setTextColor(i == index ? primary() : TEXT_SUB);
-            tab.setTypeface(i == index ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            boolean selected = i == index;
+            tabIconViews.get(i).setImageDrawable(new NavIconDrawable(
+                    icons[i], selected ? primary() : TEXT_SUB, dp(22)));
+            TextView label = tabLabelViews.get(i);
+            label.setTextColor(selected ? primary() : TEXT_SUB);
+            label.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
         if (index == 0 && keyword.isEmpty()
                 && searchInput.getText().toString().trim().isEmpty()) loadHotSearch();
@@ -532,17 +822,19 @@ public class LxActivity extends AppCompatActivity {
 
     private View buildSearchPage() {
         LinearLayout page = pageLayout();
+        // 平台切换：横向滚动下划线 tab（小蜗/小枸/小秋/小芸/小蜜），不挤压不竖排
         searchChips = buildSourceChips(searchSource, code -> {
             searchSource = code;
-            refreshChips(searchChips, code);
+            refreshTabChips(searchChips, code);
             if (!keyword.isEmpty()) doSearch(true);
             else loadHotSearch();
         });
-        page.addView(searchChips);
-        // 分类切换：歌曲 / 专辑 / 歌手
+        page.addView(scrollWrap(searchChips));
+        page.addView(divider());
+        // 分类切换：歌曲 / 专辑 / 歌手（同款下划线 tab，官方 SearchTypeSelector 形态）
         searchKindChips = new LinearLayout(this);
         searchKindChips.setOrientation(LinearLayout.HORIZONTAL);
-        searchKindChips.setPadding(dp(12), dp(4), dp(12), dp(2));
+        searchKindChips.setPadding(dp(6), 0, dp(6), 0);
         String[][] kinds = {{"song", "歌曲"}, {"album", "专辑"}, {"singer", "歌手"}};
         for (String[] kind : kinds) {
             final String code = kind[0];
@@ -550,26 +842,27 @@ public class LxActivity extends AppCompatActivity {
             chip.setOnClickListener(v -> {
                 if (code.equals(searchKind)) return;
                 searchKind = code;
-                refreshChips(searchKindChips, code);
+                refreshTabChips(searchKindChips, code);
                 switchSearchAdapter();
                 if (!keyword.isEmpty()) doSearch(true);
             });
-            searchKindChips.addView(chip, chipLp());
+            searchKindChips.addView(chip);
         }
-        refreshChips(searchKindChips, searchKind);
-        page.addView(searchKindChips);
+        refreshTabChips(searchKindChips, searchKind);
+        page.addView(scrollWrap(searchKindChips));
+        page.addView(divider());
         // 热搜 / 搜索建议（横向词条，点击直接搜索）
         suggestBox = new LinearLayout(this);
         suggestBox.setOrientation(LinearLayout.VERTICAL);
-        suggestBox.setPadding(dp(12), dp(4), dp(12), dp(2));
+        suggestBox.setPadding(dp(16), dp(10), dp(16), dp(4));
         suggestBox.setVisibility(View.GONE);
         page.addView(suggestBox);
         searchStatus = statusView();
         page.addView(searchStatus);
         searchList = new ListView(this);
-        searchList.setDivider(new ColorDrawable(DIVIDER));
-        searchList.setDividerHeight(1);
+        styleList(searchList);
         searchAdapter = new SongAdapter(searchSongs);
+        searchAdapter.menuSupplier = () -> searchAdapter;
         searchAlbumAdapter = new PlaylistAdapter(searchAlbumRows);
         searchSingerAdapter = new PlaylistAdapter(searchSingerRows);
         searchList.setAdapter(searchAdapter);
@@ -746,13 +1039,13 @@ public class LxActivity extends AppCompatActivity {
         scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, dp(6), 0, dp(2));
+        row.setPadding(0, dp(8), 0, dp(2));
         int shown = 0;
         for (String word : words) {
             if (word == null || word.trim().isEmpty() || shown >= 20) continue;
             shown++;
-            TextView chip = chipView(word.trim(), word.trim());
-            chip.setBackground(rounded(CHIP_BG, dp(16)));
+            TextView chip = pillChipView(word.trim(), word.trim());
+            chip.setBackground(rounded(CHIP_BG, dp(4)));
             chip.setTextColor(TEXT_MAIN);
             chip.setOnClickListener(v -> {
                 suppressTip = true;
@@ -880,17 +1173,53 @@ public class LxActivity extends AppCompatActivity {
 
     private View buildPlaylistPage() {
         LinearLayout page = pageLayout();
+        // 平台切换（横滚下划线 tab）；切平台重置排序为该平台官方首项、标签回默认（官方 Content 语义）
         playlistChips = buildSourceChips(playlistSource, code -> {
             playlistSource = code;
-            refreshChips(playlistChips, code);
+            refreshTabChips(playlistChips, code);
+            playlistSortId = defaultSortId(code);
+            playlistTagId = "";
+            playlistTagName = "默认";
+            rebuildPlaylistSortChips();
+            refreshPlaylistTagBtn();
             loadPlaylists(true);
         });
-        page.addView(playlistChips);
+        page.addView(scrollWrap(playlistChips));
+        page.addView(divider());
+        // 筛选栏（官方 SongList HeaderBar 高 38：SortTab 排序横滚 + 当前标签钮 + 来源）
+        LinearLayout filterBar = new LinearLayout(this);
+        filterBar.setOrientation(LinearLayout.HORIZONTAL);
+        filterBar.setGravity(Gravity.CENTER_VERTICAL);
+        playlistSortChips = new LinearLayout(this);
+        playlistSortChips.setOrientation(LinearLayout.HORIZONTAL);
+        playlistSortChips.setPadding(dp(6), 0, dp(6), 0);
+        HorizontalScrollView sortScroll = scrollWrap(playlistSortChips);
+        filterBar.addView(sortScroll, new LinearLayout.LayoutParams(0, dp(38), 1));
+        View vDivider = new View(this);
+        vDivider.setBackgroundColor(DIVIDER);
+        LinearLayout.LayoutParams vdLp = new LinearLayout.LayoutParams(1, dp(20));
+        vdLp.leftMargin = dp(2);
+        vdLp.rightMargin = dp(2);
+        filterBar.addView(vDivider, vdLp);
+        playlistTagBtn = new TextView(this);
+        playlistTagBtn.setTextSize(sp(14));
+        playlistTagBtn.setTextColor(TEXT_MAIN);
+        playlistTagBtn.setGravity(Gravity.CENTER);
+        playlistTagBtn.setSingleLine(true);
+        playlistTagBtn.setIncludeFontPadding(false);
+        playlistTagBtn.setPadding(dp(12), 0, dp(14), 0);
+        playlistTagBtn.setOnClickListener(v -> showPlaylistTagDialog());
+        filterBar.addView(playlistTagBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        page.addView(filterBar);
+        page.addView(divider());
+        rebuildPlaylistSortChips();
+        refreshPlaylistTagBtn();
+
         playlistStatus = statusView();
         page.addView(playlistStatus);
         ListView list = new ListView(this);
-        list.setDivider(new ColorDrawable(DIVIDER));
-        list.setDividerHeight(1);
+        styleList(list);
         playlistAdapter = new PlaylistAdapter(playlists);
         list.setAdapter(playlistAdapter);
         list.setOnItemClickListener((parent, view, position, id) -> {
@@ -904,30 +1233,253 @@ public class LxActivity extends AppCompatActivity {
         return page;
     }
 
+    /** 各平台官方排序表（musicSdk sortList：{id, 显示名}，首项为默认）。 */
+    private static String[][] sortOptions(String source) {
+        if ("kg".equals(source)) {
+            return new String[][]{{"5", "推荐"}, {"6", "最热"}, {"7", "最新"}, {"3", "热藏"}, {"8", "飙升"}};
+        }
+        if ("tx".equals(source)) {
+            return new String[][]{{"-1", "推荐"}, {"3", "最热"}, {"2", "最新"}};
+        }
+        if ("wy".equals(source)) {
+            return new String[][]{{"hot", "最热"}};
+        }
+        if ("mg".equals(source)) {
+            return new String[][]{{"15127315", "推荐"}};
+        }
+        return new String[][]{{"new", "最新"}, {"hot", "最热"}}; // kw
+    }
+
+    private static String defaultSortId(String source) {
+        return sortOptions(source)[0][0];
+    }
+
+    private void rebuildPlaylistSortChips() {
+        if (playlistSortChips == null) return;
+        playlistSortChips.removeAllViews();
+        for (String[] option : sortOptions(playlistSource)) {
+            final String sortId = option[0];
+            TextView chip = chipView(option[1], sortId);
+            chip.setOnClickListener(v -> {
+                if (sortId.equals(playlistSortId)) return;
+                playlistSortId = sortId;
+                refreshTabChips(playlistSortChips, sortId);
+                loadPlaylists(true);
+            });
+            playlistSortChips.addView(chip);
+        }
+        refreshTabChips(playlistSortChips, playlistSortId);
+    }
+
+    private void refreshPlaylistTagBtn() {
+        if (playlistTagBtn != null) playlistTagBtn.setText(playlistTagName + " ▾");
+    }
+
+    /**
+     * 歌单分类标签弹窗（官方 TagList 抽屉的弹窗版）：默认 / 热门 / 各分组，
+     * 标签钮圆角 4、字号 13、内边距 12/8（TagGroup），选中主题色字。
+     * 数据走 LxApi.songListTags(source)（同步、子线程，见 changes9_notes_A.md 接口约定），
+     * 按平台缓存；加载失败只提示并保留默认，不影响列表。
+     */
+    private void showPlaylistTagDialog() {
+        final String source = playlistSource;
+        if (source.equals(playlistTagsSource) && playlistTagGroups != null) {
+            showPlaylistTagDialogWith(source, playlistTagGroups);
+            return;
+        }
+        if (playlistTagsLoading) {
+            toast("分类加载中…");
+            return;
+        }
+        playlistTagsLoading = true;
+        toast("加载分类中…");
+        new Thread(() -> {
+            try {
+                JsonObject root = com.google.gson.JsonParser.parseString(LxApi.songListTags(source).toString()).getAsJsonObject();
+                List<PlaylistTagGroup> groups = parsePlaylistTags(root);
+                ui(() -> {
+                    playlistTagsLoading = false;
+                    if (!source.equals(playlistSource)) return;
+                    playlistTagsSource = source;
+                    playlistTagGroups = groups;
+                    showPlaylistTagDialogWith(source, groups);
+                });
+            } catch (Exception e) {
+                ui(() -> {
+                    playlistTagsLoading = false;
+                    toast("分类加载失败：" + msg(e));
+                });
+            }
+        }).start();
+    }
+
+    /**
+     * 解析标签结构（官方 TagInfo）：{tags:[{name,list:[{id,name,parent_id,parent_name,source}]}],
+     * hotTag:[{id,name,...}], source}；兼容任务约定的 {tags:[{id,name}], hotTags:[{id,name}]} 扁平形。
+     */
+    private static List<PlaylistTagGroup> parsePlaylistTags(JsonObject root) {
+        List<PlaylistTagGroup> groups = new ArrayList<>();
+        if (root == null) return groups;
+        // 热门组：官方 hotTag / 约定 hotTags
+        List<String[]> hot = parseTagItems(root, "hotTag");
+        if (hot.isEmpty()) hot = parseTagItems(root, "hotTags");
+        if (!hot.isEmpty()) {
+            PlaylistTagGroup group = new PlaylistTagGroup();
+            group.name = "热门";
+            group.tags.addAll(hot);
+            groups.add(group);
+        }
+        try {
+            if (root.has("tags") && root.get("tags").isJsonArray()) {
+                JsonArray tags = root.getAsJsonArray("tags");
+                List<String[]> flat = new ArrayList<>();
+                for (int i = 0; i < tags.size(); i++) {
+                    if (!tags.get(i).isJsonObject()) continue;
+                    JsonObject item = tags.get(i).getAsJsonObject();
+                    if (item.has("list") && item.get("list").isJsonArray()) {
+                        PlaylistTagGroup group = new PlaylistTagGroup();
+                        group.name = jsonStr(item, "name");
+                        JsonArray list = item.getAsJsonArray("list");
+                        for (int j = 0; j < list.size(); j++) {
+                            if (!list.get(j).isJsonObject()) continue;
+                            JsonObject tag = list.get(j).getAsJsonObject();
+                            String id = jsonStr(tag, "id");
+                            String name = jsonStr(tag, "name");
+                            if (!name.isEmpty()) group.tags.add(new String[]{id, name});
+                        }
+                        if (!group.tags.isEmpty()) groups.add(group);
+                    } else {
+                        String id = jsonStr(item, "id");
+                        String name = jsonStr(item, "name");
+                        if (!name.isEmpty()) flat.add(new String[]{id, name});
+                    }
+                }
+                if (!flat.isEmpty()) {
+                    PlaylistTagGroup group = new PlaylistTagGroup();
+                    group.name = "分类";
+                    group.tags.addAll(flat);
+                    groups.add(group);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return groups;
+    }
+
+    private static List<String[]> parseTagItems(JsonObject root, String key) {
+        List<String[]> result = new ArrayList<>();
+        try {
+            if (root.has(key) && root.get(key).isJsonArray()) {
+                JsonArray arr = root.getAsJsonArray(key);
+                for (int i = 0; i < arr.size(); i++) {
+                    if (!arr.get(i).isJsonObject()) continue;
+                    JsonObject tag = arr.get(i).getAsJsonObject();
+                    String name = jsonStr(tag, "name");
+                    if (!name.isEmpty()) result.add(new String[]{jsonStr(tag, "id"), name});
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return result;
+    }
+
+    private void showPlaylistTagDialogWith(String source, List<PlaylistTagGroup> groups) {
+        if (!alive()) return;
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(16));
+        scroll.addView(box);
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+        // 默认组（官方 TagList 首组：默认，id 空）
+        addTagGroup(box, "", java.util.Collections.singletonList(new String[]{"", "默认"}),
+                source, dialogRef);
+        for (PlaylistTagGroup group : groups) {
+            addTagGroup(box, group.name, group.tags, source, dialogRef);
+        }
+        if (groups.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("该平台暂无分类");
+            empty.setTextSize(sp(14));
+            empty.setTextColor(TEXT_SUB);
+            empty.setPadding(0, dp(12), 0, dp(12));
+            box.addView(empty);
+        }
+        dialogRef[0] = new AlertDialog.Builder(this)
+                .setTitle("歌单类别")
+                .setView(scroll)
+                .setNegativeButton("取消", null)
+                .create();
+        dialogRef[0].show();
+    }
+
+    private void addTagGroup(LinearLayout box, String groupName, List<String[]> tags,
+                             String source, AlertDialog[] dialogRef) {
+        if (groupName != null && !groupName.isEmpty()) {
+            TextView title = new TextView(this);
+            title.setText(groupName);
+            title.setTextSize(sp(14));
+            title.setTextColor(TEXT_SUB);
+            title.setPadding(0, dp(15), 0, dp(10));
+            box.addView(title);
+        }
+        LxSettingsUi.FlowLayout flow = new LxSettingsUi.FlowLayout(this, dp(10), dp(10));
+        for (String[] tag : tags) {
+            final String tagId = tag[0];
+            final String tagName = tag[1];
+            boolean selected = tagId.equals(playlistTagId) && source.equals(playlistSource);
+            TextView chip = pillChipView(tagName, tagId);
+            chip.setBackground(rounded(CHIP_BG, dp(4)));
+            chip.setTextColor(selected ? primary() : TEXT_MAIN);
+            if (selected) chip.setTypeface(Typeface.DEFAULT_BOLD);
+            chip.setOnClickListener(v -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                if (!source.equals(playlistSource)) return;
+                if (tagId.equals(playlistTagId)) return;
+                playlistTagId = tagId;
+                playlistTagName = tagName;
+                refreshPlaylistTagBtn();
+                loadPlaylists(true);
+            });
+            flow.addView(chip);
+        }
+        box.addView(flow);
+    }
+
     private void loadPlaylists(boolean firstPage) {
         if (firstPage) playlistPage = 1;
         final String source = playlistSource;
+        final String tagId = playlistTagId;
+        final String sortId = playlistSortId;
         final int pageNo = playlistPage;
         setLoading(true);
         playlistStatus.setText("加载歌单中…");
         new Thread(() -> {
             try {
-                List<LxPlaylist> result = LxApi.songLists(source, pageNo);
+                // 筛选版接口（另一路在 LxApi 新增，同步子线程调用）；分页保持同一 tag/sort
+                List<LxPlaylist> result = LxApi.songLists(source, tagId, sortId, pageNo);
                 ui(() -> {
+                    if (!source.equals(playlistSource) || !tagId.equals(playlistTagId)
+                            || !sortId.equals(playlistSortId)) return;
                     setLoading(false);
                     playlistLoaded = true;
                     if (pageNo == 1) playlists.clear();
                     if (result != null) playlists.addAll(result);
                     playlistAdapter.notifyDataSetChanged();
                     playlistPage = pageNo + 1;
-                    playlistStatus.setText("共 " + playlists.size() + " 个歌单");
+                    playlistStatus.setText("共 " + playlists.size() + " 个歌单"
+                            + (tagId.isEmpty() ? "" : " · " + playlistTagName));
                     playlistMore.setVisibility(result != null && !result.isEmpty()
                             ? View.VISIBLE : View.GONE);
                 });
             } catch (Exception e) {
                 ui(() -> {
-                    setLoading(false);
-                    playlistStatus.setText("歌单加载失败：" + msg(e));
+                    if (source.equals(playlistSource) && tagId.equals(playlistTagId)
+                            && sortId.equals(playlistSortId)) {
+                        setLoading(false);
+                        playlistStatus.setText("歌单加载失败：" + msg(e));
+                    }
                 });
             }
         }).start();
@@ -939,15 +1491,15 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout page = pageLayout();
         boardChips = buildSourceChips(boardSource, code -> {
             boardSource = code;
-            refreshChips(boardChips, code);
+            refreshTabChips(boardChips, code);
             loadBoards();
         });
-        page.addView(boardChips);
+        page.addView(scrollWrap(boardChips));
+        page.addView(divider());
         boardStatus = statusView();
         page.addView(boardStatus);
         ListView list = new ListView(this);
-        list.setDivider(new ColorDrawable(DIVIDER));
-        list.setDividerHeight(1);
+        styleList(list);
         boardAdapter = new PlaylistAdapter(boards);
         list.setAdapter(boardAdapter);
         list.setOnItemClickListener((parent, view, position, id) -> {
@@ -989,31 +1541,46 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(theme.mainBackgroundColor());
+        // 详情顶栏与主页顶栏同高 42：返回 + 标题
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(4), dp(6), dp(12), dp(6));
+        bar.setPadding(dp(4), 0, dp(16), 0);
         Button back = new Button(this);
         back.setText("‹ 返回");
         back.setTextColor(primaryDark());
         back.setTextSize(sp(15));
         back.setBackgroundColor(Color.TRANSPARENT);
+        back.setAllCaps(false);
+        back.setSingleLine(true);
+        back.setIncludeFontPadding(false);
+        back.setMinWidth(0);
+        back.setMinimumWidth(0);
+        back.setMinHeight(0);
+        back.setMinimumHeight(0);
+        back.setPadding(dp(8), 0, dp(8), 0);
         back.setOnClickListener(v -> closeDetail());
-        bar.addView(back);
+        bar.addView(back, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
         detailTitle = new TextView(this);
-        detailTitle.setTextSize(sp(17));
+        detailTitle.setTextSize(sp(16));
         detailTitle.setTypeface(Typeface.DEFAULT_BOLD);
         detailTitle.setTextColor(TEXT_MAIN);
         detailTitle.setSingleLine(true);
         detailTitle.setEllipsize(TextUtils.TruncateAt.END);
-        bar.addView(detailTitle, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        page.addView(bar);
+        detailTitle.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        titleLp.leftMargin = dp(4);
+        bar.addView(detailTitle, titleLp);
+        page.addView(bar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
         page.addView(divider());
         detailStatus = statusView();
-        detailStatus.setPadding(dp(12), dp(6), dp(12), dp(6));
         page.addView(detailStatus);
         ListView list = songListView(detailSongs, () -> detailAdapter);
         detailAdapter = new SongAdapter(detailSongs);
+        detailAdapter.menuSupplier = () -> detailAdapter;
         list.setAdapter(detailAdapter);
         page.addView(list, weightLp());
         detailMore = moreButton(v -> loadDetail(false));
@@ -1223,29 +1790,18 @@ public class LxActivity extends AppCompatActivity {
     private View buildMyPage() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(theme.mainBackgroundColor());
+        scroll.setVerticalScrollBarEnabled(false);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(16), dp(12), dp(16), dp(24));
+        page.setPadding(dp(16), dp(4), dp(16), dp(24));
         myPageRoot = page;
         scroll.addView(page);
 
         // ---- 我的歌单（多加功能，保留在顶部） ----
         page.addView(sectionTitle("我的歌单"));
-        LinearLayout favRow = new LinearLayout(this);
-        favRow.setOrientation(LinearLayout.HORIZONTAL);
-        favRow.setGravity(Gravity.CENTER_VERTICAL);
-        favRow.setPadding(0, dp(10), 0, dp(10));
-        TextView favName = new TextView(this);
-        favName.setText("我的收藏");
-        favName.setTextSize(sp(16));
-        favName.setTextColor(TEXT_MAIN);
-        favRow.addView(favName, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         favoriteCount = new TextView(this);
-        favoriteCount.setTextSize(sp(14));
-        favoriteCount.setTextColor(TEXT_SUB);
-        favRow.addView(favoriteCount);
-        favRow.setOnClickListener(v -> openDetail("favorite", "", "", "我的收藏"));
-        page.addView(favRow);
+        page.addView(entryRow("我的收藏", favoriteCount,
+                v -> openDetail("favorite", "", "", "我的收藏")));
         page.addView(divider());
         downloadCount = new TextView(this);
         page.addView(entryRow("已下载", downloadCount,
@@ -1422,19 +1978,19 @@ public class LxActivity extends AppCompatActivity {
         sleepRow.setPadding(0, dp(8), 0, dp(4));
         int[] sleepMinutes = {15, 30, 60, 90};
         for (int minutes : sleepMinutes) {
-            TextView chip = chipView(minutes + "分钟", String.valueOf(minutes));
-            chip.setBackground(rounded(CHIP_BG, dp(16)));
+            TextView chip = pillChipView(minutes + "分钟", String.valueOf(minutes));
+            chip.setBackground(rounded(CHIP_BG, dp(4)));
             chip.setTextColor(TEXT_MAIN);
             chip.setOnClickListener(v -> startSleepTimer(minutes));
             sleepRow.addView(chip, chipLp());
         }
-        TextView customChip = chipView("自定义", "custom");
-        customChip.setBackground(rounded(CHIP_BG, dp(16)));
+        TextView customChip = pillChipView("自定义", "custom");
+        customChip.setBackground(rounded(CHIP_BG, dp(4)));
         customChip.setTextColor(TEXT_MAIN);
         customChip.setOnClickListener(v -> showCustomSleepDialog());
         sleepRow.addView(customChip, chipLp());
-        TextView cancelChip = chipView("取消", "cancel");
-        cancelChip.setBackground(rounded(CHIP_BG, dp(16)));
+        TextView cancelChip = pillChipView("取消", "cancel");
+        cancelChip.setBackground(rounded(CHIP_BG, dp(4)));
         cancelChip.setTextColor(TEXT_MAIN);
         cancelChip.setOnClickListener(v -> {
             LxPlayer.get(this).cancelSleepTimer();
@@ -1700,7 +2256,8 @@ public class LxActivity extends AppCompatActivity {
         label.setText(text);
         label.setTextSize(sp(15));
         label.setTextColor(TEXT_MAIN);
-        label.setPadding(0, dp(12), 0, dp(2));
+        label.setIncludeFontPadding(false);
+        label.setPadding(0, dp(14), 0, dp(4));
         return label;
     }
 
@@ -1709,7 +2266,8 @@ public class LxActivity extends AppCompatActivity {
         view.setText(text);
         view.setTextSize(sp(13));
         view.setTextColor(TEXT_SUB);
-        view.setPadding(0, dp(2), 0, dp(2));
+        view.setLineSpacing(0, 1.15f);
+        view.setPadding(0, dp(3), 0, dp(3));
         return view;
     }
 
@@ -1721,6 +2279,12 @@ public class LxActivity extends AppCompatActivity {
         button.setBackgroundColor(Color.TRANSPARENT);
         button.setAllCaps(false);
         button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setSingleLine(true);
+        button.setIncludeFontPadding(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(36));
+        button.setMinimumHeight(dp(36));
         button.setPadding(0, dp(4), dp(8), dp(4));
         return button;
     }
@@ -1750,7 +2314,8 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(5), 0, dp(5));
+        row.setPadding(0, dp(6), 0, dp(6));
+        row.setMinimumHeight(dp(40));
         CheckBox checkBox = makeCheckBox();
         checkBox.setChecked(getter.get());
         row.addView(checkBox);
@@ -1870,8 +2435,9 @@ public class LxActivity extends AppCompatActivity {
         input.setSingleLine(true);
         input.setTextSize(sp(14));
         input.setInputType(inputType);
-        input.setBackground(rounded(CHIP_BG, dp(12)));
-        input.setPadding(dp(12), dp(8), dp(12), dp(8));
+        input.setBackground(rounded(CHIP_BG, dp(4)));
+        input.setIncludeFontPadding(false);
+        input.setPadding(dp(12), dp(10), dp(12), dp(10));
         input.setText(getter.get() == null ? "" : getter.get());
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
         int width = Math.min(dp(300), screenWidth - dp(32));
@@ -2663,14 +3229,20 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(10), 0, dp(10));
+        row.setPadding(0, dp(6), 0, dp(6));
+        row.setMinimumHeight(dp(48));
         TextView name = new TextView(this);
         name.setText(title);
-        name.setTextSize(sp(16));
+        name.setTextSize(sp(15));
         name.setTextColor(TEXT_MAIN);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setIncludeFontPadding(false);
         row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        countView.setTextSize(sp(14));
+        countView.setTextSize(sp(13));
         countView.setTextColor(TEXT_SUB);
+        countView.setSingleLine(true);
+        countView.setIncludeFontPadding(false);
         row.addView(countView);
         row.setOnClickListener(listener);
         return row;
@@ -3044,8 +3616,7 @@ public class LxActivity extends AppCompatActivity {
     /** 歌曲列表：点击播放，长按弹出菜单（收藏 / 不喜欢 / 下载 / 删除下载）。 */
     private ListView songListView(List<LxSong> songs, AdapterSupplier supplier) {
         ListView list = new ListView(this);
-        list.setDivider(new ColorDrawable(DIVIDER));
-        list.setDividerHeight(1);
+        styleList(list);
         list.setOnItemClickListener((parent, view, position, id) -> playSong(songs, position));
         list.setOnItemLongClickListener((parent, view, position, id) -> {
             if (position >= songs.size()) return true;
@@ -3264,6 +3835,7 @@ public class LxActivity extends AppCompatActivity {
 
     private class SongAdapter extends BaseAdapter {
         private final List<LxSong> data;
+        AdapterSupplier menuSupplier;
 
         SongAdapter(List<LxSong> data) {
             this.data = data;
@@ -3294,68 +3866,138 @@ public class LxActivity extends AppCompatActivity {
                 holder = (SongHolder) convertView.getTag();
             }
             LxSong song = data.get(position);
-            holder.name.setTextSize(sp(16));
-            holder.sub.setTextSize(sp(13));
-            holder.duration.setTextSize(sp(13));
+            holder.sn.setTextSize(sp(13));
+            holder.qualityBadge.setTextSize(sp(9));
+            holder.sourceBadge.setTextSize(sp(9));
+            holder.more.setTextSize(sp(16));
+            holder.name.setTextSize(sp(15));
+            holder.sub.setTextSize(sp(11));
+            holder.duration.setTextSize(sp(12));
+            holder.sn.setText(String.valueOf(position + 1));
             holder.name.setText(safe(song.name));
+            // 徽标：音质 HQ/SQ/24bit（官方 Badge size 9）+ 来源短名
+            String quality = qualityBadgeText(song);
+            holder.qualityBadge.setText(quality);
+            holder.qualityBadge.setVisibility(quality.isEmpty() ? View.GONE : View.VISIBLE);
+            String sourceName = "local".equals(song.source) ? "" : shortSourceName(safe(song.source));
+            holder.sourceBadge.setText(sourceName);
+            holder.sourceBadge.setVisibility(sourceName.isEmpty() ? View.GONE : View.VISIBLE);
             StringBuilder sub = new StringBuilder(safe(song.singer));
             if (showAlbumName && song.albumName != null && !song.albumName.isEmpty()) {
                 if (sub.length() > 0) sub.append(" · ");
                 sub.append(song.albumName);
             }
-            String sourceName = LxSettingsUi.sourceName(
-                    safe(song.source), LxSettingsUi.isRealSourceName(store));
-            if (!sourceName.isEmpty() && !"local".equals(song.source)) {
-                if (sub.length() > 0) sub.append(" · ");
-                sub.append(sourceName);
-            }
             holder.sub.setText(sub.toString());
             holder.duration.setVisibility(showInterval ? View.VISIBLE : View.GONE);
             holder.duration.setText(showInterval ? formatDuration(song.duration) : "");
+            holder.more.setOnClickListener(v -> showSongMenu(song, menuSupplier));
             loadCover(holder.cover, song.img);
             return convertView;
         }
     }
 
+    /** 官方 useQualityTag：flac24bit→24bit、flac→SQ、320k→HQ，无信息不显示。 */
+    private static String qualityBadgeText(LxSong song) {
+        String types = song == null ? "" : safe(song.types);
+        if (types.contains("flac24bit")) return "24bit";
+        if (types.contains("flac")) return "SQ";
+        if (types.contains("320k")) return "HQ";
+        return "";
+    }
+
     private static class SongHolder {
+        TextView sn;
         ImageView cover;
         TextView name;
+        TextView qualityBadge;
+        TextView sourceBadge;
         TextView sub;
         TextView duration;
+        TextView more;
     }
 
     private View buildSongRow() {
+        // 官方 LIST_ITEM_HEIGHT=54：序号宽 38 居中、标题 15、副标题行（徽标 9 + 歌手 11）、
+        // 时长 12、更多钮（dots-vertical）；封面 40 圆角 4（任务要求保留封面）
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        row.setPadding(dp(2), 0, dp(2), 0);
+        row.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(54)));
         SongHolder holder = new SongHolder();
+        holder.sn = new TextView(this);
+        holder.sn.setTextSize(sp(13));
+        holder.sn.setTextColor(TEXT_SUB);
+        holder.sn.setGravity(Gravity.CENTER);
+        holder.sn.setSingleLine(true);
+        holder.sn.setIncludeFontPadding(false);
+        holder.sn.setPadding(dp(3), 0, dp(3), 0);
+        row.addView(holder.sn, new LinearLayout.LayoutParams(dp(38), ViewGroup.LayoutParams.WRAP_CONTENT));
         holder.cover = new ImageView(this);
         holder.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        holder.cover.setBackground(rounded(CHIP_BG, dp(6)));
-        row.addView(holder.cover, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        holder.cover.setBackground(rounded(CHIP_BG, dp(4)));
+        row.addView(holder.cover, new LinearLayout.LayoutParams(dp(40), dp(40)));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(dp(12), 0, dp(8), 0);
+        texts.setGravity(Gravity.CENTER_VERTICAL);
+        texts.setPadding(dp(10), 0, dp(6), 0);
         holder.name = new TextView(this);
-        holder.name.setTextSize(sp(16));
+        holder.name.setTextSize(sp(15));
         holder.name.setTextColor(TEXT_MAIN);
         holder.name.setSingleLine(true);
         holder.name.setEllipsize(TextUtils.TruncateAt.END);
+        holder.name.setIncludeFontPadding(false);
         texts.addView(holder.name);
+        LinearLayout subLine = new LinearLayout(this);
+        subLine.setOrientation(LinearLayout.HORIZONTAL);
+        subLine.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams subLineLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLineLp.topMargin = dp(3);
+        holder.qualityBadge = badgeView(primaryDark());
+        subLine.addView(holder.qualityBadge);
+        holder.sourceBadge = badgeView(TEXT_SUB);
+        subLine.addView(holder.sourceBadge);
         holder.sub = new TextView(this);
-        holder.sub.setTextSize(sp(13));
+        holder.sub.setTextSize(sp(11));
         holder.sub.setTextColor(TEXT_SUB);
         holder.sub.setSingleLine(true);
         holder.sub.setEllipsize(TextUtils.TruncateAt.END);
-        texts.addView(holder.sub);
+        holder.sub.setIncludeFontPadding(false);
+        subLine.addView(holder.sub, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        texts.addView(subLine, subLineLp);
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         holder.duration = new TextView(this);
-        holder.duration.setTextSize(sp(13));
+        holder.duration.setTextSize(sp(12));
         holder.duration.setTextColor(TEXT_SUB);
+        holder.duration.setSingleLine(true);
+        holder.duration.setIncludeFontPadding(false);
+        holder.duration.setPadding(dp(4), 0, dp(2), 0);
         row.addView(holder.duration);
+        holder.more = new TextView(this);
+        holder.more.setText("⋮");
+        holder.more.setTextSize(sp(16));
+        holder.more.setTextColor(TEXT_SUB);
+        holder.more.setGravity(Gravity.CENTER);
+        holder.more.setIncludeFontPadding(false);
+        row.addView(holder.more, new LinearLayout.LayoutParams(dp(36), dp(54)));
         row.setTag(holder);
         return row;
+    }
+
+    /** 官方 Badge：字号 9、右间距 5、无底色纯文字。 */
+    private TextView badgeView(int color) {
+        TextView badge = new TextView(this);
+        badge.setTextSize(sp(9));
+        badge.setTextColor(color);
+        badge.setSingleLine(true);
+        badge.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(5);
+        badge.setLayoutParams(lp);
+        return badge;
     }
 
     private class PlaylistAdapter extends BaseAdapter {
@@ -3390,8 +4032,9 @@ public class LxActivity extends AppCompatActivity {
                 holder = (PlaylistHolder) convertView.getTag();
             }
             LxPlaylist playlist = data.get(position);
-            holder.name.setTextSize(sp(16));
-            holder.sub.setTextSize(sp(13));
+            holder.name.setTextSize(sp(15));
+            holder.sub.setTextSize(sp(12));
+            holder.sourceLabel.setTextSize(sp(9));
             holder.name.setText(safe(playlist.name));
             StringBuilder sub = new StringBuilder();
             String playCount = countText(playlist.playCount);
@@ -3406,6 +4049,9 @@ public class LxActivity extends AppCompatActivity {
                 sub.append(playlist.desc);
             }
             holder.sub.setText(sub.toString());
+            String sourceName = shortSourceName(safe(playlist.source));
+            holder.sourceLabel.setText(sourceName);
+            holder.sourceLabel.setVisibility(sourceName.isEmpty() ? View.GONE : View.VISIBLE);
             loadCover(holder.cover, playlist.img);
             return convertView;
         }
@@ -3413,36 +4059,71 @@ public class LxActivity extends AppCompatActivity {
 
     private static class PlaylistHolder {
         ImageView cover;
+        TextView sourceLabel;
         TextView name;
         TextView sub;
     }
 
     private View buildPlaylistRow() {
+        // 歌单/榜单/专辑/歌手行：封面 48 圆角 4 + 来源角标（官方 Songlist ListItem sourceLabel：
+        // 右上、9sp、白字、rgba(0,0,0,0.3) 底、左下圆角 3），标题 15、副标题 12、右箭头
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(8), dp(12), dp(8));
+        row.setPadding(dp(12), 0, dp(8), 0);
+        row.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
         PlaylistHolder holder = new PlaylistHolder();
+        FrameLayout coverWrap = new FrameLayout(this);
         holder.cover = new ImageView(this);
         holder.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        holder.cover.setBackground(rounded(CHIP_BG, dp(6)));
-        row.addView(holder.cover, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        holder.cover.setBackground(rounded(CHIP_BG, dp(4)));
+        coverWrap.addView(holder.cover, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        holder.sourceLabel = new TextView(this);
+        holder.sourceLabel.setTextSize(sp(9));
+        holder.sourceLabel.setTextColor(Color.WHITE);
+        holder.sourceLabel.setSingleLine(true);
+        holder.sourceLabel.setIncludeFontPadding(false);
+        holder.sourceLabel.setPadding(dp(4), dp(1), dp(4), dp(2));
+        GradientDrawable labelBg = new GradientDrawable();
+        labelBg.setColor(Color.argb(77, 0, 0, 0));
+        labelBg.setCornerRadii(new float[]{0, 0, dp(4), dp(4), 0, 0, dp(3), dp(3)});
+        holder.sourceLabel.setBackground(labelBg);
+        FrameLayout.LayoutParams labelLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END);
+        coverWrap.addView(holder.sourceLabel, labelLp);
+        row.addView(coverWrap, new LinearLayout.LayoutParams(dp(48), dp(48)));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setPadding(dp(12), 0, 0, 0);
+        texts.setGravity(Gravity.CENTER_VERTICAL);
+        texts.setPadding(dp(12), 0, dp(4), 0);
         holder.name = new TextView(this);
-        holder.name.setTextSize(sp(16));
+        holder.name.setTextSize(sp(15));
         holder.name.setTextColor(TEXT_MAIN);
         holder.name.setSingleLine(true);
         holder.name.setEllipsize(TextUtils.TruncateAt.END);
+        holder.name.setIncludeFontPadding(false);
         texts.addView(holder.name);
         holder.sub = new TextView(this);
-        holder.sub.setTextSize(sp(13));
+        holder.sub.setTextSize(sp(12));
         holder.sub.setTextColor(TEXT_SUB);
         holder.sub.setSingleLine(true);
         holder.sub.setEllipsize(TextUtils.TruncateAt.END);
-        texts.addView(holder.sub);
+        holder.sub.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(4);
+        texts.addView(holder.sub, subLp);
         row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView chevron = new TextView(this);
+        chevron.setText("›");
+        chevron.setTextSize(sp(18));
+        chevron.setTextColor(TEXT_SUB);
+        chevron.setGravity(Gravity.CENTER);
+        chevron.setIncludeFontPadding(false);
+        row.addView(chevron, new LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT));
         row.setTag(holder);
         return row;
     }
@@ -3459,7 +4140,7 @@ public class LxActivity extends AppCompatActivity {
                 .load(url)
                 .placeholder(new ColorDrawable(CHIP_BG))
                 .error(new ColorDrawable(CHIP_BG))
-                .apply(RequestOptions.bitmapTransform(new RoundedCorners(dp(6))))
+                .apply(RequestOptions.bitmapTransform(new RoundedCorners(dp(4))))
                 .centerCrop()
                 .into(imageView);
     }
@@ -3480,25 +4161,50 @@ public class LxActivity extends AppCompatActivity {
     private LinearLayout.LayoutParams chipLp() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(8);
+        lp.rightMargin = dp(10);
         return lp;
+    }
+
+    /** 列表统一：分割线 1px、选中底主色浅底、无滚动条/边缘光晕。 */
+    private void styleList(ListView list) {
+        list.setDivider(new ColorDrawable(DIVIDER));
+        list.setDividerHeight(1);
+        list.setSelector(new ColorDrawable(theme.primaryBackgroundColor()));
+        list.setCacheColorHint(Color.TRANSPARENT);
+        list.setVerticalScrollBarEnabled(false);
+        list.setFadingEdgeLength(0);
+        list.setOverScrollMode(View.OVER_SCROLL_NEVER);
+    }
+
+    /** 横向滚动包裹（平台/分类/排序 tab 行）：不挤压、不竖排，隐藏滚动条。 */
+    private HorizontalScrollView scrollWrap(LinearLayout row) {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(row, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return scroll;
     }
 
     private TextView statusView() {
         TextView status = new TextView(this);
-        status.setTextSize(sp(13));
+        status.setTextSize(sp(12));
         status.setTextColor(TEXT_SUB);
-        status.setPadding(dp(12), dp(4), dp(12), dp(4));
+        status.setSingleLine(true);
+        status.setEllipsize(TextUtils.TruncateAt.END);
+        status.setIncludeFontPadding(false);
+        status.setPadding(dp(16), dp(7), dp(16), dp(7));
         return status;
     }
 
     private TextView sectionTitle(String text) {
         TextView title = new TextView(this);
         title.setText(text);
-        title.setTextSize(sp(17));
+        title.setTextSize(sp(15));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setTextColor(primaryDark());
-        title.setPadding(0, dp(14), 0, dp(4));
+        title.setIncludeFontPadding(false);
+        title.setPadding(0, dp(18), 0, dp(6));
         return title;
     }
 
@@ -3507,9 +4213,15 @@ public class LxActivity extends AppCompatActivity {
         button.setText(text);
         button.setTextSize(sp(14));
         button.setTextColor(theme.onPrimaryColor());
-        button.setBackground(rounded(primary(), dp(18)));
-        button.setPadding(dp(16), dp(6), dp(16), dp(6));
+        button.setBackground(rounded(primary(), dp(4)));
         button.setAllCaps(false);
+        button.setSingleLine(true);
+        button.setIncludeFontPadding(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(40));
+        button.setMinimumHeight(dp(40));
+        button.setPadding(dp(16), 0, dp(16), 0);
         return button;
     }
 
@@ -3519,6 +4231,13 @@ public class LxActivity extends AppCompatActivity {
         button.setTextSize(sp(14));
         button.setTextColor(primaryDark());
         button.setBackgroundColor(Color.TRANSPARENT);
+        button.setAllCaps(false);
+        button.setSingleLine(true);
+        button.setIncludeFontPadding(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(44));
+        button.setMinimumHeight(dp(44));
         button.setVisibility(View.GONE);
         button.setOnClickListener(listener);
         return button;
@@ -3528,22 +4247,23 @@ public class LxActivity extends AppCompatActivity {
         void onSelected(String code);
     }
 
+    /** 平台 tab 行（官方 SourceSelector 字号 15、横向内边距 15；下划线选中态）。 */
     private LinearLayout buildSourceChips(String selected, ChipListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(dp(12), dp(8), dp(12), dp(2));
+        row.setPadding(dp(6), 0, dp(6), 0);
         for (int i = 0; i < SOURCES.length; i++) {
             final String code = SOURCES[i];
             TextView chip = chipView(LxSettingsUi.sourceName(
                     code, LxSettingsUi.isRealSourceName(store)), code);
             chip.setOnClickListener(v -> listener.onSelected(code));
-            row.addView(chip, chipLp());
+            row.addView(chip);
         }
-        refreshChips(row, selected);
+        refreshTabChips(row, selected);
         return row;
     }
 
-    /** 来源名称（原名/别名）切换后刷新三处平台 chips 文案。 */
+    /** 来源名称（原名/别名）切换后刷新三处平台 tab 文案。 */
     private void refreshSourceChipLabels() {
         boolean real = LxSettingsUi.isRealSourceName(store);
         LinearLayout[] rows = {searchChips, playlistChips, boardChips};
@@ -3559,16 +4279,53 @@ public class LxActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * 下划线 tab 项（平台/分类/排序共用）：字号 15、横向内边距 14（官方 SortTab button）、
+     * 单行不换行（杜绝竖排）、高 38 对齐官方 HeaderBar。
+     */
     private TextView chipView(String text, String code) {
         TextView chip = new TextView(this);
         chip.setText(text);
-        chip.setTextSize(sp(14));
+        chip.setTextSize(sp(15));
         chip.setGravity(Gravity.CENTER);
-        chip.setPadding(dp(14), dp(6), dp(14), dp(6));
+        chip.setSingleLine(true);
+        chip.setIncludeFontPadding(false);
+        chip.setPadding(dp(14), dp(9), dp(14), dp(9));
+        chip.setTag(code);
+        chip.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        return chip;
+    }
+
+    /** 标签/词条按钮（官方 TagGroup：字号 13、内边距 12/8、圆角 4 由调用方设底）。 */
+    private TextView pillChipView(String text, String code) {
+        TextView chip = new TextView(this);
+        chip.setText(text);
+        chip.setTextSize(sp(13));
+        chip.setGravity(Gravity.CENTER);
+        chip.setSingleLine(true);
+        chip.setIncludeFontPadding(false);
+        chip.setPadding(dp(12), dp(8), dp(12), dp(8));
         chip.setTag(code);
         return chip;
     }
 
+    /** 下划线 tab 选中态（官方 SortTab/SearchTypeSelector：选中主色字 + 1.4dp 主色下划线）。 */
+    private void refreshTabChips(LinearLayout row, String selected) {
+        if (row == null) return;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (!(child instanceof TextView)) continue;
+            boolean isSelected = selected != null && selected.equals(child.getTag());
+            TextView chip = (TextView) child;
+            chip.setTextColor(isSelected ? primary() : TEXT_MAIN);
+            chip.setBackground(isSelected
+                    ? new TabUnderlineDrawable(primary(), dp(14), Math.max(2, dp(1) * 3 / 2))
+                    : null);
+        }
+    }
+
+    /** 药丸/标签选中态（保留给非 tab 场景）。 */
     private void refreshChips(LinearLayout row, String selected) {
         if (row == null) return;
         for (int i = 0; i < row.getChildCount(); i++) {
@@ -3576,9 +4333,150 @@ public class LxActivity extends AppCompatActivity {
             if (!(child instanceof TextView)) continue;
             boolean isSelected = selected != null && selected.equals(child.getTag());
             TextView chip = (TextView) child;
-            chip.setBackground(rounded(isSelected ? primary() : CHIP_BG, dp(16)));
+            chip.setBackground(rounded(isSelected ? primary() : CHIP_BG, dp(4)));
             chip.setTextColor(isSelected ? theme.onPrimaryColor() : TEXT_MAIN);
         }
+    }
+
+    /** tab 下划线：只画文字下方一条线（左右内缩 = tab 横向内边距）。 */
+    private static class TabUnderlineDrawable extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int insetPx;
+        private final int heightPx;
+
+        TabUnderlineDrawable(int color, int insetPx, int heightPx) {
+            paint.setColor(color);
+            this.insetPx = insetPx;
+            this.heightPx = heightPx;
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            android.graphics.Rect bounds = getBounds();
+            canvas.drawRect(bounds.left + insetPx, bounds.bottom - heightPx,
+                    bounds.right - insetPx, bounds.bottom, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter colorFilter) {
+            paint.setColorFilter(colorFilter);
+        }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /**
+     * 自绘矢量图标（底栏/迷你栏）：搜索/歌单/排行榜/我的/播放/暂停/下一首，
+     * 线宽约 1.8dp、圆角端点，不依赖字体字形与壳子资源。
+     */
+    private static class NavIconDrawable extends Drawable {
+        static final int SEARCH = 0;
+        static final int ALBUM = 1;
+        static final int CHART = 2;
+        static final int PERSON = 3;
+        static final int PLAY = 4;
+        static final int PAUSE = 5;
+        static final int NEXT = 6;
+
+        private final int type;
+        private final int sizePx;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        NavIconDrawable(int type, int color, int sizePx) {
+            this.type = type;
+            this.sizePx = sizePx;
+            paint.setColor(color);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        public int getIntrinsicWidth() { return sizePx; }
+
+        @Override
+        public int getIntrinsicHeight() { return sizePx; }
+
+        @Override
+        public void draw(Canvas canvas) {
+            android.graphics.Rect b = getBounds();
+            float w = b.width();
+            float h = b.height();
+            float cx = b.left + w / 2f;
+            float cy = b.top + h / 2f;
+            float u = Math.min(w, h) / 24f; // 24 单位网格
+            paint.setStrokeWidth(Math.max(1.5f, 1.8f * u));
+            switch (type) {
+                case SEARCH: {
+                    canvas.drawCircle(cx - 2.5f * u, cy - 2.5f * u, 6.5f * u, paint);
+                    canvas.drawLine(cx + 2.2f * u, cy + 2.2f * u, cx + 8f * u, cy + 8f * u, paint);
+                    break;
+                }
+                case ALBUM: {
+                    RectF rect = new RectF(cx - 8f * u, cy - 8f * u, cx + 8f * u, cy + 8f * u);
+                    canvas.drawRoundRect(rect, 2f * u, 2f * u, paint);
+                    canvas.drawCircle(cx, cy, 3f * u, paint);
+                    break;
+                }
+                case CHART: {
+                    float base = cy + 8f * u;
+                    canvas.drawLine(cx - 7f * u, base, cx + 7f * u, base, paint);
+                    canvas.drawLine(cx - 5f * u, base, cx - 5f * u, cy + 1f * u, paint);
+                    canvas.drawLine(cx, base, cx, cy - 4f * u, paint);
+                    canvas.drawLine(cx + 5f * u, base, cx + 5f * u, cy - 8f * u, paint);
+                    break;
+                }
+                case PERSON: {
+                    canvas.drawCircle(cx, cy - 4.5f * u, 4f * u, paint);
+                    Path path = new Path();
+                    path.moveTo(cx - 8f * u, cy + 8.5f * u);
+                    path.cubicTo(cx - 8f * u, cy + 2.5f * u, cx - 4f * u, cy + 0.5f * u, cx, cy + 0.5f * u);
+                    path.cubicTo(cx + 4f * u, cy + 0.5f * u, cx + 8f * u, cy + 2.5f * u, cx + 8f * u, cy + 8.5f * u);
+                    canvas.drawPath(path, paint);
+                    break;
+                }
+                case PLAY: {
+                    paint.setStyle(Paint.Style.FILL);
+                    Path path = new Path();
+                    path.moveTo(cx - 5f * u, cy - 8f * u);
+                    path.lineTo(cx + 8f * u, cy);
+                    path.lineTo(cx - 5f * u, cy + 8f * u);
+                    path.close();
+                    canvas.drawPath(path, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                }
+                case PAUSE: {
+                    paint.setStyle(Paint.Style.FILL);
+                    canvas.drawRoundRect(new RectF(cx - 7f * u, cy - 8f * u, cx - 2f * u, cy + 8f * u),
+                            1.5f * u, 1.5f * u, paint);
+                    canvas.drawRoundRect(new RectF(cx + 2f * u, cy - 8f * u, cx + 7f * u, cy + 8f * u),
+                            1.5f * u, 1.5f * u, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                }
+                case NEXT: {
+                    paint.setStyle(Paint.Style.FILL);
+                    Path path = new Path();
+                    path.moveTo(cx - 8f * u, cy - 7f * u);
+                    path.lineTo(cx + 3f * u, cy);
+                    path.lineTo(cx - 8f * u, cy + 7f * u);
+                    path.close();
+                    canvas.drawPath(path, paint);
+                    canvas.drawRoundRect(new RectF(cx + 5f * u, cy - 7f * u, cx + 8f * u, cy + 7f * u),
+                            1.2f * u, 1.2f * u, paint);
+                    paint.setStyle(Paint.Style.STROKE);
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(android.graphics.ColorFilter colorFilter) {
+            paint.setColorFilter(colorFilter);
+        }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     private View divider() {
