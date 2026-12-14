@@ -59,8 +59,8 @@ import com.google.gson.JsonObject;
 
 public class SettingEnhanceFragment extends BaseFragment {
 
-    private static final String URL_GITHUB = "https://github.com/Silent1566/webhtv";
-    private static final String URL_CNB = "https://cnb.cool/fish2018/ext";
+    private static final String URL_GITHUB = "https://github.com/hjcfty/tytv";
+    private static final String URL_CNB = "https://github.com/hjcfty/tytv/releases/tag/debug-latest";
 
     private FragmentSettingEnhanceBinding mBinding;
 

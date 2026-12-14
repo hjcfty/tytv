@@ -9,7 +9,7 @@ import java.net.URI;
 
 public final class GithubProxy {
 
-    public static final String DEFAULT = "https://gh-proxy.com/";
+    public static final String DEFAULT = "https://gh-proxy.org/";
     public static final String DIRECT = "direct";
     public static final String MODE_FULL_URL = "full_url";
     public static final String MODE_STRIP_SCHEME = "strip_scheme";
@@ -120,7 +120,7 @@ public final class GithubProxy {
 
     public static String probeUrl(String source) {
         String proxy = normalize(isEmpty(source) ? first(Setting.getGithubProxy()) : source);
-        return proxy + "https://github.com/Silent1566/webhtv/releases/download/update-channel/update.json";
+        return proxy + "https://github.com/hjcfty/tytv/releases/download/debug-latest/tytv-mobile-arm64-debug.apk";
     }
 
     public static final class Config {

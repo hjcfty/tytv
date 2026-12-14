@@ -1,8 +1,10 @@
 package com.fongmi.android.tv;
 
+import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
+import android.net.Uri;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -114,16 +116,20 @@ public class Updater implements UpdateTransfer.Callback, UpdateListener {
         return this;
     }
 
+    // 天扬影视：不再挂上游更新通道。自动检查直接跳过；
+    // 手动点“检查更新”打开自己 debug-latest 的加速下载链接。
+    private static final String TYTV_UPDATE_URL = "https://gh-proxy.org/https://github.com/hjcfty/tytv/releases/download/debug-latest/tytv-mobile-arm64-debug.apk";
+
     public void start(FragmentActivity activity) {
         bind(activity);
         boolean forceCheck = force;
         force = false;
-        if (downloading) {
-            restoreDialog(activity);
-            return;
+        if (!forceCheck) return;
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(TYTV_UPDATE_URL)));
+        } catch (Exception e) {
+            Notify.show(R.string.update_failed);
         }
-        if (!Setting.getUpdate()) return;
-        Task.execute(() -> doInBackground(activity, forceCheck));
     }
 
     public void resume(FragmentActivity activity) {
