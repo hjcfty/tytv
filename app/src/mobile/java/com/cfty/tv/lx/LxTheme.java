@@ -15,7 +15,16 @@ import java.util.List;
  * 浅色主题 dark 档每步 -0.1、light 档每步 +0.2，深色主题（black）反之。
  *
  * 当前主题存 LxStore settings 的 "theme.id"（官方同名 key，默认 green，
- * 随全量备份/WebDAV 同步）；另支持官方的 "auto"：系统深色时用 black，否则 green。
+ * 随全量备份/WebDAV 同步）。跟随系统有两种等价写法、互通读取：
+ * 官方写法 "common.isAutoTheme"=true（此时 "theme.id" 保留所选亮色主题，
+ * 系统深色用 black、亮色用 theme.id），与本壳旧写法 "theme.id"="auto"
+ * （亮色回退默认 green）。任一成立即 isAuto()；本类写操作会把两种写法
+ * 归一化（theme.id 写回具体主题 + isAutoTheme 写布尔），旧数据读到即生效、
+ * 下次写主题时自动迁移，不需要单独迁移步骤。
+ *
+ * 另有官方三个主题开关只提供读写供 UI 用（本类不绘制）：
+ * "theme.hideBgDark"（仅暗色主题隐藏背景图）、"theme.dynamicBg"（动态背景）、
+ * "theme.fontShadow"（字体阴影，桌面歌词阴影强弱也读它）。
  *
  * 用法：LxTheme theme = new LxTheme(context); int c = theme.primaryColor();
  * 选主题 UI 用 LxTheme.all() 列表（每项 theme.primaryColor 可直接画色块），
@@ -26,9 +35,19 @@ public class LxTheme {
 
     /** settings 里存当前主题 id 的 key（与官方一致）。 */
     public static final String KEY_THEME_ID = "theme.id";
+    /** 官方「跟随系统亮、暗模式切换主题」开关 key。 */
+    public static final String KEY_AUTO_THEME = "common.isAutoTheme";
+    /** 官方「隐藏黑色主题背景」开关 key。 */
+    public static final String KEY_HIDE_BG_DARK = "theme.hideBgDark";
+    /** 官方「使用动态背景」开关 key。 */
+    public static final String KEY_DYNAMIC_BG = "theme.dynamicBg";
+    /** 官方「启用字体阴影」开关 key。 */
+    public static final String KEY_FONT_SHADOW = "theme.fontShadow";
     /** 官方默认主题。 */
     public static final String DEFAULT_ID = "green";
-    /** 跟随系统深浅（官方 auto：深色 black / 浅色 green）。 */
+    /** 跟随系统时系统深色强制使用的主题（官方写死 black）。 */
+    public static final String DARK_ID = "black";
+    /** 本壳旧写法：theme.id 存 "auto" 表示跟随系统（与 common.isAutoTheme 互通）。 */
     public static final String AUTO_ID = "auto";
 
     /** 单个主题：官方主色 + 字色，派生色现算。 */
@@ -183,27 +202,130 @@ public class LxTheme {
         this.store = store;
     }
 
-    /** settings 里存的原始 id（可能是 "auto"），未设置返回 "green"。 */
-    public String currentId() {
-        String id = store.getSettingString(KEY_THEME_ID, DEFAULT_ID);
-        return isValidId(id) ? id : DEFAULT_ID;
+    /** settings 里 theme.id 的原始值，未设置/非法返回 null（内部判旧写法用）。 */
+    private String rawThemeId() {
+        String id = store.getSettingString(KEY_THEME_ID, null);
+        return isValidId(id) ? id : null;
     }
 
+    /**
+     * 所选的具体主题 id（跟随系统时的亮色主题），永远是 16 个内置 id 之一：
+     * theme.id 为具体 id 时即它本身；theme.id 为旧写法 "auto"、未设置或非法时
+     * 回退默认 green。设置页画主题色块选中态用这个，不要用 currentId()。
+     */
+    public String selectedId() {
+        String id = rawThemeId();
+        return id == null || AUTO_ID.equals(id) ? DEFAULT_ID : id;
+    }
+
+    /**
+     * 是否跟随系统亮/暗：官方 common.isAutoTheme=true，或旧写法 theme.id="auto"，
+     * 任一成立即为 true（两种写法互通，备份导入哪种都能读）。
+     */
     public boolean isAuto() {
-        return AUTO_ID.equals(currentId());
+        return store.getSettingBoolean(KEY_AUTO_THEME, false)
+                || AUTO_ID.equals(rawThemeId());
     }
 
-    /** 当前实际生效的主题（"auto" 按系统深浅解析为 black/green）。 */
+    /** isAuto() 的官方键名别名，设置页读「跟随系统」开关状态用。 */
+    public boolean isAutoTheme() {
+        return isAuto();
+    }
+
+    /**
+     * 当前 id 的旧 API 语义：跟随系统时返回 "auto"，否则返回所选具体 id。
+     * 旧选主题弹窗靠它给「跟随系统」项打勾，保持不变；
+     * 新设置页要所选亮色主题请用 selectedId()。
+     */
+    public String currentId() {
+        return isAuto() ? AUTO_ID : selectedId();
+    }
+
+    /**
+     * 当前实际生效的主题：跟随系统时系统深色用 black、亮色用所选 theme.id
+     * （旧写法 theme.id="auto" 时亮色为 green）；不跟随时即所选主题。
+     */
     public Theme current() {
-        String id = currentId();
-        if (AUTO_ID.equals(id)) return byId(isSystemDark() ? "black" : DEFAULT_ID);
-        return byId(id);
+        if (isAuto()) return byId(isSystemDark() ? DARK_ID : selectedId());
+        return byId(selectedId());
     }
 
-    /** 保存当前主题（id 可为 16 个内置 id 或 "auto"），非法 id 返回 false 且不改。 */
+    /**
+     * 保存当前主题（旧 API 语义，选主题弹窗用）：id 为 "auto" 表示跟随系统
+     * （写 common.isAutoTheme=true，theme.id 归一化为所选亮色主题保留下来）；
+     * id 为具体主题表示选它且退出跟随系统（写 theme.id + isAutoTheme=false）。
+     * 非法 id 返回 false 且不改。
+     * 设置页里「主题色块」与「跟随系统开关」是两个独立控件时不要用这个方法
+     * 选色（会顺带关掉跟随系统），改用 setSelectedTheme() + setAutoTheme()。
+     */
     public boolean setCurrent(String id) {
         if (!isValidId(id)) return false;
+        if (AUTO_ID.equals(id)) {
+            boolean a = store.putSetting(KEY_THEME_ID, selectedId());
+            boolean b = store.putSetting(KEY_AUTO_THEME, true);
+            return a && b;
+        }
+        boolean a = store.putSetting(KEY_THEME_ID, id);
+        boolean b = store.putSetting(KEY_AUTO_THEME, false);
+        return a && b;
+    }
+
+    /**
+     * 只改所选主题（官方主题色块点选语义）：写 theme.id，不动跟随系统开关。
+     * 跟随系统开着时它就是亮色主题，系统深色仍用 black；关着时立即为当前主题。
+     * 只接受 16 个具体 id，传 "auto"/非法返回 false 且不改。
+     */
+    public boolean setSelectedTheme(String id) {
+        if (id == null || AUTO_ID.equals(id) || !isValidId(id)) return false;
         return store.putSetting(KEY_THEME_ID, id);
+    }
+
+    /**
+     * 设置跟随系统开关（官方 common.isAutoTheme）。开启时保留所选亮色主题；
+     * 关闭时若 theme.id 还是旧写法 "auto"，归一化回具体主题（green），
+     * 保证关掉后 isAuto() 真的为 false。
+     */
+    public boolean setAutoTheme(boolean auto) {
+        boolean a = store.putSetting(KEY_THEME_ID, selectedId());
+        boolean b = store.putSetting(KEY_AUTO_THEME, auto);
+        return a && b;
+    }
+
+    // ---------- 官方主题开关（只读写，绘制由 UI 决定） ----------
+
+    /** 隐藏黑色主题背景（theme.hideBgDark，默认 false）。 */
+    public boolean isHideBgDark() {
+        return store.getSettingBoolean(KEY_HIDE_BG_DARK, false);
+    }
+
+    public boolean setHideBgDark(boolean hide) {
+        return store.putSetting(KEY_HIDE_BG_DARK, hide);
+    }
+
+    /**
+     * 当前是否应隐藏主题背景图：开关开且当前生效主题是暗色主题。
+     * UI 画背景图前判这个即可（亮色主题下开关不生效，与官方一致）。
+     */
+    public boolean shouldHideBackground() {
+        return isHideBgDark() && current().dark;
+    }
+
+    /** 使用动态背景（theme.dynamicBg，默认 false）。 */
+    public boolean isDynamicBg() {
+        return store.getSettingBoolean(KEY_DYNAMIC_BG, false);
+    }
+
+    public boolean setDynamicBg(boolean dynamic) {
+        return store.putSetting(KEY_DYNAMIC_BG, dynamic);
+    }
+
+    /** 启用字体阴影（theme.fontShadow，默认 false）；桌面歌词阴影强弱也读它。 */
+    public boolean isFontShadow() {
+        return store.getSettingBoolean(KEY_FONT_SHADOW, false);
+    }
+
+    public boolean setFontShadow(boolean shadow) {
+        return store.putSetting(KEY_FONT_SHADOW, shadow);
     }
 
     private boolean isSystemDark() {

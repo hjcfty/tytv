@@ -10,7 +10,11 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,7 +35,9 @@ import com.bumptech.glide.request.RequestOptions;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -39,6 +45,11 @@ import java.util.regex.Pattern;
  * 落雪播放页（官方 PlayDetail 复刻）：大封面、歌名歌手、歌词滚动高亮、
  * 进度条、上一首/播放暂停/下一首、播放模式、收藏。
  * 界面程序化构建，不依赖壳子资源；播放状态走 LxPlayer，歌词/封面走 LxApi。
+ *
+ * 设置生效（settings.json 现读）：common.allowProgressBarSeek 关则进度条不可拖；
+ * player.isShowLyricTranslation / player.isShowLyricRoma 控制歌词行下翻译/罗马音副行
+ * （数据走 LxApi.lyricFull 三路歌词，按时间戳对齐合并）；
+ * player.isS2t 将歌词简体转繁体（常用字映射表，非完整转换，见 toTraditional）。
  */
 public class LxPlayActivity extends AppCompatActivity {
 
@@ -83,6 +94,11 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private LxSong currentSong;
     private String currentKey = "";
+    /** 当前曲三路歌词原文缓存（lyricFull），翻译/罗马音/繁体开关变化时本地重渲染不重拉。 */
+    private LxApi.Lyric lastLyric;
+    private String lastLyricKey = "";
+    /** 上次渲染歌词时的设置签名，onResume 比对变化才重渲染。 */
+    private String lyricSettingSig = "";
     private int modeIndex = 0;
     private boolean dragging = false;
 
@@ -133,6 +149,15 @@ public class LxPlayActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        applyProgressSeekSetting();
+        // 设置页改了翻译/罗马音/繁体开关回来：用缓存歌词本地重渲染
+        if (lastLyric != null && !lyricSettingSignature().equals(lyricSettingSig)) {
+            renderLyricFromCache();
+        }
+        if (modeButton != null && player != null) {
+            modeIndex = player.mode();
+            modeButton.setText(MODE_NAMES[modeIndex]);
+        }
         handler.post(ticker);
     }
 
@@ -150,6 +175,8 @@ public class LxPlayActivity extends AppCompatActivity {
             commentDialog = null;
         }
         try {
+            // 销毁时存一次进度兜底（isSavePlayTime 开时；音乐继续播后续暂停/切歌会覆盖更新）
+            if (player != null) player.savePlayProgress();
             if (player != null && playerListener != null) player.removeListener(playerListener);
             if (player != null) player.setListener(null);
         } catch (Exception ignored) {
@@ -234,23 +261,27 @@ public class LxPlayActivity extends AppCompatActivity {
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                if (fromUser) positionView.setText(formatMs(progress));
+                if (fromUser && allowProgressSeek()) positionView.setText(formatMs(progress));
             }
 
             @Override
             public void onStartTrackingTouch(SeekBar bar) {
-                dragging = true;
+                // common.allowProgressBarSeek 关：不可拖（setEnabled(false) 之外再现读守卫）
+                dragging = allowProgressSeek();
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
+                boolean wasDragging = dragging;
                 dragging = false;
+                if (!wasDragging || !allowProgressSeek()) return;
                 try {
                     player.seekTo(bar.getProgress());
                 } catch (Exception ignored) {
                 }
             }
         });
+        applyProgressSeekSetting();
         progressRow.addView(seekBar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         durationView = timeView("0:00");
         progressRow.addView(durationView);
@@ -436,28 +467,156 @@ public class LxPlayActivity extends AppCompatActivity {
         if (!alive()) return;
         setLyricText("歌词加载中…");
         new Thread(() -> {
-            String lyric = "";
+            LxApi.Lyric lyric = null;
             try {
-                lyric = LxApi.lyric(song);
+                // 三路歌词：原文+翻译+罗马音（tx QRC 有翻译/罗马音，其它平台多只有原文）
+                lyric = LxApi.lyricFull(song);
             } catch (Exception ignored) {
             }
-            final String text = lyric == null ? "" : lyric;
+            if (lyric == null || lyric.lyric == null || lyric.lyric.trim().isEmpty()) {
+                try {
+                    String text = LxApi.lyric(song);
+                    if (text != null && !text.trim().isEmpty()) {
+                        if (lyric == null) lyric = new LxApi.Lyric();
+                        lyric.lyric = text;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            final LxApi.Lyric result = lyric;
             ui(() -> {
-                if (key.equals(currentKey)) setLyricText(text);
+                if (!key.equals(currentKey)) return; // 已切歌，丢弃迟到歌词
+                lastLyric = result;
+                lastLyricKey = key;
+                renderLyricFromCache();
             });
         }).start();
     }
 
-    private void setLyricText(String lrc) {
+    /** 占位歌词（加载中/暂无播放）：清掉三路缓存，只显示一行。 */
+    private void setLyricText(String text) {
         if (!alive()) return;
+        lastLyric = null;
+        lastLyricKey = "";
         lyricLines.clear();
-        lyricLines.addAll(parseLrc(lrc));
+        lyricLines.add(new LyricLine(0, text == null || text.trim().isEmpty() ? "暂无歌词" : text.trim()));
+        currentLyricIndex = -1;
+        lyricAdapter.notifyDataSetChanged();
+        lyricList.setSelection(0);
+    }
+
+    private String lyricSettingSignature() {
+        return settingBoolean("player.isShowLyricTranslation", false) + "/"
+                + settingBoolean("player.isShowLyricRoma", false) + "/"
+                + settingBoolean("player.isS2t", false);
+    }
+
+    /**
+     * 按当前设置把缓存的三路歌词渲染成行：原文为主行，翻译/罗马音（开关开且有数据）
+     * 按时间戳对齐拼到该行副行；player.isS2t 开时原文与翻译做简转繁。
+     */
+    private void renderLyricFromCache() {
+        if (!alive()) return;
+        lyricSettingSig = lyricSettingSignature();
+        boolean showTranslation = settingBoolean("player.isShowLyricTranslation", false);
+        boolean showRoma = settingBoolean("player.isShowLyricRoma", false);
+        boolean s2t = settingBoolean("player.isS2t", false);
+        lyricLines.clear();
+        if (lastLyric != null) {
+            List<LyricLine> main = parseLrc(lastLyric.lyric);
+            Map<Long, String> translations = showTranslation ? lyricMap(lastLyric.tlyric) : null;
+            Map<Long, String> romas = showRoma ? lyricMap(lastLyric.rlyric) : null;
+            for (LyricLine line : main) {
+                String text = s2t ? toTraditional(line.text) : line.text;
+                StringBuilder sub = new StringBuilder();
+                String translation = subLineAt(translations, line.timeMs);
+                if (translation != null && !translation.isEmpty()) {
+                    sub.append(s2t ? toTraditional(translation) : translation);
+                }
+                String roma = subLineAt(romas, line.timeMs);
+                if (roma != null && !roma.isEmpty()) {
+                    if (sub.length() > 0) sub.append('\n');
+                    sub.append(roma);
+                }
+                lyricLines.add(new LyricLine(line.timeMs, text, sub.toString()));
+            }
+        }
         if (lyricLines.isEmpty()) {
-            lyricLines.add(new LyricLine(0, lrc == null || lrc.trim().isEmpty() ? "暂无歌词" : lrc.trim()));
+            lyricLines.add(new LyricLine(0, "暂无歌词"));
         }
         currentLyricIndex = -1;
         lyricAdapter.notifyDataSetChanged();
         lyricList.setSelection(0);
+    }
+
+    /** 副歌词（翻译/罗马音）按时间戳建表；同时间戳多行用换行拼。 */
+    private static Map<Long, String> lyricMap(String lrc) {
+        Map<Long, String> map = new HashMap<>();
+        for (LyricLine line : parseLrc(lrc)) {
+            if (line.text == null || line.text.trim().isEmpty()) continue;
+            String existing = map.get(line.timeMs);
+            map.put(line.timeMs, existing == null ? line.text : existing + "\n" + line.text);
+        }
+        return map;
+    }
+
+    /** 取副行：先精确时间戳，找不到再取 600ms 内最近的一条（翻译 LRC 时间戳常有小偏差）。 */
+    private static String subLineAt(Map<Long, String> map, long timeMs) {
+        if (map == null || map.isEmpty()) return null;
+        String exact = map.get(timeMs);
+        if (exact != null) return exact;
+        String best = null;
+        long bestDiff = 601;
+        for (Map.Entry<Long, String> entry : map.entrySet()) {
+            long diff = Math.abs(entry.getKey() - timeMs);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = entry.getValue();
+            }
+        }
+        return best;
+    }
+
+    private boolean settingBoolean(String key, boolean def) {
+        try {
+            return store != null && store.getSettingBoolean(key, def);
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    /** common.allowProgressBarSeek（默认开）：关则播放页进度条不可拖（仍随播放进度走）。 */
+    private boolean allowProgressSeek() {
+        return settingBoolean("common.allowProgressBarSeek", true);
+    }
+
+    private void applyProgressSeekSetting() {
+        if (seekBar != null) seekBar.setEnabled(allowProgressSeek());
+    }
+
+    // 简转繁常用字映射（成对：简繁简繁…）。非完整转换表：未收录字保持原样，
+    // 一简对多繁（如 干/发/后）取歌词最常见义；官方用完整转换库，本实现为轻量近似。
+    private static final String S2T_PAIRS =
+            "爱愛乐樂听聽说說话話语語词詞诗詩梦夢泪淚伤傷离離别別远遠长長时時間間过過还還来來没沒为為这這个個们們么麼里裏后後国國风風云雲飞飛鸟鳥鱼魚马馬龙龍凤鳳见見现現发發头頭脸臉恋戀记記忆憶怀懷愿願护護拥擁牵牽电電雾霧岛島乡鄉镇鎮爷爺儿兒岁歲昼晝晓曉游遊读讀写寫画畫书書学學问問丽麗难難轻輕浅淺浓濃欢歡忧憂独獨单單双雙谁誰无無经經将將会會让讓给給从從对對与與万萬亿億两兩几幾开開关關门門灯燈声聲响響红紅绿綠蓝藍黄黃叶葉树樹兰蘭莲蓮烟煙运運缘緣祸禍节節车車机機视視频頻网網络絡线線结結终終点點却卻暂暫温溫凉涼热熱阳陽灵靈总總应應該該当當觉覺转轉寻尋觅覓飘飄扬揚随隨荡蕩松鬆简簡單單复複杂雜满滿圆圓团團庆慶历歷传傳边邊滩灘屿嶼桥橋庄莊麦麥丰豐认認識識习習题題试試验驗图圖钢鋼弹彈边邊";
+    private static final Map<Character, Character> S2T_MAP = buildS2tMap();
+
+    private static Map<Character, Character> buildS2tMap() {
+        Map<Character, Character> map = new HashMap<>();
+        for (int i = 0; i + 1 < S2T_PAIRS.length(); i += 2) {
+            map.put(S2T_PAIRS.charAt(i), S2T_PAIRS.charAt(i + 1));
+        }
+        return map;
+    }
+
+    static String toTraditional(String text) {
+        if (text == null || text.isEmpty()) return text == null ? "" : text;
+        StringBuilder sb = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            Character converted = S2T_MAP.get(c);
+            sb.append(converted == null ? c : converted.charValue());
+        }
+        return sb.toString();
     }
 
     /** 解析 LRC：[mm:ss.xx]歌词，一行可带多个时间标签。 */
@@ -490,10 +649,17 @@ public class LxPlayActivity extends AppCompatActivity {
     static class LyricLine {
         final long timeMs;
         final String text;
+        /** 副行（翻译/罗马音，可多行），空串表示无。 */
+        final String subText;
 
         LyricLine(long timeMs, String text) {
+            this(timeMs, text, "");
+        }
+
+        LyricLine(long timeMs, String text, String subText) {
             this.timeMs = timeMs;
             this.text = text;
+            this.subText = subText == null ? "" : subText;
         }
     }
 
@@ -524,7 +690,19 @@ public class LxPlayActivity extends AppCompatActivity {
                 view.setPadding(dp(8), dp(6), dp(8), dp(6));
             }
             boolean current = position == currentLyricIndex;
-            view.setText(lyricLines.get(position).text);
+            LyricLine line = lyricLines.get(position);
+            if (line.subText.isEmpty()) {
+                view.setText(line.text);
+            } else {
+                // 主行 + 副行（翻译/罗马音，小一号灰字）
+                SpannableString spannable = new SpannableString(line.text + "\n" + line.subText);
+                int subStart = line.text.length() + 1;
+                spannable.setSpan(new RelativeSizeSpan(0.8f), subStart, spannable.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                spannable.setSpan(new ForegroundColorSpan(LxActivity.TEXT_SUB), subStart,
+                        spannable.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                view.setText(spannable);
+            }
             view.setTextSize(current ? 17 : 15);
             view.setTypeface(current ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             view.setTextColor(current ? LxActivity.PRIMARY_DARK : LxActivity.TEXT_SUB);

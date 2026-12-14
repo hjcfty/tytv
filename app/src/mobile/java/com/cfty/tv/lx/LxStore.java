@@ -17,8 +17,8 @@ import java.util.Set;
 
 /**
  * 落雪独立数据目录：filesDir/lx/ 下 JSON 文件。
- * playlists.json 歌单（含收藏歌单由上层约定结构）/ favorites.json 收藏歌曲 /
- * sources.json 音源脚本 / settings.json 设置。
+ * playlists.json 歌单对象结构 {"favorites":[...]}（收藏由上层约定，备份按对象原样进出）/
+ * favorites.json 收藏歌曲（旧格式兼容）/ sources.json 音源脚本 / settings.json 设置。
  * 本地全量备份 = exportBackup() 打包以上文件；坚果云 WebDAV 同步只需搬运该字符串。
  */
 public class LxStore {
@@ -206,6 +206,29 @@ public class LxStore {
         }
     }
 
+    /** double 设置（如 fontSize 倍率）；JSON 里为数字，getSettingDouble 可读回。 */
+    public boolean putSetting(String key, double value) {
+        if (key == null || key.isEmpty()) return false;
+        synchronized (SETTINGS_LOCK) {
+            JsonObject settings = loadSettings();
+            settings.addProperty(key, value);
+            return saveSettings(settings);
+        }
+    }
+
+    public double getSettingDouble(String key, double def) {
+        synchronized (SETTINGS_LOCK) {
+            try {
+                JsonObject settings = loadSettings();
+                if (key != null && settings.has(key) && !settings.get(key).isJsonNull()) {
+                    return settings.get(key).getAsDouble();
+                }
+            } catch (Exception ignored) {
+            }
+            return def;
+        }
+    }
+
     public boolean removeSetting(String key) {
         if (key == null || key.isEmpty()) return false;
         synchronized (SETTINGS_LOCK) {
@@ -323,22 +346,60 @@ public class LxStore {
         }
     }
 
-    // ---------- 全量备份 ----------
+    // ---------- 全量备份 / 列表备份 ----------
+
+    /**
+     * playlists.json 的原始结构：上层约定为对象 {"favorites":[...]}，
+     * 备份必须按对象原样进出，绝不能按数组读（读成 [] 再恢复会冲掉收藏）。
+     * 文件不存在/损坏返回空对象；旧数据若是数组则原样返回数组。
+     */
+    public JsonElement loadPlaylistsRaw() {
+        try {
+            JsonElement el = JsonParser.parseString(read(PLAYLISTS, "{}"));
+            if (el.isJsonObject() || el.isJsonArray()) return el;
+        } catch (Exception ignored) {
+        }
+        return new JsonObject();
+    }
+
+    /** 收藏数组：优先 playlists.json 对象里的 favorites，其次旧 favorites.json。 */
+    public JsonArray loadFavoritesArray() {
+        JsonElement raw = loadPlaylistsRaw();
+        if (raw.isJsonObject()) {
+            JsonObject obj = raw.getAsJsonObject();
+            if (obj.has("favorites") && obj.get("favorites").isJsonArray()) {
+                return obj.getAsJsonArray("favorites");
+            }
+        }
+        return loadFavorites();
+    }
 
     /**
      * 导出全量备份 JSON 字符串：
-     * {"version":1,"exportedAt":毫秒,"sources":[...],"playlists":[...],
+     * {"version":1,"exportedAt":毫秒,"sources":[...],"playlists":{...},
      *  "favorites":[...],"settings":{...}}
-     * 各段为内嵌 JSON（非字符串），便于人工查看与 WebDAV 同步。
+     * playlists 为 playlists.json 的对象结构原样（收藏在其中），
+     * favorites 段为同一份收藏数组的副本（兼容旧版恢复/人工查看）。
      */
     public String exportBackup() {
         JsonObject root = new JsonObject();
         root.addProperty("version", BACKUP_VERSION);
         root.addProperty("exportedAt", System.currentTimeMillis());
         root.add("sources", loadSources());
-        root.add("playlists", loadPlaylists());
-        root.add("favorites", loadFavorites());
+        root.add("playlists", loadPlaylistsRaw());
+        root.add("favorites", loadFavoritesArray());
         root.add("settings", loadSettings());
+        return root.toString();
+    }
+
+    /** 导出列表备份（官方「导出列表」）：只含歌单/收藏，不含音源与设置。 */
+    public String exportListBackup() {
+        JsonObject root = new JsonObject();
+        root.addProperty("version", BACKUP_VERSION);
+        root.addProperty("type", "lx_list");
+        root.addProperty("exportedAt", System.currentTimeMillis());
+        root.add("playlists", loadPlaylistsRaw());
+        root.add("favorites", loadFavoritesArray());
         return root.toString();
     }
 
@@ -349,33 +410,83 @@ public class LxStore {
      * 引擎按脚本内容哈希判失效，同名同内容复用、同名异内容自动重载）。
      */
     public boolean importBackup(String json) {
-        if (json == null || json.trim().isEmpty()) return false;
-        JsonObject root;
-        try {
-            JsonElement el = JsonParser.parseString(json);
-            if (!el.isJsonObject()) return false;
-            root = el.getAsJsonObject();
-        } catch (Exception e) {
-            return false;
-        }
+        JsonObject root = parseObject(json);
+        if (root == null) return false;
         boolean any = false;
         boolean ok = true;
         if (root.has("sources") && root.get("sources").isJsonArray()) {
             any = true;
             ok &= saveSources(root.getAsJsonArray("sources"));
         }
-        if (root.has("playlists") && root.get("playlists").isJsonArray()) {
-            any = true;
-            ok &= savePlaylists(root.getAsJsonArray("playlists"));
-        }
-        if (root.has("favorites") && root.get("favorites").isJsonArray()) {
-            any = true;
-            ok &= saveFavorites(root.getAsJsonArray("favorites"));
-        }
+        // 旧备份空歌单段被 importPlaylists 主动跳过（防冲收藏），不算失败
+        if (importPlaylists(root)) any = true;
         if (root.has("settings") && root.get("settings").isJsonObject()) {
             any = true;
             ok &= saveSettings(root.getAsJsonObject("settings"));
         }
         return any && ok;
+    }
+
+    /**
+     * 导入列表备份（官方「导入列表」）：只恢复歌单/收藏段，
+     * 接受 exportListBackup 的格式，也接受全量备份（只取列表段）。
+     */
+    public boolean importListBackup(String json) {
+        JsonObject root = parseObject(json);
+        if (root == null) return false;
+        return importPlaylists(root);
+    }
+
+    private static JsonObject parseObject(String json) {
+        if (json == null || json.trim().isEmpty()) return null;
+        try {
+            JsonElement el = JsonParser.parseString(json);
+            return el.isJsonObject() ? el.getAsJsonObject() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 恢复歌单/收藏段，返回是否实际写入。
+     * - 新格式 playlists 为对象：原样写回 playlists.json（收藏在其中，不冲掉）；
+     *   对象里没有 favorites 但备份另有 favorites 段时，把 favorites 段并入对象。
+     * - 旧格式 playlists 为数组：与 favorites 段一起组装成对象结构写入；
+     *   两段都为空数组的旧备份（旧版导出 bug 的产物）直接跳过，避免冲掉现有收藏。
+     * - 只有 favorites 段：并入现有 playlists.json 对象的 favorites 键（保留其它键），
+     *   空数组同样跳过（防旧备份冲收藏），同时同步写 favorites.json 兼容旧读者。
+     */
+    private boolean importPlaylists(JsonObject root) {
+        JsonElement playlists = root.has("playlists") ? root.get("playlists") : null;
+        JsonArray favorites = root.has("favorites") && root.get("favorites").isJsonArray()
+                ? root.getAsJsonArray("favorites") : null;
+        if (playlists != null && playlists.isJsonObject()) {
+            JsonObject obj = playlists.getAsJsonObject();
+            if (!obj.has("favorites") && favorites != null) obj.add("favorites", favorites);
+            boolean ok = write(PLAYLISTS, obj.toString());
+            if (obj.has("favorites") && obj.get("favorites").isJsonArray()) {
+                saveFavorites(obj.getAsJsonArray("favorites"));
+            }
+            return ok;
+        }
+        if (playlists != null && playlists.isJsonArray()) {
+            JsonArray arr = playlists.getAsJsonArray();
+            if (arr.size() == 0 && (favorites == null || favorites.size() == 0)) return false;
+            JsonObject obj = new JsonObject();
+            obj.add("favorites", favorites == null ? new JsonArray() : favorites);
+            if (arr.size() > 0) obj.add("playlists", arr);
+            boolean ok = write(PLAYLISTS, obj.toString());
+            if (favorites != null) saveFavorites(favorites);
+            return ok;
+        }
+        if (favorites != null && favorites.size() > 0) {
+            JsonElement raw = loadPlaylistsRaw();
+            JsonObject obj = raw.isJsonObject() ? raw.getAsJsonObject() : new JsonObject();
+            obj.add("favorites", favorites);
+            boolean ok = write(PLAYLISTS, obj.toString());
+            saveFavorites(favorites);
+            return ok;
+        }
+        return false;
     }
 }

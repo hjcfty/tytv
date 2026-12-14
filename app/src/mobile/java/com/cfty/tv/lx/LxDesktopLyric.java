@@ -46,14 +46,55 @@ import java.util.regex.Pattern;
  * </pre>
  *
  * 监听 LxPlayer（addListener，不占用界面主监听），切歌自动拉歌词（LxApi.lyric），
- * 300ms 轮询播放进度同步高亮滚动。标题栏可拖动（位置持久化），带上一首/播放暂停/
- * 下一首/关闭按钮。播放本身有 LxPlayService 前台服务保活，本服务不另起前台通知；
+ * 300ms 轮询播放进度同步高亮滚动。标题栏可拖动，带上一首/播放暂停/下一首/关闭按钮。
+ * 播放本身有 LxPlayService 前台服务保活，本服务不另起前台通知；
  * 请在应用前台时 start（后台启动普通 Service 会被系统限制）。
+ *
+ * 设置（LxStore settings.json，官方键名，服务启动与 refreshSettings 时现读生效）：
+ * desktopLyric.enable 开关 / isLock 锁定不可拖 / showToggleAnima 切换动画 /
+ * isSingleLine 单行 / style.lyricPlayedColor 已播放色 / style.lyricUnplayColor 未播放色 /
+ * style.lyricShadowColor 阴影色（颜色存字符串，rgba()/rgb()/#hex 都能解析）/
+ * style.fontSize 字号（100~500，180 对应当前行 16sp 线性映射）/
+ * width 窗口百分比宽度（10~100）/ maxLineNum 最大行数（1~8）/
+ * style.opacity 字体透明度（10~100）/ textPosition.x 水平对齐 left|center|right /
+ * textPosition.y 垂直对齐 top|center|bottom（当前行在多行窗口中的位置）/
+ * position.x、position.y 窗口位置（拖动松手保存；旧版存 SharedPreferences
+ * lx_desktop_lyric 的 x/y，settings 无位置时自动迁移过来）。
+ * theme.fontShadow 开时歌词阴影加深（桌面歌词阴影色本身始终生效）。
+ *
+ * 设置页改完任意桌面歌词键后调用 refreshSettings(context) 即时刷新悬浮窗：
+ * enable 开且有权限则启动/刷新样式，enable 关则关闭悬浮窗。
+ * start()/stop()/悬浮窗关闭按钮会同步回写 desktopLyric.enable，
+ * 旧开关 UI 与设置页状态保持一致；enable 开着时进程被杀后系统重启服务
+ * 也会按设置恢复悬浮窗。
  */
 public class LxDesktopLyric extends Service {
 
+    // ---------- settings 键（官方键名） ----------
+    public static final String KEY_ENABLE = "desktopLyric.enable";
+    public static final String KEY_LOCK = "desktopLyric.isLock";
+    public static final String KEY_TOGGLE_ANIMA = "desktopLyric.showToggleAnima";
+    public static final String KEY_SINGLE_LINE = "desktopLyric.isSingleLine";
+    public static final String KEY_PLAYED_COLOR = "desktopLyric.style.lyricPlayedColor";
+    public static final String KEY_UNPLAY_COLOR = "desktopLyric.style.lyricUnplayColor";
+    public static final String KEY_SHADOW_COLOR = "desktopLyric.style.lyricShadowColor";
+    public static final String KEY_FONT_SIZE = "desktopLyric.style.fontSize";
+    public static final String KEY_WIDTH = "desktopLyric.width";
+    public static final String KEY_MAX_LINE_NUM = "desktopLyric.maxLineNum";
+    public static final String KEY_OPACITY = "desktopLyric.style.opacity";
+    public static final String KEY_TEXT_X = "desktopLyric.textPosition.x";
+    public static final String KEY_TEXT_Y = "desktopLyric.textPosition.y";
+    public static final String KEY_POSITION_X = "desktopLyric.position.x";
+    public static final String KEY_POSITION_Y = "desktopLyric.position.y";
+
+    /** 官方默认值（颜色字符串原样，解析见 parseLyricColor）。 */
+    public static final String DEFAULT_PLAYED_COLOR = "rgba(7,197,86,1)";
+    public static final String DEFAULT_UNPLAY_COLOR = "rgba(255,255,255,1)";
+    public static final String DEFAULT_SHADOW_COLOR = "rgba(0,0,0,0.6)";
+
+    /** 旧版位置存储（只读迁移用，新位置一律写 settings）。 */
     private static final String PREFS = "lx_desktop_lyric";
-    private static final int COLOR_CURRENT = 0xFF31C27C; // 官方落雪绿
+    private static final String ACTION_REFRESH = "com.cfty.tv.lx.DESKTOP_LYRIC_REFRESH";
     private static volatile boolean running;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -64,7 +105,27 @@ public class LxDesktopLyric extends Service {
     private TextView titleView;
     private TextView playButton;
     private ListView lyricList;
+    private TextView singleView;
     private LyricAdapter adapter;
+
+    // 设置快照（loadSettings 现读，applySettings 落到窗口；ticker/adapter 只读这里）
+    private boolean settingEnable;
+    private boolean settingLock;
+    private boolean settingToggleAnima = true;
+    private boolean settingSingleLine;
+    private int settingPlayedColor = parseLyricColor(DEFAULT_PLAYED_COLOR, 0xFF07C556);
+    private int settingUnplayColor = parseLyricColor(DEFAULT_UNPLAY_COLOR, Color.WHITE);
+    private int settingShadowColor = parseLyricColor(DEFAULT_SHADOW_COLOR, 0x99000000);
+    private int settingFontSize = 180;
+    private int settingWidth = 100;
+    private int settingMaxLineNum = 5;
+    private int settingOpacity = 100;
+    private String settingTextX = "left";
+    private String settingTextY = "top";
+    private boolean settingFontShadow;
+    private boolean hasSettingPosition;
+    private int settingPositionX;
+    private int settingPositionY;
     private LxPlayer player;
     private boolean destroyed;
     private boolean windowAdded;
@@ -120,20 +181,118 @@ public class LxDesktopLyric extends Service {
         return intent;
     }
 
-    /** 打开桌面歌词。无悬浮窗权限时返回 false（界面层应先引导授权）。 */
-    public static boolean start(Context context) {
-        if (!canDraw(context)) return false;
-        context.startService(new Intent(context, LxDesktopLyric.class));
-        return true;
+    /** settings 里桌面歌词开关 desktopLyric.enable 的现读值（默认关）。 */
+    public static boolean isEnabledSetting(Context context) {
+        return new LxStore(context).getSettingBoolean(KEY_ENABLE, false);
     }
 
-    /** 关闭桌面歌词（悬浮窗上的关闭按钮等价于此）。 */
+    /**
+     * 打开桌面歌词，并把 desktopLyric.enable 同步写为 true（旧开关 UI 与
+     * 设置页状态一致）。无悬浮窗权限时返回 false 且不改设置
+     *（界面层应先引导授权，回来后再 start）。
+     */
+    public static boolean start(Context context) {
+        if (!canDraw(context)) return false;
+        new LxStore(context).putSetting(KEY_ENABLE, true);
+        try {
+            context.startService(new Intent(context, LxDesktopLyric.class));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 关闭桌面歌词，并把 desktopLyric.enable 同步写为 false（悬浮窗关闭按钮等价于此）。 */
     public static void stop(Context context) {
+        new LxStore(context).putSetting(KEY_ENABLE, false);
         context.stopService(new Intent(context, LxDesktopLyric.class));
+    }
+
+    /**
+     * 设置页改完桌面歌词设置后调用：现读 settings 即时生效。
+     * enable 开：有悬浮窗权限则启动服务（已在运行则刷新样式/尺寸/位置），
+     * 无权限返回 false 且不改设置（设置页应引导授权，授权回来再调一次）。
+     * enable 关：关闭悬浮窗，返回 true。
+     * theme.fontShadow 改动后调它也能刷新桌面歌词阴影强弱。
+     */
+    public static boolean refreshSettings(Context context) {
+        if (!isEnabledSetting(context)) {
+            context.stopService(new Intent(context, LxDesktopLyric.class));
+            return true;
+        }
+        if (!canDraw(context)) return false;
+        try {
+            Intent intent = new Intent(context, LxDesktopLyric.class);
+            intent.setAction(ACTION_REFRESH);
+            context.startService(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static boolean isRunning() {
         return running;
+    }
+
+    /**
+     * 解析歌词颜色字符串为 ARGB。支持官方两种存法：
+     * rgba(r,g,b,a) / rgb(r,g,b)（a 为 0~1 小数，也容忍 0~255），
+     * 以及色块的 #RGB / #RRGGBB / #AARRGGBB。解析失败返回 fallback。
+     */
+    public static int parseLyricColor(String value, int fallback) {
+        if (value == null) return fallback;
+        String s = value.trim();
+        try {
+            if (s.startsWith("#")) {
+                String hex = s.substring(1);
+                if (hex.length() == 3) {
+                    int r = Integer.parseInt(hex.substring(0, 1), 16) * 17;
+                    int g = Integer.parseInt(hex.substring(1, 2), 16) * 17;
+                    int b = Integer.parseInt(hex.substring(2, 3), 16) * 17;
+                    return Color.rgb(r, g, b);
+                }
+                if (hex.length() == 6) return Color.rgb(
+                        Integer.parseInt(hex.substring(0, 2), 16),
+                        Integer.parseInt(hex.substring(2, 4), 16),
+                        Integer.parseInt(hex.substring(4, 6), 16));
+                if (hex.length() == 8) return (int) Long.parseLong(hex, 16);
+                return fallback;
+            }
+            int open = s.indexOf('(');
+            int close = s.lastIndexOf(')');
+            if (open < 0 || close <= open) return fallback;
+            String[] parts = s.substring(open + 1, close).split(",");
+            if (parts.length < 3) return fallback;
+            int r = clamp255(Math.round(Float.parseFloat(parts[0].trim())));
+            int g = clamp255(Math.round(Float.parseFloat(parts[1].trim())));
+            int b = clamp255(Math.round(Float.parseFloat(parts[2].trim())));
+            int a = 255;
+            if (parts.length >= 4) {
+                float alpha = Float.parseFloat(parts[3].trim());
+                // 官方 a 是 0~1；大于 1 的按 0~255 理解，容忍手写备份
+                a = clamp255(Math.round(alpha <= 1f ? alpha * 255f : alpha));
+            }
+            return Color.argb(a, r, g, b);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    /**
+     * 官方字号（100~500，默认 180）映射到当前行 sp：180 对应原有 16sp，
+     * 线性比例，100→约 8.9sp、500→约 44.4sp。未播放行按 14/16 比例缩小。
+     */
+    public static float fontSizeToSp(int fontSize) {
+        return clamp(fontSize, 100, 500) * 16f / 180f;
+    }
+
+    private static int clamp255(int value) {
+        return clamp(value, 0, 255);
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     // ---------- Service 生命周期 ----------
@@ -146,24 +305,43 @@ public class LxDesktopLyric extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        loadSettings();
+        // enable 关着却被直接拉起（或粘性重启时设置已关）：不建窗口，等 onStartCommand 自停
+        if (settingEnable) ensureInitialized();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        loadSettings();
+        if (!settingEnable) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!canDraw(this)) {
+            // 权限被收回：自停但不改 enable，重新授权后 refreshSettings 可恢复
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        ensureInitialized();
+        applySettings();
+        if (!windowAdded) addWindow();
+        showSong(player.currentSong());
+        return START_STICKY;
+    }
+
+    /** 建窗口/挂播放器监听（只做一次；enable 关时 onCreate 跳过、之后开启再补）。 */
+    private void ensureInitialized() {
+        if (rootView != null) return;
+        destroyed = false;
         running = true;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         player = LxPlayer.get(this);
         player.addListener(playerListener);
         buildWindow();
+        applySettings();
+        mainHandler.removeCallbacks(ticker);
         mainHandler.post(ticker);
         showSong(player.currentSong());
-    }
-
-    @Override
-    public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!canDraw(this)) {
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        if (!windowAdded) addWindow();
-        showSong(player.currentSong());
-        return START_STICKY;
     }
 
     @Override
@@ -175,6 +353,161 @@ public class LxDesktopLyric extends Service {
         if (player != null) player.removeListener(playerListener);
         removeWindow();
         super.onDestroy();
+    }
+
+    // ---------- 设置读取与生效 ----------
+
+    /** 现读 settings 到快照字段（每次读文件，只在启动/刷新时调，不进 ticker）。 */
+    private void loadSettings() {
+        LxStore store = new LxStore(this);
+        settingEnable = store.getSettingBoolean(KEY_ENABLE, false);
+        settingLock = store.getSettingBoolean(KEY_LOCK, false);
+        settingToggleAnima = store.getSettingBoolean(KEY_TOGGLE_ANIMA, true);
+        settingSingleLine = store.getSettingBoolean(KEY_SINGLE_LINE, false);
+        settingPlayedColor = parseLyricColor(
+                store.getSettingString(KEY_PLAYED_COLOR, DEFAULT_PLAYED_COLOR),
+                parseLyricColor(DEFAULT_PLAYED_COLOR, 0xFF07C556));
+        settingUnplayColor = parseLyricColor(
+                store.getSettingString(KEY_UNPLAY_COLOR, DEFAULT_UNPLAY_COLOR), Color.WHITE);
+        settingShadowColor = parseLyricColor(
+                store.getSettingString(KEY_SHADOW_COLOR, DEFAULT_SHADOW_COLOR), 0x99000000);
+        settingFontSize = clamp(store.getSettingInt(KEY_FONT_SIZE, 180), 100, 500);
+        settingWidth = clamp(store.getSettingInt(KEY_WIDTH, 100), 10, 100);
+        settingMaxLineNum = clamp(store.getSettingInt(KEY_MAX_LINE_NUM, 5), 1, 8);
+        settingOpacity = clamp(store.getSettingInt(KEY_OPACITY, 100), 10, 100);
+        settingTextX = normalizeAlign(store.getSettingString(KEY_TEXT_X, "left"),
+                "left", "center", "right");
+        settingTextY = normalizeAlign(store.getSettingString(KEY_TEXT_Y, "top"),
+                "top", "center", "bottom");
+        settingFontShadow = new LxTheme(store).isFontShadow();
+
+        // 位置：settings 有就用 settings；没有则迁移旧 SharedPreferences（迁完删旧键，
+        // 免得以后备份恢复清掉 settings 位置后旧位置又冒出来）；都没有则用默认位置
+        int px = store.getSettingInt(KEY_POSITION_X, Integer.MIN_VALUE);
+        int py = store.getSettingInt(KEY_POSITION_Y, Integer.MIN_VALUE);
+        if (px != Integer.MIN_VALUE && py != Integer.MIN_VALUE) {
+            hasSettingPosition = true;
+            settingPositionX = px;
+            settingPositionY = py;
+            return;
+        }
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.contains("x") && prefs.contains("y")) {
+            settingPositionX = prefs.getInt("x", 0);
+            settingPositionY = prefs.getInt("y", 0);
+            hasSettingPosition = true;
+            boolean a = store.putSetting(KEY_POSITION_X, settingPositionX);
+            boolean b = store.putSetting(KEY_POSITION_Y, settingPositionY);
+            if (a && b) prefs.edit().remove("x").remove("y").apply();
+        } else {
+            hasSettingPosition = false;
+        }
+    }
+
+    private static String normalizeAlign(String value, String def, String... allowed) {
+        if (value != null) {
+            String v = value.trim().toLowerCase();
+            if (v.equals(def)) return def;
+            for (String a : allowed) if (a.equals(v)) return v;
+        }
+        return def;
+    }
+
+    /**
+     * 把设置快照落到悬浮窗：窗口宽/位置、单行与多行切换、多行高度、
+     * 歌词颜色/字号/对齐（adapter 现读快照，notify 即刷）。
+     * 窗口还没建时只更新快照，buildWindow 会按快照建。
+     */
+    private void applySettings() {
+        if (rootView == null || params == null) return;
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        params.width = Math.max(dp(120), metrics.widthPixels * settingWidth / 100);
+        if (hasSettingPosition) {
+            params.x = settingPositionX;
+            params.y = settingPositionY;
+        }
+        // 宽度变大/位置来自其它分辨率时钳回屏幕内，免得窗口拖不回来
+        params.x = clamp(params.x, 0, Math.max(0, metrics.widthPixels - params.width));
+        params.y = clamp(params.y, 0, Math.max(0, metrics.heightPixels - dp(80)));
+
+        if (lyricList != null) {
+            lyricList.setVisibility(settingSingleLine ? View.GONE : View.VISIBLE);
+            ViewGroup.LayoutParams lp = lyricList.getLayoutParams();
+            if (lp != null) {
+                lp.height = lineHeightPx() * settingMaxLineNum;
+                lyricList.setLayoutParams(lp);
+            }
+        }
+        if (singleView != null) {
+            singleView.setVisibility(settingSingleLine ? View.VISIBLE : View.GONE);
+            styleLyricText(singleView, true);
+        }
+        updateSingleLine();
+        if (adapter != null) adapter.notifyDataSetChanged();
+        if (windowAdded) {
+            try {
+                windowManager.updateViewLayout(rootView, params);
+            } catch (Exception ignored) {
+            }
+        }
+        // 行数/对齐变了，当前行位置重新对齐（currentIndex 不变也要滚）
+        if (!settingSingleLine && currentIndex >= 0 && lyricList != null) {
+            lyricList.post(() -> {
+                if (!destroyed && lyricList != null && currentIndex >= 0) {
+                    lyricList.setSelectionFromTop(currentIndex, scrollOffsetPx());
+                }
+            });
+        }
+    }
+
+    /** 一行歌词的估算高度（当前行字号行高 + 上下 padding），多行窗口高度据此算。 */
+    private int lineHeightPx() {
+        float scaled = getResources().getDisplayMetrics().density
+                * getResources().getConfiguration().fontScale;
+        return (int) (fontSizeToSp(settingFontSize) * scaled * 1.25f) + dp(10);
+    }
+
+    /** 当前行在多行窗口中的滚动偏移：textPosition.y 决定靠顶/居中/靠底。 */
+    private int scrollOffsetPx() {
+        int height = lyricList == null ? lineHeightPx() * settingMaxLineNum
+                : lyricList.getHeight();
+        if (height <= 0) height = lineHeightPx() * settingMaxLineNum;
+        int span = Math.max(0, height - lineHeightPx());
+        if ("center".equals(settingTextY)) return span / 2;
+        if ("bottom".equals(settingTextY)) return span;
+        return 0;
+    }
+
+    private int textGravity() {
+        if ("center".equals(settingTextX)) return Gravity.CENTER;
+        if ("right".equals(settingTextX)) return Gravity.END;
+        return Gravity.START;
+    }
+
+    /** 颜色叠加 style.opacity（与颜色自身 alpha 相乘）。 */
+    private int withOpacity(int color) {
+        int alpha = Color.alpha(color) * settingOpacity / 100;
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    /** 歌词行样式：颜色/字号/对齐/阴影（多行 adapter 与单行共用）。 */
+    private void styleLyricText(TextView view, boolean current) {
+        view.setGravity(textGravity());
+        view.setPadding(dp(4), dp(5), dp(4), dp(5));
+        float sp = fontSizeToSp(settingFontSize);
+        view.setTextSize(current ? sp : sp * 14f / 16f);
+        view.setTextColor(withOpacity(current ? settingPlayedColor : settingUnplayColor));
+        view.setTypeface(current ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        // 阴影色始终生效（悬浮在任意背景上可读）；theme.fontShadow 开时加深一档
+        float radius = current ? (settingFontShadow ? 6f : 4f)
+                : (settingFontShadow ? 4f : 2f);
+        view.setShadowLayer(radius, 0f, 1f, withOpacity(settingShadowColor));
+    }
+
+    private void updateSingleLine() {
+        if (singleView == null) return;
+        int index = currentIndex >= 0 && currentIndex < lines.size() ? currentIndex : 0;
+        singleView.setText(lines.isEmpty() ? "" : lines.get(index).text);
     }
 
     // ---------- 悬浮窗构建 ----------
@@ -205,7 +538,11 @@ public class LxDesktopLyric extends Service {
         playButton = controlButton(player.isPlaying() ? "❚❚" : "▶", v -> player.toggle());
         titleBar.addView(playButton);
         titleBar.addView(controlButton("››", v -> player.next()));
-        titleBar.addView(controlButton("✕", v -> stopSelf()));
+        titleBar.addView(controlButton("✕", v -> {
+            // 与 stop() 等价：同步回写 enable，设置页开关状态随之更新
+            new LxStore(this).putSetting(KEY_ENABLE, false);
+            stopSelf();
+        }));
         rootView.addView(titleBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -217,16 +554,21 @@ public class LxDesktopLyric extends Service {
         adapter = new LyricAdapter();
         lyricList.setAdapter(adapter);
         rootView.addView(lyricList, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(168)));
+                ViewGroup.LayoutParams.MATCH_PARENT, lineHeightPx() * settingMaxLineNum));
 
-        // 标题栏拖动（按钮点击不受影响：按钮自己消费触摸）
+        // 单行模式只显示当前行（与多行 ListView 二选一，applySettings 切可见性）
+        singleView = new TextView(this);
+        singleView.setVisibility(View.GONE);
+        rootView.addView(singleView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 标题栏拖动（按钮点击不受影响：按钮自己消费触摸；锁定后 DragListener 直接放行）
         titleBar.setOnTouchListener(new DragListener());
         titleView.setOnTouchListener(new DragListener());
 
         DisplayMetrics metrics = getResources().getDisplayMetrics();
-        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         params = new WindowManager.LayoutParams(
-                (int) (metrics.widthPixels * 0.78f),
+                Math.max(dp(120), metrics.widthPixels * settingWidth / 100),
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                         ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -235,8 +577,11 @@ public class LxDesktopLyric extends Service {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.TOP | Gravity.START;
-        params.x = prefs.getInt("x", (int) (metrics.widthPixels * 0.11f));
-        params.y = prefs.getInt("y", (int) (metrics.heightPixels * 0.12f));
+        // 位置优先 settings（含旧 SharedPreferences 迁移结果），没有则沿用旧默认位置
+        params.x = hasSettingPosition ? settingPositionX
+                : (int) (metrics.widthPixels * 0.11f);
+        params.y = hasSettingPosition ? settingPositionY
+                : (int) (metrics.heightPixels * 0.12f);
     }
 
     private TextView controlButton(String text, View.OnClickListener listener) {
@@ -270,7 +615,7 @@ public class LxDesktopLyric extends Service {
         windowAdded = false;
     }
 
-    /** 拖动标题栏移动悬浮窗，松手持久化位置。 */
+    /** 拖动标题栏移动悬浮窗，松手把位置存 settings；锁定（isLock）时不可拖。 */
     private class DragListener implements View.OnTouchListener {
         private int startX;
         private int startY;
@@ -279,6 +624,7 @@ public class LxDesktopLyric extends Service {
 
         @Override
         public boolean onTouch(View view, MotionEvent event) {
+            if (settingLock) return false;
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
                     startX = params.x;
@@ -298,8 +644,13 @@ public class LxDesktopLyric extends Service {
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putInt("x", params.x).putInt("y", params.y).apply();
+                    // 位置改存 settings（随备份/WebDAV 同步），不再写 SharedPreferences
+                    hasSettingPosition = true;
+                    settingPositionX = params.x;
+                    settingPositionY = params.y;
+                    LxStore store = new LxStore(LxDesktopLyric.this);
+                    store.putSetting(KEY_POSITION_X, params.x);
+                    store.putSetting(KEY_POSITION_Y, params.y);
                     return true;
                 default:
                     return false;
@@ -347,9 +698,10 @@ public class LxDesktopLyric extends Service {
         currentIndex = -1;
         if (adapter != null) adapter.notifyDataSetChanged();
         if (lyricList != null) lyricList.setSelection(0);
+        updateSingleLine();
     }
 
-    /** 按播放进度定位当前行，高亮并滚动到窗口上三分之一处。 */
+    /** 按播放进度定位当前行，高亮并按 textPosition.y 滚动对齐。 */
     private void syncPosition() {
         if (destroyed || lines.isEmpty() || player == null) return;
         int positionMs = player.getPosition();
@@ -359,10 +711,25 @@ public class LxDesktopLyric extends Service {
             else break;
         }
         if (index == currentIndex) return;
+        boolean firstLine = currentIndex < 0;
         currentIndex = index;
         adapter.notifyDataSetChanged();
-        int offset = lyricList.getHeight() / 3;
-        lyricList.smoothScrollToPositionFromTop(index, offset);
+        updateSingleLine();
+        if (settingSingleLine) {
+            if (settingToggleAnima && !firstLine) animateToggle(singleView);
+        } else {
+            lyricList.smoothScrollToPositionFromTop(index, scrollOffsetPx());
+            if (settingToggleAnima && !firstLine) animateToggle(lyricList);
+        }
+    }
+
+    /** 歌词切换动画（showToggleAnima）：新行淡入并轻微上移。 */
+    private void animateToggle(View view) {
+        if (view == null) return;
+        view.animate().cancel();
+        view.setAlpha(0.35f);
+        view.setTranslationY(dp(6));
+        view.animate().alpha(1f).translationY(0f).setDuration(220).start();
     }
 
     private int dp(int value) {
@@ -431,13 +798,8 @@ public class LxDesktopLyric extends Service {
                     ? (TextView) convertView : new TextView(LxDesktopLyric.this);
             boolean current = position == currentIndex;
             view.setText(lines.get(position).text);
-            view.setGravity(Gravity.CENTER);
-            view.setPadding(dp(4), dp(5), dp(4), dp(5));
-            view.setTextSize(current ? 16 : 14);
-            view.setTextColor(current ? COLOR_CURRENT : 0xFFCCCCCC);
-            view.setTypeface(current ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            // 当前行加阴影，悬浮在任意背景上可读
-            view.setShadowLayer(current ? 4f : 2f, 0f, 1f, 0xAA000000);
+            // 颜色/字号/对齐/透明度/阴影全按设置快照（已播放色=当前行，未播放色=其余行）
+            styleLyricText(view, current);
             return view;
         }
     }
