@@ -12,6 +12,15 @@
     <!-- 落雪本地音乐扫描（Android 13+；低版本系统忽略此权限，走 READ_EXTERNAL_STORAGE） -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 落雪下载到根目录 /sdcard/天扬影视音乐（或自定义目录）：
+         主 Manifest 已声明 READ/WRITE/MANAGE_EXTERNAL_STORAGE 及
+         requestLegacyExternalStorage=true，此处 mobile flavor 重复声明
+         同值、合并时去重，使 flavor 自包含。不给 WRITE 加 maxSdkVersion：
+         壳子 targetSdk=28，API30+ 上靠 READ+WRITE legacy 路径写根目录，
+         加 maxSdkVersion=29 会断掉该路径且与主 Manifest 合并冲突。 -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
     <supports-screens
         android:anyDensity="true"
@@ -21,7 +30,7 @@
         android:smallScreens="true"
         android:xlargeScreens="true" />
 
-    <application>
+    <application android:requestLegacyExternalStorage="true">
 
         <activity
             android:name=".ui.activity.HomeActivity"

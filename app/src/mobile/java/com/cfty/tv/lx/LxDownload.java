@@ -1,8 +1,17 @@
 package com.cfty.tv.lx;
 
+import android.Manifest;
+import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 
 import com.github.catvod.net.OkHttp;
 import com.google.gson.JsonArray;
@@ -17,7 +26,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,8 +40,25 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 /**
- * 落雪下载：歌曲下载到 app 外部文件目录 lx_downloads（getExternalFilesDir 下，
- * 免存储权限，卸载随 app 删除），索引 downloads.json 与音频文件同目录。
+ * 落雪下载：默认下载到存储根目录「天扬影视音乐」（/sdcard/天扬影视音乐，文件管理器
+ * 可见、卸载不随 app 删除），索引 downloads.json 与音频文件同目录。
+ *
+ * 目录选择（dir/dirPath 返回实际生效目录）：
+ * 1. 自定义目录（setCustomDir 持久化）可用时优先；
+ * 2. 否则默认根目录 /sdcard/天扬影视音乐；
+ * 3. 无存储权限或目录不可写时回退旧目录 getExternalFilesDir/lx_downloads。
+ * 「可用」= 有所有文件访问权限（见 hasAllFilesAccess）且目录可创建、可写；
+ * 自定义目录若落在 app 私有目录内则免权限。权限判定与壳子
+ * Setting.hasFileAccess 对齐：API30+ 认 Environment.isExternalStorageManager()，
+ * 另因壳子 targetSdk=28，API30+ 上 READ+WRITE_EXTERNAL_STORAGE 已授权的
+ * legacy 路径同样可写根目录（壳子 PermissionUtil 正是走这条、从不跳 MANAGE
+ * 设置页），一并认作有权限；API&lt;30 认 READ+WRITE 已授权。
+ *
+ * 索引兼容：readIndex 合并所有已知目录（生效/自定义/默认根/旧目录）的
+ * downloads.json 并按 id 去重，条目 path 指向旧目录文件照常可播/可删，
+ * 不搬动已下载文件；writeIndex 写生效目录并尽力同步其它已有索引，
+ * 避免删后在旧索引里复活。生效目录首次无索引而合并结果非空时，
+ * 读索引会顺手把合并结果落盘到生效目录（索引迁移）。
  *
  * 取链走现有方式：LxScriptEngine.requestMusicUrl（音源脚本）。
  * - download(context, song, quality, callback)：内部新建引擎取链，取到 URL 后销毁引擎再下载。
@@ -97,7 +125,16 @@ public class LxDownload {
     }
 
     private static final String DIR_NAME = "lx_downloads";
+    /** 默认下载目录名（存储根目录下）：/sdcard/天扬影视音乐。 */
+    private static final String ROOT_DIR_NAME = "天扬影视音乐";
     private static final String INDEX_NAME = "downloads.json";
+    /** 自定义目录持久化（独立 SharedPreferences，不进 LxStore settings，避免随 WebDAV 同步到别的设备）。 */
+    private static final String PREFS_NAME = "lx_download";
+    private static final String KEY_CUSTOM_DIR = "custom_dir";
+    /** requestAllFilesAccess 在 API&lt;30 走运行时权限时的 requestCode。 */
+    public static final int REQUEST_CODE_ALL_FILES = 0x4C58;
+    /** 最近一次带 Context 调用缓存的 applicationContext，供无参 hasAllFilesAccess 查 legacy 权限。 */
+    private static volatile Context appContext;
     private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService WORKER = Executors.newCachedThreadPool(r -> {
@@ -113,15 +150,180 @@ public class LxDownload {
     private LxDownload() {
     }
 
-    // ================= 目录 / 索引 =================
+    // ================= 目录 / 权限 =================
 
-    /** 下载目录：外部 filesDir/lx_downloads，不可用时回退内部 filesDir/lx_downloads。 */
+    /**
+     * 实际生效的下载目录：自定义目录（可用时）&gt; 默认根目录 /sdcard/天扬影视音乐
+     * （有所有文件访问权限且可写时）&gt; 回退旧目录 getExternalFilesDir/lx_downloads。
+     */
     public static File dir(Context context) {
+        cacheContext(context);
+        File custom = customDirFile(context);
+        if (custom != null && isUsableDir(context, custom)) return custom;
+        File root = defaultRootDir();
+        if (isUsableDir(context, root)) return root;
+        return legacyDir(context);
+    }
+
+    /** 实际生效下载目录的绝对路径（无权限回退时返回回退目录路径，供设置页展示）。 */
+    public static String dirPath(Context context) {
+        return dir(context).getAbsolutePath();
+    }
+
+    /** 生效目录是否为非回退目录（自定义或默认根目录）；false 表示正回退旧 app 目录。 */
+    public static boolean isRootDirActive(Context context) {
+        return !dir(context).getAbsolutePath().equals(legacyDir(context).getAbsolutePath());
+    }
+
+    /**
+     * 是否有所有文件访问权限：API30+ 为 Environment.isExternalStorageManager()，
+     * 或壳子 targetSdk=28 的 legacy 路径（READ+WRITE 已授权，与壳子
+     * Setting.hasFileAccess 一致）；API&lt;30 为 READ+WRITE 已授权。
+     * 无参版靠此前带 Context 调用（dir/dirPath/customDir 等）缓存的
+     * applicationContext 查 legacy 权限；从未带 Context 调用过且非
+     * isExternalStorageManager 时返回 false（调用方先调 dirPath 即可）。
+     */
+    public static boolean hasAllFilesAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                && Environment.isExternalStorageManager()) return true;
+        Context context = appContext;
+        return context != null && hasLegacyAccess(context);
+    }
+
+    /**
+     * 申请所有文件访问权限：API30+ 跳系统「所有文件访问权限」设置页
+     * （本应用页优先，无此页的 ROM 回退总列表页，再失败回退运行时权限）；
+     * API&lt;30 直接申请 READ+WRITE 运行时权限（requestCode=REQUEST_CODE_ALL_FILES）。
+     * 已有权限时不做任何事。授权结果无回调，调用方在 onResume 里用
+     * hasAllFilesAccess()/isRootDirActive() 复查即可。
+     */
+    public static void requestAllFilesAccess(Activity activity) {
+        if (activity == null) return;
+        cacheContext(activity);
+        if (hasAllFilesAccess()) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + activity.getPackageName()));
+                activity.startActivity(intent);
+                return;
+            } catch (Exception ignored) {
+            }
+            try {
+                activity.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            activity.requestPermissions(new String[]{
+                    Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                    Manifest.permission.READ_EXTERNAL_STORAGE}, REQUEST_CODE_ALL_FILES);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 设置自定义下载目录（绝对路径，持久化到 SharedPreferences）。
+     * 传 null/空串清除自定义、恢复默认根目录。设置后优先于默认根目录，
+     * 但仍需权限/可写判断：不可用时 dirPath 返回实际生效的回退路径。
+     * 非绝对路径不生效（customDir 原样返回，dir 解析时忽略）。
+     */
+    public static void setCustomDir(Context context, String path) {
+        if (context == null) return;
+        cacheContext(context);
+        SharedPreferences.Editor editor = prefs(context).edit();
+        String value = path == null ? "" : path.trim();
+        while (value.length() > 1 && value.endsWith("/")) value = value.substring(0, value.length() - 1);
+        if (value.isEmpty()) editor.remove(KEY_CUSTOM_DIR);
+        else editor.putString(KEY_CUSTOM_DIR, value);
+        editor.apply();
+    }
+
+    /** 已设置的自定义下载目录，未设置返回空串（不代表当前生效，生效看 dirPath）。 */
+    public static String customDir(Context context) {
+        if (context == null) return "";
+        cacheContext(context);
+        String value = prefs(context).getString(KEY_CUSTOM_DIR, "");
+        return value == null ? "" : value;
+    }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    private static void cacheContext(Context context) {
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        appContext = app == null ? context : app;
+    }
+
+    /** legacy 存储权限：READ+WRITE 已授权，且（API&lt;30 或壳子 targetSdk&lt;30 的 legacy 模型）。 */
+    private static boolean hasLegacyAccess(Context context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                && context.getApplicationInfo().targetSdkVersion >= Build.VERSION_CODES.R) return false;
+        return context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+                        == PackageManager.PERMISSION_GRANTED
+                && context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private static boolean hasAllFilesAccess(Context context) {
+        cacheContext(context);
+        return hasAllFilesAccess();
+    }
+
+    /** 默认根目录 /sdcard/天扬影视音乐（不创建，创建在 isUsableDir 探活时）。 */
+    private static File defaultRootDir() {
+        return new File(Environment.getExternalStorageDirectory(), ROOT_DIR_NAME);
+    }
+
+    /** 旧下载目录（回退）：外部 filesDir/lx_downloads，不可用时内部 filesDir/lx_downloads。 */
+    private static File legacyDir(Context context) {
         File base = context.getExternalFilesDir(null);
         if (base == null) base = context.getFilesDir();
         File dir = new File(base, DIR_NAME);
         if (!dir.exists()) dir.mkdirs();
         return dir;
+    }
+
+    private static File customDirFile(Context context) {
+        String path = customDir(context);
+        if (path.isEmpty() || !path.startsWith("/")) return null;
+        return new File(path);
+    }
+
+    /** 目录是否可作下载目录：app 私有目录免权限，其余需所有文件访问权限；且能创建、可写。 */
+    private static boolean isUsableDir(Context context, File candidate) {
+        if (candidate == null) return false;
+        if (!isAppPrivateDir(context, candidate) && !hasAllFilesAccess(context)) return false;
+        if (!candidate.exists()) candidate.mkdirs();
+        return candidate.isDirectory() && candidate.canWrite();
+    }
+
+    private static boolean isAppPrivateDir(Context context, File candidate) {
+        String path = candidate.getAbsolutePath();
+        File external = context.getExternalFilesDir(null);
+        if (external != null && isUnder(path, external.getAbsolutePath())) return true;
+        return isUnder(path, context.getFilesDir().getAbsolutePath());
+    }
+
+    private static boolean isUnder(String path, String base) {
+        return path.equals(base) || path.startsWith(base + "/");
+    }
+
+    /** 所有可能存有 downloads.json 的目录（生效目录在前，按绝对路径去重）。 */
+    private static List<File> knownDirs(Context context) {
+        Map<String, File> dirs = new LinkedHashMap<>();
+        File effective = dir(context);
+        dirs.put(effective.getAbsolutePath(), effective);
+        File custom = customDirFile(context);
+        if (custom != null) dirs.put(custom.getAbsolutePath(), custom);
+        File root = defaultRootDir();
+        dirs.put(root.getAbsolutePath(), root);
+        File legacy = legacyDir(context);
+        dirs.put(legacy.getAbsolutePath(), legacy);
+        return new ArrayList<>(dirs.values());
     }
 
     /** 已下载列表（新下载在前，文件已不存在的记录会被过滤掉）。文件 IO 轻量，可主线程调用。 */
@@ -425,9 +627,41 @@ public class LxDownload {
         return safe(song.source) + "|" + safe(song.songmid) + "|" + safe(song.hash) + "|" + safe(quality);
     }
 
+    /**
+     * 合并所有已知目录的 downloads.json（生效/自定义/默认根/旧目录），按 id 去重：
+     * 文件存在的条目优先，其次 downloadTime 新的优先；结果按 downloadTime 倒序
+     * （新下载在前，与旧行为一致）。旧目录条目 path 不变，照常可播/可删。
+     * 生效目录尚无索引而合并结果非空时顺手落盘（索引迁移到新目录）。
+     */
     private static List<Item> readIndex(Context context) {
+        List<File> dirs = knownDirs(context);
+        Map<String, Item> byId = new LinkedHashMap<>();
+        List<Item> noId = new ArrayList<>();
+        for (File dir : dirs) {
+            for (Item item : parseIndexFile(new File(dir, INDEX_NAME), dirs)) {
+                if (item.id == null || item.id.isEmpty()) {
+                    noId.add(item);
+                    continue;
+                }
+                Item old = byId.get(item.id);
+                if (old == null
+                        || (!old.exists() && item.exists())
+                        || (old.exists() == item.exists() && item.downloadTime > old.downloadTime)) {
+                    byId.put(item.id, item);
+                }
+            }
+        }
+        List<Item> items = new ArrayList<>(byId.values());
+        items.addAll(noId);
+        Collections.sort(items, (a, b) -> Long.compare(b.downloadTime, a.downloadTime));
+        File effectiveIndex = new File(dirs.get(0), INDEX_NAME);
+        if (!items.isEmpty() && !effectiveIndex.isFile()) writeIndexTo(dirs.get(0), items);
+        return items;
+    }
+
+    /** 解析单个 downloads.json；路径失效时按文件名在各已知目录重定位。读不到返回空表。 */
+    private static List<Item> parseIndexFile(File index, List<File> dirs) {
         List<Item> items = new ArrayList<>();
-        File index = new File(dir(context), INDEX_NAME);
         if (!index.isFile()) return items;
         try (InputStream in = new FileInputStream(index)) {
             byte[] buf = new byte[(int) index.length()];
@@ -454,10 +688,15 @@ public class LxDownload {
                 item.quality = str(o, "quality");
                 item.fileName = str(o, "fileName");
                 item.path = str(o, "path");
-                // 路径失效（换机/目录变化）时按文件名在当前目录重定位
+                // 路径失效（换机/目录变化）时按文件名在各已知目录重定位
                 if (!item.exists() && !item.fileName.isEmpty()) {
-                    File relocated = new File(dir(context), item.fileName);
-                    if (relocated.isFile()) item.path = relocated.getAbsolutePath();
+                    for (File dir : dirs) {
+                        File relocated = new File(dir, item.fileName);
+                        if (relocated.isFile()) {
+                            item.path = relocated.getAbsolutePath();
+                            break;
+                        }
+                    }
                 }
                 item.size = lng(o, "size");
                 item.duration = (int) lng(o, "duration");
@@ -469,7 +708,19 @@ public class LxDownload {
         return items;
     }
 
+    /**
+     * 写索引：生效目录必写；其它已知目录若已有索引则尽力同步同一份，
+     * 避免删除/更新后旧索引里的条目在权限恢复时复活（写不了静默跳过）。
+     */
     private static void writeIndex(Context context, List<Item> items) {
+        List<File> dirs = knownDirs(context);
+        writeIndexTo(dirs.get(0), items);
+        for (int i = 1; i < dirs.size(); i++) {
+            if (new File(dirs.get(i), INDEX_NAME).isFile()) writeIndexTo(dirs.get(i), items);
+        }
+    }
+
+    private static void writeIndexTo(File dir, List<Item> items) {
         JsonArray arr = new JsonArray();
         for (Item item : items) {
             JsonObject o = new JsonObject();
@@ -489,8 +740,9 @@ public class LxDownload {
             o.addProperty("downloadTime", item.downloadTime);
             arr.add(o);
         }
-        File index = new File(dir(context), INDEX_NAME);
-        File tmp = new File(dir(context), INDEX_NAME + ".tmp");
+        if (!dir.exists()) dir.mkdirs();
+        File index = new File(dir, INDEX_NAME);
+        File tmp = new File(dir, INDEX_NAME + ".tmp");
         try (OutputStream out = new FileOutputStream(tmp)) {
             out.write(arr.toString().getBytes(StandardCharsets.UTF_8));
             out.flush();

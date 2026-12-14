@@ -54,6 +54,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -83,6 +85,16 @@ import java.util.regex.Pattern;
  * 歌单封面圆角 4 + 来源角标 9、标签按钮圆角 4 字号 13 内边距 12/8（TagGroup）、
  * 迷你播放栏封面 46dp 圆角 2~4 / 控制钮 46dp 图标 24（PlayerBar）、
  * 分割线 0.4~1px（BorderWidths.normal）、正文字号 15（Text 默认）。
+ *
+ * 第十刀 A 进落雪延迟优化：首帧只建骨架（顶栏/搜索栏/迷你栏/底栏）+ 当前页签，
+ * 其余三页与详情页先放占位容器、首次切到/打开时 ensurePage/ensureDetailPage 懒建替换；
+ * 脚本引擎与 WebDAV 构造、音源计数（读 sources.json）、恢复上次队列、桌面歌词恢复、
+ * 启动打开播放页、坚果云自动同步全部延后到首帧后后台线程（startDeferredInit），
+ * 引擎未就绪时的取链/导入请求排队、就绪后依次执行不丢。主题色首帧必需，
+ * 保留主线程轻量读：theme.current() 一次读 settings 派生全部颜色并缓存，
+ * 构建期 primary()/mainBg()/onPrimary() 不再逐次重读 settings.json。
+ * 另接入下载目录（LxDownload 新 API）：「我的」新增下载目录分区（当前目录显示/
+ * 修改目录/所有文件访问授权），备份与列表导出直写下载目录、无权限回退 SAF。
  */
 public class LxActivity extends AppCompatActivity {
 
@@ -108,10 +120,31 @@ public class LxActivity extends AppCompatActivity {
     private static final int REQ_LIST_IMPORT = 1005;
     private static final int PAGE_LIMIT = 30;
 
-    private LxScriptEngine engine;
+    // engine/webDav 延后到首帧后后台初始化（startDeferredInit），就绪前为 null，
+    // 所有使用点必须走排队/守卫（requestMusicUrlQueued/withEngine/ensureWebDav），禁止直接解引用。
+    private volatile LxScriptEngine engine;
     private LxStore store;
     private LxTheme theme;
-    private LxWebDav webDav;
+    private volatile LxWebDav webDav;
+    /** 引擎/WebDAV 初始化与待办队列的互斥锁（取链可能从播放器线程进来）。 */
+    private final Object initLock = new Object();
+    /** 引擎未就绪时排队的取链请求，就绪后在初始化线程依次派发。 */
+    private final List<Runnable> pendingUrlTasks = new ArrayList<>();
+    /** 引擎未就绪时排队的界面操作（导入音源/打开源管理等），就绪后回主线程执行。 */
+    private final List<Runnable> pendingEngineTasks = new ArrayList<>();
+    /** 已导入音源个数（后台读 sources.json 统计，-1=尚未统计完）。 */
+    private volatile int scriptCount = -1;
+    /** 后台初始化是否已跑完（引擎构造失败时排队请求直接报错，不无限重排）。 */
+    private volatile boolean engineInitDone = false;
+    /** 「我的」页音源列表因引擎未就绪暂显占位，引擎就绪后需补刷新。 */
+    private boolean apiListPendingEngine = false;
+    // 主题色缓存：applyThemeColors 一次算齐，构建期取色不再逐次重读 settings.json；
+    // 切主题/同步改主题都走 recreate()，缓存随新实例重算，不会过期。
+    private int cachedPrimary = PRIMARY;
+    private int cachedPrimaryDark = PRIMARY_DARK;
+    private int cachedMainBg = Color.WHITE;
+    private int cachedOnPrimary = Color.WHITE;
+    private boolean themeColorsCached = false;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean updatingSettings = false;
     private float fontScale = 1f;
@@ -128,6 +161,10 @@ public class LxActivity extends AppCompatActivity {
     private final List<TextView> tabLabelViews = new ArrayList<>();
     private View[] pages;
     private int currentTab = 0;
+    /** 四页签是否已真建（false 时 pages[i] 是占位容器，首次切到才构建替换）。 */
+    private final boolean[] pageBuilt = new boolean[4];
+    private View detailPlaceholder;
+    private boolean detailBuilt = false;
 
     // 迷你播放栏（官方 PlayerBar：封面 46 + 歌名/歌手 + 播放/下一首 + 细进度条）
     private View miniPlayer;
@@ -246,6 +283,9 @@ public class LxActivity extends AppCompatActivity {
     private TextView syncAddressText;
     private TextView davStatus;
     private TextView cacheSizeText;
+    private TextView downloadDirText;
+    private TextView downloadAuthHint;
+    private Button downloadAuthBtn;
     private TextView dislikeRuleCountText;
     private TextView versionText;
     private final List<Runnable> settingRefreshers = new ArrayList<>();
@@ -266,9 +306,13 @@ public class LxActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // 首帧必需的轻量读保留主线程：store/theme 构造只是建目录/存引用，
+        // 字体倍率与列表开关决定首帧字号与行样式，主题色决定顶栏/状态栏颜色，
+        // settings.json 是小文件且 OS 有页缓存，这几读的代价远小于整页构建。
+        // 重活（其余三页构建、引擎/WebDAV 构造、读 sources.json 数音源、
+        // 恢复队列、自动同步）全部挪到首帧后的 startDeferredInit。
         store = new LxStore(this);
         theme = new LxTheme(this);
-        webDav = new LxWebDav(store);
         fontScale = LxSettingsUi.fontScale(store);
         showAlbumName = store.getSettingBoolean("list.isShowAlbumName", false);
         showInterval = store.getSettingBoolean("list.isShowInterval", true);
@@ -276,9 +320,9 @@ public class LxActivity extends AppCompatActivity {
             themeExpanded = savedInstanceState.getBoolean("themeExpanded", false);
         }
         applyThemeColors();
-        engine = new LxScriptEngine(this);
         // 取链：先短路本地（已下载文件 / source=local 的本地音乐直接播文件，
-        // 队列切歌也走这里，免音源脚本取链），否则走音源脚本。
+        // 队列切歌也走这里，免音源脚本取链），否则走音源脚本；
+        // 引擎尚在后台初始化时请求进 pendingUrlTasks 排队，就绪后派发不丢。
         LxPlayer.get(this).setUrlProvider((song, callback) -> {
             String local = null;
             try {
@@ -295,7 +339,7 @@ public class LxActivity extends AppCompatActivity {
                 else callback.onError("本地文件不可用（无可直放路径）");
                 return;
             }
-            engine.requestMusicUrl(song, quality(store), new LxScriptEngine.Callback() {
+            requestMusicUrlQueued(song, quality(store), new LxScriptEngine.Callback() {
                 @Override public void onResult(String url) { callback.onUrl(url); }
                 @Override public void onError(String message) { callback.onError(message); }
             });
@@ -305,50 +349,169 @@ public class LxActivity extends AppCompatActivity {
             toast("定时关闭已到时，已暂停播放");
             refreshSleepStatus();
         }));
-        // 启动后自动播放：恢复上次队列（player.startupAutoPlay 决定是否开播）
-        try {
-            LxPlayer.get(this).restoreLastQueue();
-        } catch (Exception ignored) {
-        }
+        int tab = savedInstanceState == null ? 0 : savedInstanceState.getInt("tab", 0);
+        currentTab = tab >= 0 && tab < 4 ? tab : 0;
         getWindow().setStatusBarColor(primary());
+        // 骨架 + 当前页签（默认搜索页）；其余页签与详情页占位，首次切到再建
         setContentView(buildUi());
         // 迷你播放栏：addListener 不占主监听（播放页 setListener 不受影响），onDestroy 注销
         LxPlayer.get(this).addListener(miniPlayerListener);
         refreshMiniPlayer();
-        int tab = savedInstanceState == null ? 0 : savedInstanceState.getInt("tab", 0);
-        showTab(tab >= 0 && tab < pages.length ? tab : 0);
-        // 桌面歌词开关同步：enable 开着且有权限则恢复悬浮窗
-        if (store.getSettingBoolean("desktopLyric.enable", false)
-                && LxDesktopLyric.canDraw(this) && !LxDesktopLyric.isRunning()) {
-            LxDesktopLyric.refreshSettings(this);
-        }
-        // 启动后打开播放详情页（有正在播放的歌曲时）
-        if (store.getSettingBoolean("player.startupPushPlayDetailScreen", false)) {
-            LxSong current = null;
+        showTab(currentTab);
+        // 首帧画出后再启动后台初始化，避免与进场动画/首帧布局抢主线程
+        mainHandler.postDelayed(this::startDeferredInit, 80);
+    }
+
+    /**
+     * 首帧后的后台初始化（lx-init 线程）：构造脚本引擎与 WebDAV、派发排队的
+     * 取链/界面操作、统计音源个数（读 sources.json，脚本全文都在里面，是重活）、
+     * 恢复上次队列、恢复桌面歌词、启动打开播放页、坚果云静默自动同步。
+     * 界面更新一律经 ui() 守卫；取链派发不依赖界面存活，快速退出落雪也不丢请求。
+     */
+    private void startDeferredInit() {
+        new Thread(() -> {
+            LxScriptEngine created = null;
             try {
-                current = LxPlayer.get(this).currentSong();
+                created = new LxScriptEngine(getApplicationContext());
             } catch (Exception ignored) {
             }
-            if (current != null) LxPlayActivity.start(this);
+            List<Runnable> urlTasks;
+            List<Runnable> uiTasks;
+            synchronized (initLock) {
+                if (engine == null) engine = created;
+                engineInitDone = true;
+                urlTasks = new ArrayList<>(pendingUrlTasks);
+                pendingUrlTasks.clear();
+                uiTasks = new ArrayList<>(pendingEngineTasks);
+                pendingEngineTasks.clear();
+            }
+            ensureWebDav();
+            for (Runnable task : urlTasks) {
+                try {
+                    task.run();
+                } catch (Exception ignored) {
+                }
+            }
+            for (Runnable task : uiTasks) ui(task);
+            if (engine != null) {
+                try {
+                    scriptCount = engine.scriptNames().size();
+                } catch (Exception ignored) {
+                }
+            }
+            ui(() -> {
+                applyScriptCountStatus();
+                if (apiListPendingEngine) {
+                    apiListPendingEngine = false;
+                    rebuildApiSourceList();
+                }
+            });
+            // 启动后自动播放：恢复上次队列（player.startupAutoPlay 决定是否开播）。
+            // restoreLastQueue 内部读存档后经 runOnMain 摆队列，后台线程调用安全。
+            try {
+                LxPlayer.get(getApplicationContext()).restoreLastQueue();
+            } catch (Exception ignored) {
+            }
+            ui(() -> {
+                refreshMiniPlayer();
+                // 桌面歌词开关同步：enable 开着且有权限则恢复悬浮窗
+                if (store.getSettingBoolean("desktopLyric.enable", false)
+                        && LxDesktopLyric.canDraw(this) && !LxDesktopLyric.isRunning()) {
+                    LxDesktopLyric.refreshSettings(this);
+                }
+                // 启动后打开播放详情页（有正在播放的歌曲时）
+                if (store.getSettingBoolean("player.startupPushPlayDetailScreen", false)) {
+                    LxSong current = null;
+                    try {
+                        current = LxPlayer.get(this).currentSong();
+                    } catch (Exception ignored) {
+                    }
+                    if (current != null) LxPlayActivity.start(this);
+                }
+            });
+            // 启动静默自动同步：冲突/失败不打扰（等手动同步处理），成功只刷新我的页。
+            // themeBefore/fontBefore 在同步发起前于后台现读，与原 onCreate 语义一致。
+            final String themeBefore = theme.currentId();
+            final float fontBefore = fontScale;
+            ensureWebDav().syncIfAuto(new LxWebDav.Callback() {
+                @Override public void onSuccess(String message) {
+                    ui(() -> afterExternalDataChanged(themeBefore, fontBefore));
+                }
+                @Override public void onError(String message) {
+                    ui(() -> updateDavStatus());
+                }
+                @Override public void onConflict(long cloudModified, long localModified) {
+                    // 静默：不弹窗，下次手动同步再选
+                }
+            });
+        }, "lx-init").start();
+    }
+
+    /** 取链入口：引擎就绪直派发，未就绪排队等待初始化完成（不崩、不丢）。 */
+    private void requestMusicUrlQueued(LxSong song, String quality,
+                                       LxScriptEngine.Callback callback) {
+        LxScriptEngine ready = engine;
+        if (ready != null) {
+            ready.requestMusicUrl(song, quality, callback);
+            return;
         }
-        int count = engine.scriptNames().size();
-        searchStatus.setText(count > 0
-                ? "已导入音源 " + count + " 个，搜索歌曲开始听"
+        synchronized (initLock) {
+            ready = engine;
+            if (ready == null && engineInitDone) {
+                callback.onError("音源引擎初始化失败");
+                return;
+            }
+            if (ready == null) {
+                pendingUrlTasks.add(() -> {
+                    LxScriptEngine eng = engine;
+                    if (eng != null) eng.requestMusicUrl(song, quality, callback);
+                    else callback.onError("音源引擎初始化失败");
+                });
+                return;
+            }
+        }
+        ready.requestMusicUrl(song, quality, callback);
+    }
+
+    /** 依赖引擎的界面操作：就绪立即执行（调用方在主线程），未就绪排队并提示。 */
+    private void withEngine(Runnable task) {
+        if (engine != null) {
+            task.run();
+            return;
+        }
+        synchronized (initLock) {
+            if (engine == null) {
+                if (engineInitDone) {
+                    toast("音源引擎初始化失败，请退出落雪重进");
+                } else {
+                    pendingEngineTasks.add(task);
+                    toast("音源引擎初始化中，稍后自动继续");
+                }
+                return;
+            }
+        }
+        task.run();
+    }
+
+    /** WebDAV 懒构造：后台初始化先建，用户极速切到「我的」时主线程兜底建（构造本身轻）。 */
+    private LxWebDav ensureWebDav() {
+        LxWebDav dav = webDav;
+        if (dav != null) return dav;
+        synchronized (initLock) {
+            if (webDav == null) webDav = new LxWebDav(store);
+            return webDav;
+        }
+    }
+
+    /** 搜索页状态行显示音源个数；用户已开始搜索/切分类时不覆盖其状态。 */
+    private void applyScriptCountStatus() {
+        if (searchStatus == null || scriptCount < 0) return;
+        if (!"song".equals(searchKind) || !keyword.isEmpty()
+                || !searchSongs.isEmpty() || !searchAlbums.isEmpty()
+                || !searchSingers.isEmpty()) return;
+        searchStatus.setText(scriptCount > 0
+                ? "已导入音源 " + scriptCount + " 个，搜索歌曲开始听"
                 : "未导入音源脚本（播放需要 LX 音源，去「我的」导入）");
-        // 启动静默自动同步：冲突/失败不打扰（等手动同步处理），成功只刷新我的页
-        final String themeBefore = theme.currentId();
-        final float fontBefore = fontScale;
-        webDav.syncIfAuto(new LxWebDav.Callback() {
-            @Override public void onSuccess(String message) {
-                ui(() -> afterExternalDataChanged(themeBefore, fontBefore));
-            }
-            @Override public void onError(String message) {
-                ui(() -> updateDavStatus());
-            }
-            @Override public void onConflict(long cloudModified, long localModified) {
-                // 静默：不弹窗，下次手动同步再选
-            }
-        });
     }
 
     @Override
@@ -384,6 +547,8 @@ public class LxActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        // 注意：不取消 startDeferredInit 的 postDelayed——引擎初始化与排队取链
+        // 必须完成（播放不因快速退出落雪而丢），其界面更新有 ui()/alive() 守卫。
         mainHandler.removeCallbacks(miniTick);
         try {
             LxPlayer.get(this).removeListener(miniPlayerListener);
@@ -397,7 +562,11 @@ public class LxActivity extends AppCompatActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode != LxLocalMusic.REQUEST_CODE) return;
+        if (requestCode != LxLocalMusic.REQUEST_CODE) {
+            // 低版本「所有文件访问」走 WRITE_EXTERNAL_STORAGE 授权，回来刷新下载目录分区
+            refreshDownloadDirUi();
+            return;
+        }
         boolean granted = grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
         if (granted) openDetail("local", "", "", "本地音乐");
@@ -409,22 +578,42 @@ public class LxActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ 主题色
 
     private int primary() {
-        return theme == null ? PRIMARY : theme.primaryColor();
+        return themeColorsCached ? cachedPrimary : PRIMARY;
     }
 
     private int primaryDark() {
-        return theme == null ? PRIMARY_DARK : theme.primaryDarkColor(2);
+        return themeColorsCached ? cachedPrimaryDark : PRIMARY_DARK;
     }
 
-    /** 把当前主题色写进静态字段（播放页共用）并刷新状态栏；界面其余部分靠重建生效。 */
+    private int mainBg() {
+        return themeColorsCached ? cachedMainBg
+                : (theme == null ? Color.WHITE : theme.mainBackgroundColor());
+    }
+
+    private int onPrimary() {
+        return themeColorsCached ? cachedOnPrimary
+                : (theme == null ? Color.WHITE : theme.onPrimaryColor());
+    }
+
+    /**
+     * 把当前主题色写进静态字段（播放页共用）并刷新状态栏；界面其余部分靠重建生效。
+     * theme.current() 一次读 settings 派生全部颜色并缓存：原写法每个取色方法都
+     * 重读一遍 settings.json，整页构建期 primary()/mainBackgroundColor() 被调几十次。
+     */
     private void applyThemeColors() {
         if (theme == null) return;
-        PRIMARY = theme.primaryColor();
-        PRIMARY_DARK = theme.primaryDarkColor(2);
-        TEXT_MAIN = theme.fontColor();
-        TEXT_SUB = theme.secondaryFontColor();
-        DIVIDER = theme.fontShadeColor(200);
-        CHIP_BG = theme.primaryBackgroundColor();
+        LxTheme.Theme current = theme.current();
+        PRIMARY = current.primaryColor;
+        PRIMARY_DARK = current.primaryDarkColor(2);
+        TEXT_MAIN = current.fontColor;
+        TEXT_SUB = current.secondaryFontColor();
+        DIVIDER = current.fontShadeColor(200);
+        CHIP_BG = current.primaryBackgroundColor();
+        cachedPrimary = PRIMARY;
+        cachedPrimaryDark = PRIMARY_DARK;
+        cachedMainBg = current.mainBackgroundColor();
+        cachedOnPrimary = current.onPrimaryColor();
+        themeColorsCached = true;
         getWindow().setStatusBarColor(PRIMARY);
     }
 
@@ -433,7 +622,7 @@ public class LxActivity extends AppCompatActivity {
     private View buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(theme.mainBackgroundColor());
+        root.setBackgroundColor(mainBg());
         if (store.getSettingBoolean("common.alwaysKeepStatusbarHeight", false)) {
             int statusBarId = getResources().getIdentifier(
                     "status_bar_height", "dimen", "android");
@@ -453,7 +642,7 @@ public class LxActivity extends AppCompatActivity {
         title.setText("落雪音乐");
         title.setTextSize(sp(18));
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(theme.onPrimaryColor());
+        title.setTextColor(onPrimary());
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setIncludeFontPadding(false);
@@ -491,18 +680,22 @@ public class LxActivity extends AppCompatActivity {
         root.addView(progress, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(2)));
 
-        // 四页签内容
+        // 四页签内容：只真建当前页签（默认搜索页），其余与详情页先放占位容器，
+        // 首次切到/打开时 ensurePage/ensureDetailPage 构建并原位替换（z 序不变）。
+        // 「我的」页是设置长列表、构建最贵，懒建是进场提速的大头。
         content = new FrameLayout(this);
-        pages = new View[]{buildSearchPage(), buildPlaylistPage(), buildBoardPage(), buildMyPage()};
-        for (View page : pages) {
-            page.setVisibility(View.GONE);
-            content.addView(page, new FrameLayout.LayoutParams(
+        pages = new View[4];
+        for (int i = 0; i < pages.length; i++) {
+            pages[i] = pagePlaceholder();
+            pages[i].setVisibility(View.GONE);
+            content.addView(pages[i], new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        detailPage = buildDetailPage();
-        detailPage.setVisibility(View.GONE);
-        content.addView(detailPage, new FrameLayout.LayoutParams(
+        detailPlaceholder = pagePlaceholder();
+        detailPlaceholder.setVisibility(View.GONE);
+        content.addView(detailPlaceholder, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ensurePage(currentTab);
         root.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
@@ -520,7 +713,7 @@ public class LxActivity extends AppCompatActivity {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(sp(14));
-        button.setTextColor(theme.onPrimaryColor());
+        button.setTextColor(onPrimary());
         button.setBackgroundColor(Color.TRANSPARENT);
         button.setAllCaps(false);
         button.setSingleLine(true);
@@ -541,7 +734,7 @@ public class LxActivity extends AppCompatActivity {
     private View buildMiniPlayer() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setBackgroundColor(theme.mainBackgroundColor());
+        wrap.setBackgroundColor(mainBg());
         wrap.setVisibility(View.GONE);
 
         miniProgressTrack = new FrameLayout(this);
@@ -689,7 +882,7 @@ public class LxActivity extends AppCompatActivity {
         // 容器 46（含上下 5），输入框与搜索钮同高 36、圆角 4，底分割线 0.4~1px
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setBackgroundColor(theme.mainBackgroundColor());
+        wrap.setBackgroundColor(mainBg());
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -764,7 +957,7 @@ public class LxActivity extends AppCompatActivity {
         // 底栏 56dp：矢量图标 22 + 标签 11，选中主题色（官方 DrawerNav 选中 c-primary-font）
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(theme.mainBackgroundColor());
+        nav.setBackgroundColor(mainBg());
         nav.setPadding(0, dp(4), 0, dp(4));
         String[] names = {"搜索", "歌单", "排行榜", "我的"};
         int[] icons = {NavIconDrawable.SEARCH, NavIconDrawable.ALBUM,
@@ -797,9 +990,69 @@ public class LxActivity extends AppCompatActivity {
         return nav;
     }
 
+    /** 页签/详情页占位容器：与真页同底色，懒建替换前不闪白。 */
+    private View pagePlaceholder() {
+        FrameLayout placeholder = new FrameLayout(this);
+        placeholder.setBackgroundColor(mainBg());
+        return placeholder;
+    }
+
+    /** 懒建页签：未建则构建真页并原位替换占位容器，已建直接返回。 */
+    private void ensurePage(int index) {
+        if (index < 0 || index >= pages.length || pageBuilt[index]) return;
+        View page;
+        switch (index) {
+            case 1:
+                page = buildPlaylistPage();
+                break;
+            case 2:
+                page = buildBoardPage();
+                break;
+            case 3:
+                page = buildMyPage();
+                break;
+            default:
+                page = buildSearchPage();
+                break;
+        }
+        pageBuilt[index] = true;
+        page.setVisibility(index == currentTab ? View.VISIBLE : View.GONE);
+        int childIndex = content.indexOfChild(pages[index]);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        if (childIndex >= 0) {
+            content.removeViewAt(childIndex);
+            content.addView(page, childIndex, lp);
+        } else {
+            content.addView(page, lp);
+        }
+        pages[index] = page;
+        if (index == 0) applyScriptCountStatus();
+        if (index == 3) refreshDownloadDirUi();
+    }
+
+    /** 懒建详情页（歌单/榜单/收藏共用），首次打开时构建并替换占位。 */
+    private void ensureDetailPage() {
+        if (detailBuilt) return;
+        detailPage = buildDetailPage();
+        detailBuilt = true;
+        detailPage.setVisibility(View.GONE);
+        int childIndex = detailPlaceholder == null ? -1 : content.indexOfChild(detailPlaceholder);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        if (childIndex >= 0) {
+            content.removeViewAt(childIndex);
+            content.addView(detailPage, childIndex, lp);
+        } else {
+            content.addView(detailPage, lp);
+        }
+        detailPlaceholder = null;
+    }
+
     private void showTab(int index) {
         currentTab = index;
         closeDetail();
+        ensurePage(index);
         int[] icons = {NavIconDrawable.SEARCH, NavIconDrawable.ALBUM,
                 NavIconDrawable.CHART, NavIconDrawable.PERSON};
         for (int i = 0; i < pages.length; i++) {
@@ -858,6 +1111,7 @@ public class LxActivity extends AppCompatActivity {
         suggestBox.setVisibility(View.GONE);
         page.addView(suggestBox);
         searchStatus = statusView();
+        searchStatus.setText("搜索歌曲");
         page.addView(searchStatus);
         searchList = new ListView(this);
         styleList(searchList);
@@ -1540,7 +1794,7 @@ public class LxActivity extends AppCompatActivity {
     private LinearLayout buildDetailPage() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(theme.mainBackgroundColor());
+        page.setBackgroundColor(mainBg());
         // 详情顶栏与主页顶栏同高 42：返回 + 标题
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -1593,6 +1847,7 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void openDetail(String kind, String source, String id, String title, LxApi.Singer singer) {
+        ensureDetailPage();
         detailKind = kind;
         detailSinger = singer;
         detailSource = source == null ? "" : source;
@@ -1788,8 +2043,9 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private View buildMyPage() {
+        ensureWebDav();
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(theme.mainBackgroundColor());
+        scroll.setBackgroundColor(mainBg());
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -2152,16 +2408,39 @@ public class LxActivity extends AppCompatActivity {
         Button importListBtn = primaryButton("导入列表");
         importListBtn.setOnClickListener(v -> pickFile(REQ_LIST_IMPORT));
         Button exportListBtn = primaryButton("导出列表");
-        exportListBtn.setOnClickListener(v -> createDocument(REQ_LIST_EXPORT, "lx_list.json"));
+        exportListBtn.setOnClickListener(v -> exportToDownloadDir(true));
         page.addView(buttonRow(importListBtn, exportListBtn));
         page.addView(settingLabel("全量备份（音源、歌单与设置）"));
-        page.addView(smallText("全量备份音源、歌单与设置，可导出文件后在其它设备恢复"));
+        page.addView(smallText("全量备份音源、歌单与设置，可导出文件后在其它设备恢复。"
+                + "导出直接写入下载目录（见下方「下载目录」），无权限时改用系统文件选择器。"));
         Button exportBtn = primaryButton("导出备份");
-        exportBtn.setOnClickListener(v -> createDocument(REQ_BACKUP_EXPORT, "lx-backup.json"));
+        exportBtn.setOnClickListener(v -> exportToDownloadDir(false));
         Button importBtn = primaryButton("导入恢复");
         importBtn.setOnClickListener(v -> pickFile(REQ_BACKUP_IMPORT));
         page.addView(buttonRow(exportBtn, importBtn));
         page.addView(divider());
+
+        // ---- 7.5 下载目录（多加功能：歌曲与备份导出共用同一目录） ----
+        page.addView(sectionTitle("下载目录"));
+        downloadDirText = smallText("");
+        page.addView(downloadDirText);
+        downloadAuthHint = smallText("授权「所有文件访问」后，下载的歌曲与导出的备份可直接存到"
+                + "手机根目录的「天扬影视音乐」文件夹，文件管理器里好找；不授权则存在应用目录，"
+                + "卸载应用时会一起删除。");
+        page.addView(downloadAuthHint);
+        Button modifyDirBtn = primaryButton("修改目录");
+        modifyDirBtn.setOnClickListener(v -> showDownloadDirDialog());
+        downloadAuthBtn = primaryButton("授权所有文件访问");
+        downloadAuthBtn.setOnClickListener(v -> {
+            try {
+                LxDownload.requestAllFilesAccess(this);
+            } catch (Exception e) {
+                toast("打不开授权页面，请去系统设置里开启所有文件访问");
+            }
+        });
+        page.addView(buttonRow(modifyDirBtn, downloadAuthBtn));
+        page.addView(divider());
+        refreshDownloadDirUi();
 
         // ---- 8. 其他 ----
         page.addView(sectionTitle("其他"));
@@ -2578,6 +2857,7 @@ public class LxActivity extends AppCompatActivity {
 
     /** 当前启用源名：common.apiSource 优先，否则第一个已启用脚本。 */
     private String currentApiSource() {
+        if (engine == null) return "";
         List<String> names = engine.scriptNames();
         String saved = store.getSettingString("common.apiSource", "");
         if (saved != null && names.contains(saved)) return saved;
@@ -2593,6 +2873,13 @@ public class LxActivity extends AppCompatActivity {
     private void rebuildApiSourceList() {
         if (apiSourceList == null) return;
         apiSourceList.removeAllViews();
+        if (engine == null) {
+            // 极速切到「我的」时引擎可能还在后台初始化，先占位、就绪后补刷新
+            apiListPendingEngine = true;
+            apiSourceList.addView(smallText("音源加载中…"));
+            return;
+        }
+        apiListPendingEngine = false;
         List<String> names = engine.scriptNames();
         if (names.isEmpty()) {
             apiSourceList.addView(smallText("暂无自定义源，点「自定义源管理」导入 LX 音源脚本"));
@@ -2639,6 +2926,10 @@ public class LxActivity extends AppCompatActivity {
 
     /** 自定义源管理弹窗（官方 UserApiEditModal + 粘贴导入多加）。 */
     private void showApiSourceManageDialog() {
+        if (engine == null) {
+            withEngine(this::showApiSourceManageDialog);
+            return;
+        }
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(20), dp(8), dp(20), dp(4));
@@ -3211,6 +3502,112 @@ public class LxActivity extends AppCompatActivity {
         }
     }
 
+    /** 刷新下载目录分区：当前生效目录 + 未授权时显示授权说明与按钮。 */
+    private void refreshDownloadDirUi() {
+        if (downloadDirText == null) return;
+        try {
+            String dir = LxDownload.dirPath(this);
+            String custom = LxDownload.customDir(this);
+            boolean root = LxDownload.isRootDirActive(this);
+            boolean access = LxDownload.hasAllFilesAccess();
+            String kind = custom != null && !custom.isEmpty() ? "（自定义）"
+                    : root ? "（根目录）" : "（应用目录）";
+            downloadDirText.setText("当前下载目录：" + dir + kind);
+            if (downloadAuthHint != null) {
+                downloadAuthHint.setVisibility(access ? View.GONE : View.VISIBLE);
+            }
+            if (downloadAuthBtn != null) {
+                downloadAuthBtn.setVisibility(access ? View.GONE : View.VISIBLE);
+            }
+        } catch (Exception e) {
+            downloadDirText.setText("当前下载目录：读取失败");
+        }
+    }
+
+    /** 修改下载目录弹窗：输入绝对路径保存，清空或「恢复默认」回默认目录。 */
+    private void showDownloadDirDialog() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText input = new EditText(this);
+        input.setHint("目录绝对路径，如 /sdcard/天扬影视音乐（清空恢复默认）");
+        input.setSingleLine(true);
+        String custom = "";
+        try {
+            custom = LxDownload.customDir(this);
+            input.setText(custom == null || custom.isEmpty()
+                    ? LxDownload.dirPath(this) : custom);
+        } catch (Exception ignored) {
+        }
+        input.setSelection(input.getText().length());
+        layout.addView(input);
+        layout.addView(smallText("新下载的歌曲与导出的备份将写入该目录；已下载歌曲不迁移。"
+                + "目录不可写时自动回退默认目录。"));
+        new AlertDialog.Builder(this)
+                .setTitle("修改下载目录")
+                .setView(layout)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    String path = input.getText().toString().trim();
+                    try {
+                        LxDownload.setCustomDir(this, path);
+                        String effective = LxDownload.dirPath(this);
+                        if (!path.isEmpty() && !path.equals(effective)) {
+                            toastLong("该目录不可用，实际使用：" + effective);
+                        } else {
+                            toast(path.isEmpty() ? "已恢复默认下载目录" : "下载目录已修改");
+                        }
+                    } catch (Exception e) {
+                        toast("修改失败：" + msg(e));
+                    }
+                    refreshDownloadDirUi();
+                    refreshMyCounts();
+                })
+                .setNeutralButton("恢复默认", (dialog, which) -> {
+                    try {
+                        LxDownload.setCustomDir(this, "");
+                        toast("已恢复默认下载目录");
+                    } catch (Exception e) {
+                        toast("修改失败：" + msg(e));
+                    }
+                    refreshDownloadDirUi();
+                    refreshMyCounts();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /**
+     * 导出备份/列表直写下载目录（lx-backup.json / lx_list.json）并提示完整路径；
+     * 目录无权限或写入失败时回退原 SAF createDocument 让用户选位置。导入不变。
+     */
+    private void exportToDownloadDir(boolean listOnly) {
+        final String fileName = listOnly ? "lx_list.json" : "lx-backup.json";
+        new Thread(() -> {
+            try {
+                String json = listOnly ? store.exportListBackup() : store.exportBackup();
+                String dir = LxDownload.dirPath(getApplicationContext());
+                if (dir == null || dir.isEmpty()) throw new Exception("下载目录不可用");
+                File folder = new File(dir);
+                if (!folder.exists()) folder.mkdirs();
+                File target = new File(folder, fileName);
+                try (FileOutputStream out = new FileOutputStream(target)) {
+                    out.write((json == null ? "" : json).getBytes(StandardCharsets.UTF_8));
+                }
+                ui(() -> toastLong("已导出到 " + target.getAbsolutePath()));
+            } catch (Exception e) {
+                ui(() -> {
+                    toast("直接写入下载目录失败，改用文件选择器");
+                    createDocument(listOnly ? REQ_LIST_EXPORT : REQ_BACKUP_EXPORT, fileName);
+                });
+            }
+        }).start();
+    }
+
+    private void toastLong(String text) {
+        if (!alive()) return;
+        Toast.makeText(getApplicationContext(), text, Toast.LENGTH_LONG).show();
+    }
+
     private void createDocument(int requestCode, String fileName) {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
@@ -3310,11 +3707,15 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void refreshMyPage() {
-        if (favoriteCount == null) return;
+        // 全局状态先刷新：同步/导入改了设置时，即使「我的」页还没懒建，
+        // 已建的搜索页列表样式、平台 tab 文案与顶栏按钮也要跟上；
+        // 「我的」页自身的控件等它首次构建时读的即是最新值。
         showAlbumName = store.getSettingBoolean("list.isShowAlbumName", false);
         showInterval = store.getSettingBoolean("list.isShowInterval", true);
         notifySongAdapters();
         refreshSourceChipLabels();
+        refreshHeaderButtons();
+        if (favoriteCount == null) return;
         refreshMyCounts();
         refreshSleepStatus();
         refreshSettingControls();
@@ -3323,8 +3724,8 @@ public class LxActivity extends AppCompatActivity {
         updateDavStatus();
         refreshDislikeRuleCount();
         refreshCacheSize();
-        refreshHeaderButtons();
         updateFontPreview();
+        refreshDownloadDirUi();
         if (versionText != null) versionText.setText("当前版本：" + appVersionName());
     }
 
@@ -3419,6 +3820,10 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void importScript(String name, String script) {
+        if (engine == null) {
+            withEngine(() -> importScript(name, script));
+            return;
+        }
         try {
             engine.importScript(name, script);
             try {
@@ -3587,7 +3992,7 @@ public class LxActivity extends AppCompatActivity {
             return;
         }
         toast("取链中：" + safe(song.name));
-        engine.requestMusicUrl(song, quality(store), new LxScriptEngine.Callback() {
+        requestMusicUrlQueued(song, quality(store), new LxScriptEngine.Callback() {
             @Override
             public void onResult(String url) {
                 ui(() -> {
@@ -4150,7 +4555,7 @@ public class LxActivity extends AppCompatActivity {
     private LinearLayout pageLayout() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(theme.mainBackgroundColor());
+        page.setBackgroundColor(mainBg());
         return page;
     }
 
@@ -4169,7 +4574,7 @@ public class LxActivity extends AppCompatActivity {
     private void styleList(ListView list) {
         list.setDivider(new ColorDrawable(DIVIDER));
         list.setDividerHeight(1);
-        list.setSelector(new ColorDrawable(theme.primaryBackgroundColor()));
+        list.setSelector(new ColorDrawable(CHIP_BG));
         list.setCacheColorHint(Color.TRANSPARENT);
         list.setVerticalScrollBarEnabled(false);
         list.setFadingEdgeLength(0);
@@ -4212,7 +4617,7 @@ public class LxActivity extends AppCompatActivity {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(sp(14));
-        button.setTextColor(theme.onPrimaryColor());
+        button.setTextColor(onPrimary());
         button.setBackground(rounded(primary(), dp(4)));
         button.setAllCaps(false);
         button.setSingleLine(true);
@@ -4252,10 +4657,10 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(6), 0, dp(6), 0);
+        boolean realName = LxSettingsUi.isRealSourceName(store);
         for (int i = 0; i < SOURCES.length; i++) {
             final String code = SOURCES[i];
-            TextView chip = chipView(LxSettingsUi.sourceName(
-                    code, LxSettingsUi.isRealSourceName(store)), code);
+            TextView chip = chipView(LxSettingsUi.sourceName(code, realName), code);
             chip.setOnClickListener(v -> listener.onSelected(code));
             row.addView(chip);
         }
@@ -4334,7 +4739,7 @@ public class LxActivity extends AppCompatActivity {
             boolean isSelected = selected != null && selected.equals(child.getTag());
             TextView chip = (TextView) child;
             chip.setBackground(rounded(isSelected ? primary() : CHIP_BG, dp(4)));
-            chip.setTextColor(isSelected ? theme.onPrimaryColor() : TEXT_MAIN);
+            chip.setTextColor(isSelected ? onPrimary() : TEXT_MAIN);
         }
     }
 
