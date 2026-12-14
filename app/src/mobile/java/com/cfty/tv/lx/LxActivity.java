@@ -665,18 +665,25 @@ public class LxActivity extends AppCompatActivity {
     private void applyThemeColors() {
         if (theme == null) return;
         LxTheme.Theme current = theme.current();
-        PRIMARY = current.primaryColor;
-        PRIMARY_DARK = current.primaryDarkColor(2);
-        TEXT_MAIN = current.fontColor;
-        TEXT_SUB = current.secondaryFontColor();
-        DIVIDER = current.fontShadeColor(200);
-        CHIP_BG = current.primaryBackgroundColor();
+        // 设计系统收敛（照网页播放器）：标志红只做点缀，底/卡/文字/分割线一套变量，
+        // 暗色整套切换；主题色块只决定明暗，不再把主题色涂满顶栏与占位。
+        PRIMARY = current.accentColor();
+        PRIMARY_DARK = current.accentDarkColor();
+        TEXT_MAIN = current.labelColor();
+        TEXT_SUB = current.label2Color();
+        DIVIDER = current.separatorColor();
+        CHIP_BG = current.fillColor();
         cachedPrimary = PRIMARY;
         cachedPrimaryDark = PRIMARY_DARK;
-        cachedMainBg = current.mainBackgroundColor();
-        cachedOnPrimary = current.onPrimaryColor();
+        cachedMainBg = current.bgColor();
+        cachedOnPrimary = Color.WHITE;
         themeColorsCached = true;
-        getWindow().setStatusBarColor(PRIMARY);
+        getWindow().setStatusBarColor(current.bgColor());
+        View decor = getWindow().getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        if (current.dark) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        else flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        decor.setSystemUiVisibility(flags);
     }
 
     // ------------------------------------------------------------------ UI 骨架
@@ -688,12 +695,12 @@ public class LxActivity extends AppCompatActivity {
 
     /** 卡片底色：中性近白/深灰，不随主题色染粉；暗色主题按底色亮度切换。 */
     private int cardBg() {
-        return isDarkBg() ? Color.rgb(38, 38, 42) : Color.WHITE;
+        return isDarkBg() ? Color.rgb(28, 28, 30) : Color.rgb(250, 250, 252);
     }
 
     /** 卡片按下态底色（StateListDrawable 用）。 */
     private int cardBgPressed() {
-        return isDarkBg() ? Color.rgb(50, 50, 56) : Color.rgb(244, 244, 246);
+        return isDarkBg() ? Color.rgb(44, 44, 46) : Color.rgb(238, 238, 239);
     }
 
     /** 封面占位底色：中性灰（旧版用 CHIP_BG=主题浅底，红色主题下整片粉块）。 */
@@ -741,13 +748,15 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(primary());
+        header.setBackgroundColor(isDarkBg()
+                ? Color.argb(199, 28, 28, 30) : Color.argb(199, 255, 255, 255));
+        header.setElevation(dp(1));
         header.setPadding(dp(16), 0, dp(6), 0);
         TextView title = new TextView(this);
         title.setText("落雪音乐");
-        title.setTextSize(sp(18));
+        title.setTextSize(sp(20));
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(onPrimary());
+        title.setTextColor(TEXT_MAIN);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setIncludeFontPadding(false);
@@ -760,6 +769,7 @@ public class LxActivity extends AppCompatActivity {
         header.addView(headerExitBtn);
         refreshHeaderButtons();
         Button nowPlaying = headerActionButton("♪ 正在播放");
+        nowPlaying.setTextColor(primary());
         nowPlaying.setOnClickListener(v -> {
             LxSong current = null;
             try {
@@ -834,7 +844,7 @@ public class LxActivity extends AppCompatActivity {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(sp(14));
-        button.setTextColor(onPrimary());
+        button.setTextColor(TEXT_SUB);
         button.setBackgroundColor(Color.TRANSPARENT);
         button.setAllCaps(false);
         button.setSingleLine(true);
@@ -864,8 +874,8 @@ public class LxActivity extends AppCompatActivity {
         wrap.setVisibility(View.GONE);
 
         FrameLayout card = new FrameLayout(this);
-        card.setBackground(cardBackground(14));
-        card.setElevation(dp(6));
+        card.setBackground(cardBackground(16));
+        card.setElevation(dp(10));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1099,7 +1109,9 @@ public class LxActivity extends AppCompatActivity {
         // 底栏 56dp：矢量图标 22 + 标签 11，选中主题色（官方 DrawerNav 选中 c-primary-font）
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(pageBg());
+        nav.setBackgroundColor(isDarkBg()
+                ? Color.argb(199, 28, 28, 30) : Color.argb(199, 255, 255, 255));
+        nav.setElevation(dp(8));
         nav.setPadding(0, dp(4), 0, dp(4));
         // 底栏三页签（搜索已移出页签，顶部搜索提交打开搜索结果页）
         String[] names = {"歌单", "排行榜", "我的"};
@@ -1209,6 +1221,12 @@ public class LxActivity extends AppCompatActivity {
         if (index == 1 && !playlistLoaded) loadPlaylists(true);
         if (index == 2 && !boardLoaded) loadBoards();
         if (index == 3) refreshMyPage();
+        View shown = pages[index];
+        shown.setAlpha(0f);
+        shown.setTranslationY(dp(10));
+        shown.animate().alpha(1f).translationY(0f).setDuration(280)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f))
+                .start();
     }
 
     /** 底栏选中态（搜索结果页打开时仍高亮其下页签）。 */
@@ -2693,6 +2711,7 @@ public class LxActivity extends AppCompatActivity {
         page.addView(aboutLink("你已签署本软件的许可协议，协议的在线版本在",
                 "这里", "https://github.com/lyswhut/lx-music-mobile#readme"));
         page.addView(aboutText("By: 天扬"));
+        groupSettingsCards(page);
         return scroll;
     }
 
@@ -2704,7 +2723,7 @@ public class LxActivity extends AppCompatActivity {
         label.setTextSize(sp(15));
         label.setTextColor(TEXT_MAIN);
         label.setIncludeFontPadding(false);
-        label.setPadding(0, dp(14), 0, dp(4));
+        label.setPadding(0, dp(12), 0, dp(6));
         return label;
     }
 
@@ -2755,34 +2774,80 @@ public class LxActivity extends AppCompatActivity {
         return checkBox;
     }
 
-    /** 官方 CheckBoxItem：复选框 + 文字（+ 可选 ? 说明），点文字同样切换，立即写入。 */
+
+    /**
+     * 胶囊分段选择器（照网页播放器 .seg）：fill 底圆角 8 内衬 2，
+     * 选中段标志红底白字，未选二级灰字。options 为 {value, 文案}，
+     * refresher 负责按当前值刷选中态并登记进 settingRefreshers 由调用方完成。
+     */
+    private LinearLayout segControl(String[][] options, List<TextView> segments,
+                                    ChipListener onPick) {
+        LinearLayout seg = new LinearLayout(this);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setBackground(rounded(CHIP_BG, dp(8)));
+        seg.setPadding(dp(2), dp(2), dp(2), dp(2));
+        for (String[] option : options) {
+            final String value = option[0];
+            TextView segment = new TextView(this);
+            segment.setText(option[1]);
+            segment.setTextSize(sp(12));
+            segment.setTypeface(Typeface.DEFAULT_BOLD);
+            segment.setGravity(Gravity.CENTER);
+            segment.setSingleLine(true);
+            segment.setEllipsize(TextUtils.TruncateAt.END);
+            segment.setIncludeFontPadding(false);
+            segment.setPadding(dp(10), dp(7), dp(10), dp(7));
+            segment.setOnClickListener(v -> {
+                if (updatingSettings) return;
+                if (onPick != null) onPick.onSelected(value);
+            });
+            segments.add(segment);
+            seg.addView(segment, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        return seg;
+    }
+
+    private void paintSeg(List<TextView> segments, String[][] options, String current) {
+        for (int i = 0; i < options.length; i++) {
+            boolean selected = options[i][0].equals(current);
+            TextView segment = segments.get(i);
+            segment.setBackground(selected ? rounded(primary(), dp(6)) : null);
+            segment.setTextColor(selected ? Color.WHITE : TEXT_SUB);
+            segment.setAlpha(selected ? 1f : 0.72f);
+        }
+    }
+
+    /** 设置开关行：左名称（+ ? 说明），右胶囊分段 开/关，立即写入。 */
     private View settingCheckCustom(String label, String help,
                                     BoolGetter getter, BoolListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(6), 0, dp(6));
-        row.setMinimumHeight(dp(40));
-        CheckBox checkBox = makeCheckBox();
-        checkBox.setChecked(getter.get());
-        row.addView(checkBox);
+        row.setPadding(0, dp(10), 0, dp(10));
+        row.setMinimumHeight(dp(48));
         TextView text = new TextView(this);
         text.setText(label);
         text.setTextSize(sp(15));
         text.setTextColor(TEXT_MAIN);
-        text.setPadding(dp(4), 0, dp(4), 0);
+        text.setPadding(0, 0, dp(8), 0);
         row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (help != null && !help.isEmpty()) row.addView(helpButton(label, help));
-        checkBox.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            if (updatingSettings) return;
-            if (listener != null) listener.onChanged(isChecked);
+        String[][] options = {{"1", "开"}, {"0", "关"}};
+        List<TextView> segments = new ArrayList<>();
+        LinearLayout seg = segControl(options, segments, value -> {
+            boolean checked = "1".equals(value);
+            if (checked == getter.get()) return;
+            if (listener != null) listener.onChanged(checked);
+            refreshSettingControls();
         });
-        row.setOnClickListener(v -> checkBox.setChecked(!checkBox.isChecked()));
-        settingRefreshers.add(() -> {
-            updatingSettings = true;
-            checkBox.setChecked(getter.get());
-            updatingSettings = false;
-        });
+        LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(dp(104),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        segLp.leftMargin = dp(8);
+        row.addView(seg, segLp);
+        Runnable refresher = () -> paintSeg(segments, options, getter.get() ? "1" : "0");
+        refresher.run();
+        settingRefreshers.add(refresher);
         return row;
     }
 
@@ -2814,48 +2879,30 @@ public class LxActivity extends AppCompatActivity {
         return button;
     }
 
-    /** 官方单选：一组复选框横排换行，选中项禁用，点其它项切换。 */
+    /** 设置单选项：名称在上，胶囊分段选择器整行（选项多时等分不挤压）。 */
     private View settingRadioCustom(String label, String[][] options,
                                     StringGetter getter, ChipListener listener) {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        if (label != null && !label.isEmpty()) wrap.addView(settingLabel(label));
-        LxSettingsUi.FlowLayout flow = new LxSettingsUi.FlowLayout(this, dp(14), dp(4));
-        flow.setPadding(0, dp(4), 0, dp(4));
-        List<CheckBox> boxes = new ArrayList<>();
-        for (String[] option : options) {
-            final String value = option[0];
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.HORIZONTAL);
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            CheckBox checkBox = makeCheckBox();
-            boxes.add(checkBox);
-            item.addView(checkBox);
-            TextView text = new TextView(this);
-            text.setText(option[1]);
-            text.setTextSize(sp(15));
-            text.setTextColor(TEXT_MAIN);
-            text.setPadding(dp(2), 0, 0, 0);
-            item.addView(text);
-            item.setOnClickListener(v -> {
-                if (value.equals(getter.get())) return;
-                if (listener != null) listener.onSelected(value);
-                refreshSettingControls();
-            });
-            checkBox.setOnClickListener(v -> item.performClick());
-            flow.addView(item);
+        wrap.setPadding(0, dp(6), 0, dp(6));
+        if (label != null && !label.isEmpty()) {
+            TextView title = new TextView(this);
+            title.setText(label);
+            title.setTextSize(sp(15));
+            title.setTextColor(TEXT_MAIN);
+            title.setIncludeFontPadding(false);
+            title.setPadding(0, dp(6), 0, dp(8));
+            wrap.addView(title);
         }
-        wrap.addView(flow);
-        Runnable refresher = () -> {
-            String current = getter.get();
-            updatingSettings = true;
-            for (int i = 0; i < options.length; i++) {
-                boolean selected = options[i][0].equals(current);
-                boxes.get(i).setChecked(selected);
-                boxes.get(i).setEnabled(!selected);
-            }
-            updatingSettings = false;
-        };
+        List<TextView> segments = new ArrayList<>();
+        LinearLayout seg = segControl(options, segments, value -> {
+            if (value.equals(getter.get())) return;
+            if (listener != null) listener.onSelected(value);
+            refreshSettingControls();
+        });
+        wrap.addView(seg, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Runnable refresher = () -> paintSeg(segments, options, getter.get());
         refresher.run();
         settingRefreshers.add(refresher);
         return wrap;
@@ -2882,7 +2929,7 @@ public class LxActivity extends AppCompatActivity {
         input.setSingleLine(true);
         input.setTextSize(sp(14));
         input.setInputType(inputType);
-        input.setBackground(rounded(CHIP_BG, dp(4)));
+        input.setBackground(rounded(CHIP_BG, dp(8)));
         input.setIncludeFontPadding(false);
         input.setPadding(dp(12), dp(10), dp(12), dp(10));
         input.setText(getter.get() == null ? "" : getter.get());
@@ -5276,12 +5323,60 @@ public class LxActivity extends AppCompatActivity {
     private TextView sectionTitle(String text) {
         TextView title = new TextView(this);
         title.setText(text);
-        title.setTextSize(sp(15));
+        title.setTextSize(sp(13));
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(primaryDark());
+        title.setTextColor(TEXT_SUB);
         title.setIncludeFontPadding(false);
-        title.setPadding(0, dp(18), 0, dp(6));
+        title.setPadding(dp(4), dp(22), 0, dp(8));
+        title.setTag("lx_section");
         return title;
+    }
+
+    /**
+     * 设置页分组卡片化（照网页播放器 .set-block）：把「我的」页已建好的子视图
+     * 按分区标题切段，每段收进一张圆角 16 近白卡（柔和投影、内边距 16），
+     * 段内原有分割线保留为极淡行分隔，段首尾多余分割线去掉。
+     * 分区顺序/条目/控件一个不动，只换容器呈现。
+     */
+    private void groupSettingsCards(LinearLayout page) {
+        List<View> children = new ArrayList<>();
+        for (int i = 0; i < page.getChildCount(); i++) children.add(page.getChildAt(i));
+        page.removeAllViews();
+        LinearLayout card = null;
+        for (View child : children) {
+            if ("lx_section".equals(child.getTag())) {
+                page.addView(child);
+                card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackground(rounded(cardBg(), dp(16)));
+                card.setElevation(dp(2));
+                card.setPadding(dp(16), dp(6), dp(16), dp(10));
+                page.addView(card, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else if (card != null) {
+                card.addView(child);
+            } else {
+                page.addView(child);
+            }
+        }
+        // 去掉每张卡首尾的分割线（1px 高的纯色 View）
+        for (int i = 0; i < page.getChildCount(); i++) {
+            View v = page.getChildAt(i);
+            if (!(v instanceof LinearLayout)) continue;
+            LinearLayout c = (LinearLayout) v;
+            while (c.getChildCount() > 0 && isHairline(c.getChildAt(0))) {
+                c.removeViewAt(0);
+            }
+            while (c.getChildCount() > 0 && isHairline(c.getChildAt(c.getChildCount() - 1))) {
+                c.removeViewAt(c.getChildCount() - 1);
+            }
+        }
+    }
+
+    private boolean isHairline(View view) {
+        ViewGroup.LayoutParams lp = view.getLayoutParams();
+        return lp != null && lp.height == 1 && view.getClass() == View.class;
     }
 
     private Button primaryButton(String text) {
@@ -5289,7 +5384,7 @@ public class LxActivity extends AppCompatActivity {
         button.setText(text);
         button.setTextSize(sp(14));
         button.setTextColor(onPrimary());
-        button.setBackground(rounded(primary(), dp(4)));
+        button.setBackground(rounded(primary(), dp(10)));
         button.setAllCaps(false);
         button.setSingleLine(true);
         button.setIncludeFontPadding(false);

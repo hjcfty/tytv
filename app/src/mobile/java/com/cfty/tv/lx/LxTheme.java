@@ -151,6 +151,43 @@ public class LxTheme {
         }
 
         /** 压在主色上的文字色：按主色亮度取白或黑，保证可读（black 主题主色为浅灰，取黑）。 */
+        // ---------- 设计系统变量（照网页播放器 Apple Music 式配色） ----------
+        // 一套变量收敛全站：浅灰底/近白卡片/标志红点缀/三级文字灰度/极淡分割线，
+        // 暗色整套切换。主题色块只决定明暗，点缀色统一标志红，不再涂满顶栏。
+
+        /** 页面底 --bg。 */
+        public int bgColor() { return dark ? rgb(0, 0, 0) : rgb(243, 243, 246); }
+
+        /** 卡片底 --surface。 */
+        public int surfaceColor() { return dark ? rgb(28, 28, 30) : rgb(250, 250, 252); }
+
+        /** 次级卡片/按下态 --surface-2。 */
+        public int surface2Color() { return dark ? rgb(44, 44, 46) : rgb(238, 238, 239); }
+
+        /** 胶囊/输入框填充 --fill。 */
+        public int fillColor() { return dark ? argb(82, 120, 120, 128) : argb(31, 120, 120, 128); }
+
+        /** 一级文字 --label。 */
+        public int labelColor() { return dark ? rgb(245, 245, 247) : rgb(28, 28, 30); }
+
+        /** 二级文字 --label-2。 */
+        public int label2Color() { return dark ? argb(173, 235, 235, 245) : argb(184, 60, 60, 67); }
+
+        /** 三级文字/说明 --label-3。 */
+        public int label3Color() { return dark ? argb(115, 235, 235, 245) : argb(140, 60, 60, 67); }
+
+        /** 标志红 --pink，只做点缀（选中态/分段器/进度）。 */
+        public int accentColor() { return rgb(250, 45, 72); }
+
+        /** 标志红深一档（按下/小字链接）。 */
+        public int accentDarkColor() { return rgb(215, 0, 21); }
+
+        /** 极淡分割线 --separator。 */
+        public int separatorColor() { return dark ? argb(166, 84, 84, 88) : argb(46, 60, 60, 67); }
+
+        /** 毛玻璃底 --glass（无真模糊时的半透明近似）。 */
+        public int glassColor() { return dark ? argb(199, 28, 28, 30) : argb(199, 255, 255, 255); }
+
         public int onPrimaryColor() {
             double luminance = (0.299 * red(primaryColor)
                     + 0.587 * green(primaryColor) + 0.114 * blue(primaryColor)) / 255.0;
@@ -480,6 +517,11 @@ public class LxTheme {
     }
 
     // ---------- 颜色工具（官方 RGB_Linear_Shade 复刻） ----------
+
+    static int argb(int a, int r, int g, int b) {
+        return (clamp(a, 0, 255) << 24) | (clamp(r, 0, 255) << 16)
+                | (clamp(g, 0, 255) << 8) | clamp(b, 0, 255);
+    }
 
     static int rgb(int r, int g, int b) {
         return 0xFF000000 | (clamp(r, 0, 255) << 16) | (clamp(g, 0, 255) << 8) | clamp(b, 0, 255);
