@@ -13,6 +13,13 @@
         android:title="@string/nav_live"
         android:visible="true" />
 
+
+    <item
+        android:id="@+id/music"
+        android:icon="@drawable/ic_nav_music"
+        android:title="@string/nav_music"
+        android:visible="true" />
+
     <item
         android:id="@+id/following"
         android:icon="@drawable/ic_nav_following"
