@@ -1,6 +1,7 @@
 package com.cfty.tv.lx;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -72,8 +73,8 @@ import java.util.regex.Pattern;
 
 /**
  * 落雪音乐主页（天扬影视音乐模块，独立包 com.cfty.tv.lx）。
- * 官方 lx-music-mobile 结构复刻：顶部标题+搜索，底部导航四页签
- * （搜索 / 歌单 / 排行榜 / 我的），green 主题 c-primary rgb(77,175,124)。
+ * 官方 lx-music-mobile 结构复刻：顶部标题+搜索，底部导航三页签（歌单 / 排行榜 / 我的），
+ * 搜索为顶部搜索栏提交后打开的非页签结果页，green 主题 c-primary rgb(77,175,124)。
  * 界面全部程序化构建，不依赖壳子资源，避免与上游资源冲突。
  * 数据层走并行开发的 LxApi / LxScriptEngine / LxPlayer / LxStore。
  *
@@ -116,8 +117,7 @@ public class LxActivity extends AppCompatActivity {
     private static final int REQ_SCRIPT_FILE = 1001;
     private static final int REQ_BACKUP_EXPORT = 1002;
     private static final int REQ_BACKUP_IMPORT = 1003;
-    private static final int REQ_LIST_EXPORT = 1004;
-    private static final int REQ_LIST_IMPORT = 1005;
+    private static final int REQ_SAF_TREE = 1006;
     private static final int PAGE_LIMIT = 30;
 
     // engine/webDav 延后到首帧后后台初始化（startDeferredInit），就绪前为 null，
@@ -160,8 +160,18 @@ public class LxActivity extends AppCompatActivity {
     private final List<ImageView> tabIconViews = new ArrayList<>();
     private final List<TextView> tabLabelViews = new ArrayList<>();
     private View[] pages;
-    private int currentTab = 0;
-    /** 四页签是否已真建（false 时 pages[i] 是占位容器，首次切到才构建替换）。 */
+    /** 当前底栏页签（1=歌单 2=排行榜 3=我的；0=搜索结果页，非页签）。 */
+    private int currentTab = 1;
+    /** 搜索结果页是否打开（盖在当前页签上，返回键先回页签）。 */
+    private boolean searchOpen = false;
+    /** 动态背景/字体阴影（theme.dynamicBg / theme.fontShadow，onCreate 读入）。 */
+    private boolean dynamicBg = false;
+    private boolean fontShadow = false;
+    private ImageView dynamicBgImage;
+    private View dynamicBgOverlay;
+    private FrameLayout rootFrame;
+    private String dynamicBgUrl = null;
+    /** 四页是否已真建（false 时 pages[i] 是占位容器，首次切到/打开搜索才构建替换）。 */
     private final boolean[] pageBuilt = new boolean[4];
     private View detailPlaceholder;
     private boolean detailBuilt = false;
@@ -185,7 +195,12 @@ public class LxActivity extends AppCompatActivity {
         }
     };
     private final LxPlayer.Listener miniPlayerListener = new LxPlayer.Listener() {
-        @Override public void onSongChanged(LxSong song, int index) { ui(() -> refreshMiniPlayer()); }
+        @Override public void onSongChanged(LxSong song, int index) {
+            ui(() -> {
+                refreshMiniPlayer();
+                refreshDynamicBg();
+            });
+        }
         @Override public void onPlayState(boolean playing) { ui(() -> refreshMiniPlayer()); }
         @Override public void onError(String message) { ui(() -> refreshMiniPlayer()); }
         @Override public void onCompletion(LxSong song) { ui(() -> refreshMiniPlayer()); }
@@ -284,6 +299,7 @@ public class LxActivity extends AppCompatActivity {
     private TextView davStatus;
     private TextView cacheSizeText;
     private TextView downloadDirText;
+    private Button downloadSafClearBtn;
     private TextView downloadAuthHint;
     private Button downloadAuthBtn;
     private TextView dislikeRuleCountText;
@@ -316,6 +332,8 @@ public class LxActivity extends AppCompatActivity {
         fontScale = LxSettingsUi.fontScale(store);
         showAlbumName = store.getSettingBoolean("list.isShowAlbumName", false);
         showInterval = store.getSettingBoolean("list.isShowInterval", true);
+        dynamicBg = store.getSettingBoolean("theme.dynamicBg", false);
+        fontShadow = store.getSettingBoolean("theme.fontShadow", false);
         if (savedInstanceState != null) {
             themeExpanded = savedInstanceState.getBoolean("themeExpanded", false);
         }
@@ -349,15 +367,30 @@ public class LxActivity extends AppCompatActivity {
             toast("定时关闭已到时，已暂停播放");
             refreshSleepStatus();
         }));
-        int tab = savedInstanceState == null ? 0 : savedInstanceState.getInt("tab", 0);
-        currentTab = tab >= 0 && tab < 4 ? tab : 0;
+        int tab = savedInstanceState == null ? 1 : savedInstanceState.getInt("tab", 1);
+        currentTab = tab >= 1 && tab < 4 ? tab : 1; // 旧版存的 0（搜索页签）回默认歌单
+        if (savedInstanceState != null) {
+            searchOpen = savedInstanceState.getBoolean("searchOpen", false);
+            keyword = savedInstanceState.getString("keyword", "");
+        }
         getWindow().setStatusBarColor(primary());
-        // 骨架 + 当前页签（默认搜索页）；其余页签与详情页占位，首次切到再建
+        // 骨架 + 当前页签（默认歌单）；其余页与详情页占位，首次切到/打开搜索再建
         setContentView(buildUi());
+        if (savedInstanceState != null && searchInput != null) {
+            String text = savedInstanceState.getString("searchText", "");
+            if (text != null && !text.isEmpty()) {
+                suppressTip = true;
+                searchInput.setText(text);
+                suppressTip = false;
+            }
+        }
+        applyFontShadowToTree(rootFrame);
+        refreshDynamicBg();
         // 迷你播放栏：addListener 不占主监听（播放页 setListener 不受影响），onDestroy 注销
         LxPlayer.get(this).addListener(miniPlayerListener);
         refreshMiniPlayer();
-        showTab(currentTab);
+        if (searchOpen) openSearchPage();
+        else showTab(currentTab);
         // 首帧画出后再启动后台初始化，避免与进场动画/首帧布局抢主线程
         mainHandler.postDelayed(this::startDeferredInit, 80);
     }
@@ -519,6 +552,10 @@ public class LxActivity extends AppCompatActivity {
         super.onSaveInstanceState(outState);
         outState.putInt("tab", currentTab);
         outState.putBoolean("themeExpanded", themeExpanded);
+        outState.putBoolean("searchOpen", searchOpen);
+        outState.putString("keyword", keyword);
+        outState.putString("searchText",
+                searchInput == null ? "" : searchInput.getText().toString());
     }
 
     @Override
@@ -619,10 +656,28 @@ public class LxActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ UI 骨架
 
+    /** 页面底色：动态背景开启时透明，露出封面模糊层；关闭恢复主题纯色。 */
+    private int pageBg() {
+        return dynamicBg ? Color.TRANSPARENT : mainBg();
+    }
+
     private View buildUi() {
+        rootFrame = new FrameLayout(this);
+        rootFrame.setBackgroundColor(mainBg());
+        dynamicBgImage = new ImageView(this);
+        dynamicBgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        dynamicBgImage.setVisibility(View.GONE);
+        rootFrame.addView(dynamicBgImage, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        dynamicBgOverlay = new View(this);
+        dynamicBgOverlay.setVisibility(View.GONE);
+        rootFrame.addView(dynamicBgOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(mainBg());
+        root.setBackgroundColor(pageBg());
+        rootFrame.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (store.getSettingBoolean("common.alwaysKeepStatusbarHeight", false)) {
             int statusBarId = getResources().getIdentifier(
                     "status_bar_height", "dimen", "android");
@@ -668,7 +723,7 @@ public class LxActivity extends AppCompatActivity {
         root.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
 
-        // 搜索栏（常驻顶部，提交后跳到搜索页签）
+        // 搜索栏（常驻顶部，提交后打开搜索结果页）
         searchRow = buildSearchRow();
         root.addView(searchRow);
 
@@ -705,7 +760,66 @@ public class LxActivity extends AppCompatActivity {
         root.addView(divider());
         bottomNav = buildBottomNav();
         root.addView(bottomNav);
-        return root;
+        return rootFrame;
+    }
+
+    /**
+     * 动态背景刷新（theme.dynamicBg）：开=当前播放封面降采样放大（近似模糊）+ 主题色遮罩，
+     * 无封面/未播放=主题渐变；关=隐藏背景层恢复纯色。切歌经 miniPlayerListener 调用，
+     * 同封面不重复加载。
+     */
+    private void refreshDynamicBg() {
+        if (!alive() || rootFrame == null) return;
+        if (!dynamicBg) {
+            dynamicBgUrl = null;
+            dynamicBgImage.setVisibility(View.GONE);
+            dynamicBgOverlay.setVisibility(View.GONE);
+            rootFrame.setBackgroundColor(mainBg());
+            return;
+        }
+        LxSong current = null;
+        try {
+            current = LxPlayer.get(this).currentSong();
+        } catch (Exception ignored) {
+        }
+        String img = current == null ? "" : safe(current.img);
+        if (img.isEmpty()) {
+            dynamicBgUrl = "";
+            dynamicBgImage.setVisibility(View.GONE);
+            dynamicBgOverlay.setVisibility(View.GONE);
+            rootFrame.setBackground(new GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{primary(), mainBg()}));
+            return;
+        }
+        rootFrame.setBackgroundColor(mainBg());
+        dynamicBgOverlay.setBackgroundColor(
+                Color.argb(185, Color.red(mainBg()), Color.green(mainBg()), Color.blue(mainBg())));
+        dynamicBgOverlay.setVisibility(View.VISIBLE);
+        dynamicBgImage.setVisibility(View.VISIBLE);
+        if (img.equals(dynamicBgUrl)) return;
+        dynamicBgUrl = img;
+        Glide.with(getApplicationContext())
+                .load(img)
+                .override(96, 96)
+                .centerCrop()
+                .into(dynamicBgImage);
+    }
+
+    /** 字体阴影（theme.fontShadow）：给一棵视图树里所有文字加/去 shadowLayer。 */
+    private void applyFontShadowToTree(View view) {
+        if (view == null) return;
+        if (view instanceof TextView) {
+            TextView text = (TextView) view;
+            if (fontShadow) text.setShadowLayer(dp(2), 0, dp(1), Color.argb(110, 0, 0, 0));
+            else text.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                applyFontShadowToTree(group.getChildAt(i));
+            }
+        }
     }
 
     /** 顶栏动作钮：42dp 等高、14sp、紧凑内边距，单行不挤压。 */
@@ -734,7 +848,7 @@ public class LxActivity extends AppCompatActivity {
     private View buildMiniPlayer() {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setBackgroundColor(mainBg());
+        wrap.setBackgroundColor(pageBg());
         wrap.setVisibility(View.GONE);
 
         miniProgressTrack = new FrameLayout(this);
@@ -882,7 +996,7 @@ public class LxActivity extends AppCompatActivity {
         // 容器 46（含上下 5），输入框与搜索钮同高 36、圆角 4，底分割线 0.4~1px
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setBackgroundColor(mainBg());
+        wrap.setBackgroundColor(pageBg());
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -957,13 +1071,14 @@ public class LxActivity extends AppCompatActivity {
         // 底栏 56dp：矢量图标 22 + 标签 11，选中主题色（官方 DrawerNav 选中 c-primary-font）
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(mainBg());
+        nav.setBackgroundColor(pageBg());
         nav.setPadding(0, dp(4), 0, dp(4));
-        String[] names = {"搜索", "歌单", "排行榜", "我的"};
-        int[] icons = {NavIconDrawable.SEARCH, NavIconDrawable.ALBUM,
+        // 底栏三页签（搜索已移出页签，顶部搜索提交打开搜索结果页）
+        String[] names = {"歌单", "排行榜", "我的"};
+        int[] icons = {NavIconDrawable.ALBUM,
                 NavIconDrawable.CHART, NavIconDrawable.PERSON};
         for (int i = 0; i < names.length; i++) {
-            final int index = i;
+            final int index = i + 1; // 页签对应 pages 下标（0 留给搜索结果页）
             LinearLayout tab = new LinearLayout(this);
             tab.setOrientation(LinearLayout.VERTICAL);
             tab.setGravity(Gravity.CENTER);
@@ -993,7 +1108,7 @@ public class LxActivity extends AppCompatActivity {
     /** 页签/详情页占位容器：与真页同底色，懒建替换前不闪白。 */
     private View pagePlaceholder() {
         FrameLayout placeholder = new FrameLayout(this);
-        placeholder.setBackgroundColor(mainBg());
+        placeholder.setBackgroundColor(pageBg());
         return placeholder;
     }
 
@@ -1016,7 +1131,10 @@ public class LxActivity extends AppCompatActivity {
                 break;
         }
         pageBuilt[index] = true;
-        page.setVisibility(index == currentTab ? View.VISIBLE : View.GONE);
+        page.setVisibility(index == 0
+                ? (searchOpen ? View.VISIBLE : View.GONE)
+                : (!searchOpen && index == currentTab ? View.VISIBLE : View.GONE));
+        applyFontShadowToTree(page);
         int childIndex = content.indexOfChild(pages[index]);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -1035,6 +1153,7 @@ public class LxActivity extends AppCompatActivity {
     private void ensureDetailPage() {
         if (detailBuilt) return;
         detailPage = buildDetailPage();
+        applyFontShadowToTree(detailPage);
         detailBuilt = true;
         detailPage.setVisibility(View.GONE);
         int childIndex = detailPlaceholder == null ? -1 : content.indexOfChild(detailPlaceholder);
@@ -1050,25 +1169,45 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void showTab(int index) {
+        if (index < 1 || index > 3) index = 1;
         currentTab = index;
+        searchOpen = false;
         closeDetail();
         ensurePage(index);
-        int[] icons = {NavIconDrawable.SEARCH, NavIconDrawable.ALBUM,
-                NavIconDrawable.CHART, NavIconDrawable.PERSON};
+        refreshTabSelection();
         for (int i = 0; i < pages.length; i++) {
             pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
-            boolean selected = i == index;
+        }
+        if (index == 1 && !playlistLoaded) loadPlaylists(true);
+        if (index == 2 && !boardLoaded) loadBoards();
+        if (index == 3) refreshMyPage();
+    }
+
+    /** 底栏选中态（搜索结果页打开时仍高亮其下页签）。 */
+    private void refreshTabSelection() {
+        int[] icons = {NavIconDrawable.ALBUM,
+                NavIconDrawable.CHART, NavIconDrawable.PERSON};
+        for (int i = 0; i < tabIconViews.size() && i < icons.length; i++) {
+            boolean selected = i + 1 == currentTab;
             tabIconViews.get(i).setImageDrawable(new NavIconDrawable(
                     icons[i], selected ? primary() : TEXT_SUB, dp(22)));
             TextView label = tabLabelViews.get(i);
             label.setTextColor(selected ? primary() : TEXT_SUB);
             label.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
-        if (index == 0 && keyword.isEmpty()
+    }
+
+    /** 打开搜索结果页（非页签，盖在当前页签上；返回键/点底栏回页签）。 */
+    private void openSearchPage() {
+        closeDetail();
+        searchOpen = true;
+        ensurePage(0);
+        refreshTabSelection();
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+        }
+        if (keyword.isEmpty()
                 && searchInput.getText().toString().trim().isEmpty()) loadHotSearch();
-        if (index == 1 && !playlistLoaded) loadPlaylists(true);
-        if (index == 2 && !boardLoaded) loadBoards();
-        if (index == 3) refreshMyPage();
     }
 
     // ------------------------------------------------------------------ 搜索页
@@ -1256,6 +1395,7 @@ public class LxActivity extends AppCompatActivity {
             any |= addSuggestSection("历史搜索", searchHistory(), true);
         }
         suggestBox.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (fontShadow) applyFontShadowToTree(suggestBox);
     }
 
     private void showSuggest(String title, List<String> words) {
@@ -1263,6 +1403,7 @@ public class LxActivity extends AppCompatActivity {
         suggestBox.removeAllViews();
         boolean any = addSuggestSection(title, words, false);
         suggestBox.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (fontShadow) applyFontShadowToTree(suggestBox);
     }
 
     private boolean addSuggestSection(String title, List<String> words, boolean clearable) {
@@ -1331,7 +1472,7 @@ public class LxActivity extends AppCompatActivity {
             keyword = kw;
             searchPage = 1;
             addSearchHistory(kw);
-            showTab(0);
+            openSearchPage();
         }
         final String source = searchSource;
         final String word = keyword;
@@ -1794,7 +1935,7 @@ public class LxActivity extends AppCompatActivity {
     private LinearLayout buildDetailPage() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(mainBg());
+        page.setBackgroundColor(pageBg());
         // 详情顶栏与主页顶栏同高 42：返回 + 标题
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
@@ -2019,6 +2160,10 @@ public class LxActivity extends AppCompatActivity {
             closeDetail();
             return;
         }
+        if (searchOpen) {
+            showTab(currentTab);
+            return;
+        }
         super.onBackPressed();
     }
 
@@ -2045,7 +2190,7 @@ public class LxActivity extends AppCompatActivity {
     private View buildMyPage() {
         ensureWebDav();
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(mainBg());
+        scroll.setBackgroundColor(pageBg());
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -2073,10 +2218,6 @@ public class LxActivity extends AppCompatActivity {
                 LxLocalMusic.requestPermission(this);
             }
         }));
-        page.addView(divider());
-        dislikeCount = new TextView(this);
-        page.addView(entryRow("不喜欢", dislikeCount,
-                v -> openDetail("dislike", "", "", "不喜欢")));
         page.addView(divider());
 
         // ---- 1. 基本设置 ----
@@ -2125,13 +2266,13 @@ public class LxActivity extends AppCompatActivity {
         page.addView(settingCheck("隐藏黑色主题背景", null,
                 "theme.hideBgDark", false, null));
         page.addView(settingCheck("使用动态背景", null,
-                "theme.dynamicBg", false, null));
+                "theme.dynamicBg", false, checked -> recreate()));
         page.addView(settingCheck("启用字体阴影", null,
                 "theme.fontShadow", false,
-                checked -> LxDesktopLyric.refreshSettings(this)));
-        page.addView(settingRadio("导航、收藏列表弹出方向",
-                new String[][]{{"left", "左侧"}, {"right", "右侧"}},
-                "common.drawerLayoutPosition", "left", null));
+                checked -> {
+                    LxDesktopLyric.refreshSettings(this);
+                    recreate();
+                }));
         page.addView(settingRadio("语言",
                 new String[][]{{"zh_cn", "简体中文"}, {"zh_tw", "繁體中文"}, {"en_us", "English"}},
                 "common.langId", null, null));
@@ -2404,17 +2545,12 @@ public class LxActivity extends AppCompatActivity {
 
         // ---- 7. 备份与恢复 ----
         page.addView(sectionTitle("备份与恢复"));
-        page.addView(settingLabel("列表数据（与桌面版列表备份文件通用）"));
-        Button importListBtn = primaryButton("导入列表");
-        importListBtn.setOnClickListener(v -> pickFile(REQ_LIST_IMPORT));
-        Button exportListBtn = primaryButton("导出列表");
-        exportListBtn.setOnClickListener(v -> exportToDownloadDir(true));
-        page.addView(buttonRow(importListBtn, exportListBtn));
-        page.addView(settingLabel("全量备份（音源、歌单与设置）"));
-        page.addView(smallText("全量备份音源、歌单与设置，可导出文件后在其它设备恢复。"
+        page.addView(settingLabel("全量备份（音源、歌单列表与设置）"));
+        page.addView(smallText("全量备份含音源、歌单列表（收藏与歌单）与设置，可导出文件后在其它设备恢复；"
+                + "导入也兼容官方/桌面版只含列表的备份文件（lx_list），会自动识别并导入列表。"
                 + "导出直接写入下载目录（见下方「下载目录」），无权限时改用系统文件选择器。"));
         Button exportBtn = primaryButton("导出备份");
-        exportBtn.setOnClickListener(v -> exportToDownloadDir(false));
+        exportBtn.setOnClickListener(v -> exportToDownloadDir());
         Button importBtn = primaryButton("导入恢复");
         importBtn.setOnClickListener(v -> pickFile(REQ_BACKUP_IMPORT));
         page.addView(buttonRow(exportBtn, importBtn));
@@ -2428,8 +2564,26 @@ public class LxActivity extends AppCompatActivity {
                 + "手机根目录的「天扬影视音乐」文件夹，文件管理器里好找；不授权则存在应用目录，"
                 + "卸载应用时会一起删除。");
         page.addView(downloadAuthHint);
+        Button selectDirBtn = primaryButton("选择目录");
+        selectDirBtn.setOnClickListener(v -> pickDownloadTree());
         Button modifyDirBtn = primaryButton("修改目录");
         modifyDirBtn.setOnClickListener(v -> showDownloadDirDialog());
+        downloadSafClearBtn = primaryButton("清除选择");
+        downloadSafClearBtn.setOnClickListener(v -> {
+            try {
+                Uri tree = LxDownload.safTreeUri(this);
+                if (tree != null) {
+                    getContentResolver().releasePersistableUriPermission(tree,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                }
+            } catch (Exception ignored) {
+            }
+            LxDownload.setSafTreeUri(this, "");
+            toast("已清除选择目录，恢复默认顺序");
+            refreshDownloadDirUi();
+            refreshMyCounts();
+        });
         downloadAuthBtn = primaryButton("授权所有文件访问");
         downloadAuthBtn.setOnClickListener(v -> {
             try {
@@ -2438,7 +2592,7 @@ public class LxActivity extends AppCompatActivity {
                 toast("打不开授权页面，请去系统设置里开启所有文件访问");
             }
         });
-        page.addView(buttonRow(modifyDirBtn, downloadAuthBtn));
+        page.addView(buttonRow(selectDirBtn, modifyDirBtn, downloadSafClearBtn, downloadAuthBtn));
         page.addView(divider());
         refreshDownloadDirUi();
 
@@ -2462,12 +2616,6 @@ public class LxActivity extends AppCompatActivity {
         Button clearLyricCacheBtn = primaryButton("清理歌词缓存");
         clearLyricCacheBtn.setOnClickListener(v -> toast("暂无可清理的歌词缓存"));
         page.addView(buttonRow(clearMetaBtn, clearLyricCacheBtn));
-        page.addView(settingLabel("「不喜欢的歌曲」规则"));
-        dislikeRuleCountText = smallText("");
-        page.addView(dislikeRuleCountText);
-        Button editDislikeBtn = primaryButton("编辑规则");
-        editDislikeBtn.setOnClickListener(v -> showDislikeRulesDialog());
-        page.addView(buttonRow(editDislikeBtn));
         page.addView(settingLabel("错误日志（运行发生异常时的日志）"));
         page.addView(settingCheckCustom("记录同步日志", null,
                 () -> LxSettingsUi.syncLogEnabled,
@@ -2524,7 +2672,7 @@ public class LxActivity extends AppCompatActivity {
                 + "则表明你手机上的旧版本或者将要安装的新版本中有一方是「第三方修改版」。"));
         page.addView(aboutLink("你已签署本软件的许可协议，协议的在线版本在",
                 "这里", "https://github.com/lyswhut/lx-music-mobile#readme"));
-        page.addView(aboutText("By: 落雪无痕"));
+        page.addView(aboutText("By: 天扬"));
         return scroll;
     }
 
@@ -3502,25 +3650,44 @@ public class LxActivity extends AppCompatActivity {
         }
     }
 
-    /** 刷新下载目录分区：当前生效目录 + 未授权时显示授权说明与按钮。 */
+    /** 刷新下载目录分区：实际生效目录（SAF 选择 > 自定义 > 根目录 > 应用目录）+ 授权按钮显隐。 */
     private void refreshDownloadDirUi() {
         if (downloadDirText == null) return;
         try {
-            String dir = LxDownload.dirPath(this);
+            boolean saf = LxDownload.isSafActive(this);
+            String dir = LxDownload.effectiveDirDisplay(this);
             String custom = LxDownload.customDir(this);
             boolean root = LxDownload.isRootDirActive(this);
             boolean access = LxDownload.hasAllFilesAccess();
-            String kind = custom != null && !custom.isEmpty() ? "（自定义）"
+            String kind = saf ? "（选择目录）"
+                    : custom != null && !custom.isEmpty() && dir.equals(custom) ? "（自定义）"
                     : root ? "（根目录）" : "（应用目录）";
             downloadDirText.setText("当前下载目录：" + dir + kind);
+            if (downloadSafClearBtn != null) {
+                downloadSafClearBtn.setVisibility(
+                        LxDownload.safTreeUri(this) != null ? View.VISIBLE : View.GONE);
+            }
             if (downloadAuthHint != null) {
-                downloadAuthHint.setVisibility(access ? View.GONE : View.VISIBLE);
+                downloadAuthHint.setVisibility(access || saf ? View.GONE : View.VISIBLE);
             }
             if (downloadAuthBtn != null) {
-                downloadAuthBtn.setVisibility(access ? View.GONE : View.VISIBLE);
+                downloadAuthBtn.setVisibility(access || saf ? View.GONE : View.VISIBLE);
             }
         } catch (Exception e) {
             downloadDirText.setText("当前下载目录：读取失败");
+        }
+    }
+
+    /** 系统文件选择器选存储目录（SAF tree，持久化授权，免所有文件访问权限）。 */
+    private void pickDownloadTree() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQ_SAF_TREE);
+        } catch (Exception e) {
+            toast("没有可用的文件选择器");
         }
     }
 
@@ -3542,7 +3709,9 @@ public class LxActivity extends AppCompatActivity {
         input.setSelection(input.getText().length());
         layout.addView(input);
         layout.addView(smallText("新下载的歌曲与导出的备份将写入该目录；已下载歌曲不迁移。"
-                + "目录不可写时自动回退默认目录。"));
+                + "目录不可写时自动回退默认目录。"
+                + (LxDownload.isSafActive(this)
+                        ? "当前已用「选择目录」，其优先于手动路径，清除选择后手动路径才生效。" : "")));
         new AlertDialog.Builder(this)
                 .setTitle("修改下载目录")
                 .setView(layout)
@@ -3550,7 +3719,7 @@ public class LxActivity extends AppCompatActivity {
                     String path = input.getText().toString().trim();
                     try {
                         LxDownload.setCustomDir(this, path);
-                        String effective = LxDownload.dirPath(this);
+                        String effective = LxDownload.effectiveDirDisplay(this);
                         if (!path.isEmpty() && !path.equals(effective)) {
                             toastLong("该目录不可用，实际使用：" + effective);
                         } else {
@@ -3577,27 +3746,19 @@ public class LxActivity extends AppCompatActivity {
     }
 
     /**
-     * 导出备份/列表直写下载目录（lx-backup.json / lx_list.json）并提示完整路径；
-     * 目录无权限或写入失败时回退原 SAF createDocument 让用户选位置。导入不变。
+     * 导出全量备份直写实际生效下载目录（SAF 选择目录或文件目录，lx-backup.json）
+     * 并提示完整路径；写入失败时回退 SAF createDocument 让用户选位置。
      */
-    private void exportToDownloadDir(boolean listOnly) {
-        final String fileName = listOnly ? "lx_list.json" : "lx-backup.json";
+    private void exportToDownloadDir() {
         new Thread(() -> {
             try {
-                String json = listOnly ? store.exportListBackup() : store.exportBackup();
-                String dir = LxDownload.dirPath(getApplicationContext());
-                if (dir == null || dir.isEmpty()) throw new Exception("下载目录不可用");
-                File folder = new File(dir);
-                if (!folder.exists()) folder.mkdirs();
-                File target = new File(folder, fileName);
-                try (FileOutputStream out = new FileOutputStream(target)) {
-                    out.write((json == null ? "" : json).getBytes(StandardCharsets.UTF_8));
-                }
-                ui(() -> toastLong("已导出到 " + target.getAbsolutePath()));
+                String path = LxDownload.writeTextToDownloadDir(
+                        getApplicationContext(), "lx-backup.json", store.exportBackup());
+                ui(() -> toastLong("已导出到 " + path));
             } catch (Exception e) {
                 ui(() -> {
                     toast("直接写入下载目录失败，改用文件选择器");
-                    createDocument(listOnly ? REQ_LIST_EXPORT : REQ_BACKUP_EXPORT, fileName);
+                    createDocument(REQ_BACKUP_EXPORT, "lx-backup.json");
                 });
             }
         }).start();
@@ -3739,6 +3900,9 @@ public class LxActivity extends AppCompatActivity {
                 ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
+        if (requestCode == REQ_SCRIPT_FILE) {
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true); // 音源本地导入支持多选
+        }
         try {
             startActivityForResult(intent, requestCode);
         } catch (Exception e) {
@@ -3824,6 +3988,14 @@ public class LxActivity extends AppCompatActivity {
             withEngine(() -> importScript(name, script));
             return;
         }
+        if (tryImportScript(name, script)) toast("导入成功 🎉");
+        else toast("自定义源导入失败");
+        refreshMyPage();
+    }
+
+    /** 导入单个音源（不弹 toast，供多选批量汇总）；引擎未就绪返回 false。 */
+    private boolean tryImportScript(String name, String script) {
+        if (engine == null) return false;
         try {
             engine.importScript(name, script);
             try {
@@ -3834,12 +4006,11 @@ public class LxActivity extends AppCompatActivity {
                 store.putSetting("common.apiSource", name);
             }
             LxSettingsUi.logUserApi("导入自定义源「" + name + "」成功");
-            toast("导入成功 🎉");
+            return true;
         } catch (Exception e) {
             LxSettingsUi.logUserApi("自定义源导入失败：" + msg(e));
-            toast("自定义源导入失败：" + msg(e));
+            return false;
         }
-        refreshMyPage();
     }
 
     private static String httpGet(String url) throws Exception {
@@ -3886,40 +4057,88 @@ public class LxActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        Uri uri = data.getData();
-        if (requestCode == REQ_SCRIPT_FILE) {
-            new Thread(() -> {
-                try {
-                    String script;
-                    try (InputStream in = getContentResolver().openInputStream(uri)) {
-                        if (in == null) throw new Exception("打不开文件");
-                        script = readAll(in);
-                    }
-                    String name = parseScriptName(script);
-                    if (name.isEmpty()) name = displayName(uri);
-                    final String finalName = name;
-                    ui(() -> importScript(finalName, script));
-                } catch (Exception e) {
-                    ui(() -> toast("导入失败：" + msg(e)));
+        // 取消选择（resultCode 非 OK / 无数据）不改变任何现有设置
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == REQ_SAF_TREE) {
+            Uri tree = data.getData();
+            if (tree == null) return;
+            try {
+                int flags = data.getFlags() & (Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                if (flags == 0) {
+                    flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
                 }
+                getContentResolver().takePersistableUriPermission(tree, flags);
+                LxDownload.setSafTreeUri(this, tree.toString());
+                toast("下载目录已设为：" + LxDownload.effectiveDirDisplay(this));
+            } catch (Exception e) {
+                toast("选择目录失败：" + msg(e));
+            }
+            refreshDownloadDirUi();
+            refreshMyCounts();
+            return;
+        }
+        if (requestCode == REQ_SCRIPT_FILE) {
+            // 多选走 ClipData，单选走 data.getData()，两者兼容
+            List<Uri> uris = new ArrayList<>();
+            ClipData clip = data.getClipData();
+            if (clip != null) {
+                for (int i = 0; i < clip.getItemCount(); i++) {
+                    Uri itemUri = clip.getItemAt(i).getUri();
+                    if (itemUri != null) uris.add(itemUri);
+                }
+            }
+            if (uris.isEmpty() && data.getData() != null) uris.add(data.getData());
+            if (uris.isEmpty()) return;
+            new Thread(() -> {
+                List<String[]> scripts = new ArrayList<>(); // {name, script}
+                int readFailed = 0;
+                for (Uri uri : uris) {
+                    try {
+                        String script;
+                        try (InputStream in = getContentResolver().openInputStream(uri)) {
+                            if (in == null) throw new Exception("打不开文件");
+                            script = readAll(in);
+                        }
+                        String name = parseScriptName(script);
+                        if (name.isEmpty()) name = displayName(uri);
+                        scripts.add(new String[]{name, script});
+                    } catch (Exception e) {
+                        readFailed++;
+                    }
+                }
+                final int failed0 = readFailed;
+                ui(() -> withEngine(() -> {
+                    int ok = 0;
+                    int failed = failed0;
+                    for (String[] item : scripts) {
+                        if (tryImportScript(item[0], item[1])) ok++;
+                        else failed++;
+                    }
+                    toast("音源导入完成：成功 " + ok + " 个"
+                            + (failed > 0 ? "，失败 " + failed + " 个" : ""));
+                    refreshMyPage();
+                }));
             }).start();
-        } else if (requestCode == REQ_BACKUP_EXPORT || requestCode == REQ_LIST_EXPORT) {
-            final boolean listOnly = requestCode == REQ_LIST_EXPORT;
+            return;
+        }
+        Uri uri = data.getData();
+        if (uri == null) return;
+        if (requestCode == REQ_BACKUP_EXPORT) {
             new Thread(() -> {
                 try {
-                    String json = listOnly ? store.exportListBackup() : store.exportBackup();
+                    String json = store.exportBackup();
                     try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                         if (out == null) throw new Exception("打不开目标文件");
                         out.write((json == null ? "" : json).getBytes(StandardCharsets.UTF_8));
                     }
-                    ui(() -> toast(listOnly ? "导出成功" : "备份已导出"));
+                    ui(() -> toast("备份已导出"));
                 } catch (Exception e) {
-                    ui(() -> toast(listOnly ? "歌单导出失败" : "导出失败：" + msg(e)));
+                    ui(() -> toast("导出失败：" + msg(e)));
                 }
             }).start();
-        } else if (requestCode == REQ_BACKUP_IMPORT || requestCode == REQ_LIST_IMPORT) {
-            final boolean listOnly = requestCode == REQ_LIST_IMPORT;
+        } else if (requestCode == REQ_BACKUP_IMPORT) {
             final String themeBefore = theme.currentId();
             final float fontBefore = fontScale;
             new Thread(() -> {
@@ -3929,20 +4148,18 @@ public class LxActivity extends AppCompatActivity {
                         if (in == null) throw new Exception("打不开文件");
                         json = readAll(in);
                     }
-                    boolean ok = listOnly
-                            ? store.importListBackup(json)
-                            : store.importBackup(json);
+                    // importBackup 自动识别全量备份与只含列表的官方/桌面版文件
+                    boolean ok = store.importBackup(json);
                     ui(() -> {
                         if (!ok) {
-                            toast(listOnly ? "列表导入失败😕" : "备份恢复失败：文件格式不正确");
+                            toast("备份恢复失败：文件格式不正确");
                             return;
                         }
-                        toast(listOnly ? "导入成功🎉" : "备份已恢复");
-                        if (listOnly) refreshMyPage();
-                        else afterExternalDataChanged(themeBefore, fontBefore);
+                        toast("备份已恢复");
+                        afterExternalDataChanged(themeBefore, fontBefore);
                     });
                 } catch (Exception e) {
-                    ui(() -> toast(listOnly ? "列表导入失败😕" : "恢复失败：" + msg(e)));
+                    ui(() -> toast("恢复失败：" + msg(e)));
                 }
             }).start();
         }
@@ -4018,7 +4235,7 @@ public class LxActivity extends AppCompatActivity {
         SongAdapter get();
     }
 
-    /** 歌曲列表：点击播放，长按弹出菜单（收藏 / 不喜欢 / 下载 / 删除下载）。 */
+    /** 歌曲列表：点击播放，长按弹出菜单（收藏 / 下载 / 删除下载）。 */
     private ListView songListView(List<LxSong> songs, AdapterSupplier supplier) {
         ListView list = new ListView(this);
         styleList(list);
@@ -4041,16 +4258,6 @@ public class LxActivity extends AppCompatActivity {
             toast(now ? "已收藏：" + safe(song.name) : "已取消收藏：" + safe(song.name));
             if ("favorite".equals(detailKind)) loadDetail(true);
             else if (supplier != null && supplier.get() != null) supplier.get().notifyDataSetChanged();
-            refreshMyCounts();
-        });
-        boolean disliked = store.isDisliked(song);
-        labels.add(disliked ? "移除不喜欢" : "不喜欢");
-        actions.add(() -> {
-            // 走 LxPlayer.toggleDislike：正在播这首时自动切下一首并跳过不喜欢
-            boolean now = LxPlayer.get(this).toggleDislike(song);
-            saveDislikeMeta(song, now);
-            toast(now ? "已加入不喜欢：" + safe(song.name) : "已移除不喜欢：" + safe(song.name));
-            if ("dislike".equals(detailKind)) loadDetail(true);
             refreshMyCounts();
         });
         boolean localSong = "local".equals(song.source);
@@ -4297,6 +4504,7 @@ public class LxActivity extends AppCompatActivity {
             holder.duration.setText(showInterval ? formatDuration(song.duration) : "");
             holder.more.setOnClickListener(v -> showSongMenu(song, menuSupplier));
             loadCover(holder.cover, song.img);
+            if (fontShadow) applyFontShadowToTree(convertView);
             return convertView;
         }
     }
@@ -4458,6 +4666,7 @@ public class LxActivity extends AppCompatActivity {
             holder.sourceLabel.setText(sourceName);
             holder.sourceLabel.setVisibility(sourceName.isEmpty() ? View.GONE : View.VISIBLE);
             loadCover(holder.cover, playlist.img);
+            if (fontShadow) applyFontShadowToTree(convertView);
             return convertView;
         }
     }
@@ -4555,7 +4764,7 @@ public class LxActivity extends AppCompatActivity {
     private LinearLayout pageLayout() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setBackgroundColor(mainBg());
+        page.setBackgroundColor(pageBg());
         return page;
     }
 

@@ -410,6 +410,9 @@ public class LxStore {
      * 引擎按脚本内容哈希判失效，同名同内容复用、同名异内容自动重载）。
      */
     public boolean importBackup(String json) {
+        // 只含列表的文件（官方 lx_list / 桌面版列表备份）自动识别，只导入列表段
+        JsonArray officialLists = officialListsOf(json);
+        if (officialLists != null) return importOfficialLists(officialLists);
         JsonObject root = parseObject(json);
         if (root == null) return false;
         boolean any = false;
@@ -432,9 +435,179 @@ public class LxStore {
      * 接受 exportListBackup 的格式，也接受全量备份（只取列表段）。
      */
     public boolean importListBackup(String json) {
+        JsonArray officialLists = officialListsOf(json);
+        if (officialLists != null) return importOfficialLists(officialLists);
         JsonObject root = parseObject(json);
         if (root == null) return false;
         return importPlaylists(root);
+    }
+
+    /**
+     * 官方/桌面版列表备份识别（lx-music-mobile Backup/actions.ts 格式）：
+     * playList_v2 / playList 的 data 为歌单数组 [{id,name,list:[歌曲]}]（首 default、次 love）；
+     * playListPart / playListPart_v2 的 data 为单个歌单；defautlList 的 data 为默认列表；
+     * allData / allData_v2 的 playList 为歌单数组；裸歌单数组同样接受。
+     * 不是列表文件返回 null（全量备份含 sources/settings 段时不走这里）。
+     */
+    private static JsonArray officialListsOf(String json) {
+        if (json == null || json.trim().isEmpty()) return null;
+        JsonElement el;
+        try {
+            el = JsonParser.parseString(json);
+        } catch (Exception e) {
+            return null;
+        }
+        if (el.isJsonArray()) {
+            JsonArray arr = el.getAsJsonArray();
+            return arr.size() > 0 && arr.get(0).isJsonObject()
+                    && arr.get(0).getAsJsonObject().has("list") ? arr : null;
+        }
+        if (!el.isJsonObject()) return null;
+        JsonObject root = el.getAsJsonObject();
+        String type = strOf(root, "type");
+        if ("playList_v2".equals(type) || "playList".equals(type)) {
+            return root.has("data") && root.get("data").isJsonArray()
+                    ? root.getAsJsonArray("data") : null;
+        }
+        if ("playListPart".equals(type) || "playListPart_v2".equals(type)
+                || "defautlList".equals(type)) {
+            if (!root.has("data") || !root.get("data").isJsonObject()) return null;
+            JsonObject data = root.getAsJsonObject("data");
+            if ("defautlList".equals(type) && !data.has("id")) data.addProperty("id", "default");
+            JsonArray arr = new JsonArray();
+            arr.add(data);
+            return arr;
+        }
+        if (("allData".equals(type) || "allData_v2".equals(type))
+                && root.has("playList") && root.get("playList").isJsonArray()) {
+            return root.getAsJsonArray("playList");
+        }
+        return null;
+    }
+
+    /**
+     * 导入官方歌单数组：转换后整表存 playlists.json 的 lists 键（不丢用户歌单/默认列表），
+     * id=love 的歌单同步为 favorites（本壳收藏）；单歌单（playListPart）按 id 合并进现有
+     * lists、不动其它歌单。歌曲字段转本壳结构（meta.songId/picUrl/hash 等摊平）。
+     */
+    private boolean importOfficialLists(JsonArray lists) {
+        JsonArray converted = new JsonArray();
+        JsonArray love = null;
+        for (JsonElement el : lists) {
+            if (el == null || !el.isJsonObject()) continue;
+            JsonObject list = el.getAsJsonObject();
+            JsonObject out = new JsonObject();
+            String id = strOf(list, "id");
+            out.addProperty("id", id);
+            out.addProperty("name", strOf(list, "name"));
+            if (list.has("source")) out.add("source", list.get("source"));
+            if (list.has("sourceListId")) out.add("sourceListId", list.get("sourceListId"));
+            JsonArray songs = new JsonArray();
+            if (list.has("list") && list.get("list").isJsonArray()) {
+                for (JsonElement songEl : list.getAsJsonArray("list")) {
+                    if (songEl != null && songEl.isJsonObject()) {
+                        songs.add(convertOfficialSong(songEl.getAsJsonObject()));
+                    }
+                }
+            }
+            out.add("list", songs);
+            converted.add(out);
+            if ("love".equals(id)) love = songs;
+        }
+        if (converted.size() == 0) return false;
+        JsonElement raw = loadPlaylistsRaw();
+        JsonObject obj = raw.isJsonObject() ? raw.getAsJsonObject() : new JsonObject();
+        if (converted.size() == 1 && lists.size() == 1
+                && obj.has("lists") && obj.get("lists").isJsonArray()) {
+            // 单歌单导入：按 id 替换/追加，保留其它歌单与收藏
+            JsonArray existing = obj.getAsJsonArray("lists");
+            String id = strOf(converted.get(0).getAsJsonObject(), "id");
+            JsonArray merged = new JsonArray();
+            boolean replaced = false;
+            for (JsonElement el : existing) {
+                if (el.isJsonObject() && id.equals(strOf(el.getAsJsonObject(), "id"))) {
+                    merged.add(converted.get(0));
+                    replaced = true;
+                } else {
+                    merged.add(el);
+                }
+            }
+            if (!replaced) merged.add(converted.get(0));
+            obj.add("lists", merged);
+        } else {
+            obj.add("lists", converted);
+        }
+        if (love != null) obj.add("favorites", love);
+        boolean ok = write(PLAYLISTS, obj.toString());
+        if (ok && love != null) saveFavorites(love);
+        return ok;
+    }
+
+    /** 官方歌曲（新版 meta 结构 / 旧版扁平结构）转本壳歌曲 JSON。 */
+    private static JsonObject convertOfficialSong(JsonObject song) {
+        JsonObject meta = song.has("meta") && song.get("meta").isJsonObject()
+                ? song.getAsJsonObject("meta") : new JsonObject();
+        JsonObject out = new JsonObject();
+        out.addProperty("name", strOf(song, "name"));
+        out.addProperty("singer", strOf(song, "singer"));
+        out.addProperty("source", strOf(song, "source"));
+        out.addProperty("albumName", firstNonEmpty(strOf(meta, "albumName"), strOf(song, "albumName")));
+        out.addProperty("albumId", firstNonEmpty(strOf(meta, "albumId"), strOf(song, "albumId")));
+        out.addProperty("songmid", firstNonEmpty(strOf(meta, "songId"), strOf(song, "songmid")));
+        out.addProperty("hash", firstNonEmpty(strOf(meta, "hash"), strOf(song, "hash")));
+        out.addProperty("img", firstNonEmpty(strOf(meta, "picUrl"), strOf(song, "img")));
+        out.addProperty("duration", durationOf(song));
+        out.addProperty("types", typesOf(song, meta));
+        return out;
+    }
+
+    private static String typesOf(JsonObject song, JsonObject meta) {
+        JsonElement types = meta.has("qualitys") ? meta.get("qualitys")
+                : song.has("types") ? song.get("types") : null;
+        if (types == null || types.isJsonNull()) return "";
+        if (types.isJsonPrimitive()) return types.getAsString();
+        if (types.isJsonArray()) {
+            StringBuilder sb = new StringBuilder();
+            for (JsonElement el : types.getAsJsonArray()) {
+                String type = el.isJsonObject() ? strOf(el.getAsJsonObject(), "type")
+                        : el.isJsonPrimitive() ? el.getAsString() : "";
+                if (!type.isEmpty()) {
+                    if (sb.length() > 0) sb.append(',');
+                    sb.append(type);
+                }
+            }
+            return sb.toString();
+        }
+        return "";
+    }
+
+    /** 官方 interval 为 "mm:ss" 字符串（旧版亦然），本壳 duration 为秒数。 */
+    private static int durationOf(JsonObject song) {
+        if (song.has("duration") && song.get("duration").isJsonPrimitive()) {
+            try {
+                return song.get("duration").getAsInt();
+            } catch (Exception ignored) {
+            }
+        }
+        String interval = strOf(song, "interval");
+        if (interval.isEmpty()) return 0;
+        try {
+            int seconds = 0;
+            for (String part : interval.split(":")) seconds = seconds * 60 + Integer.parseInt(part.trim());
+            return seconds;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String firstNonEmpty(String a, String b) {
+        return a != null && !a.isEmpty() ? a : b == null ? "" : b;
+    }
+
+    private static String strOf(JsonObject obj, String key) {
+        if (obj == null || !obj.has(key) || obj.get(key).isJsonNull()) return "";
+        JsonElement el = obj.get(key);
+        return el.isJsonPrimitive() ? el.getAsString() : "";
     }
 
     private static JsonObject parseObject(String json) {

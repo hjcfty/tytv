@@ -1,7 +1,14 @@
 package com.cfty.tv.lx;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Color;
+import android.os.Build;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -25,6 +32,11 @@ import java.util.List;
  * 另有官方三个主题开关只提供读写供 UI 用（本类不绘制）：
  * "theme.hideBgDark"（仅暗色主题隐藏背景图）、"theme.dynamicBg"（动态背景）、
  * "theme.fontShadow"（字体阴影，桌面歌词阴影强弱也读它）。
+ *
+ * 沉浸式系统栏：applySystemBars(activity, 页面背景色) 让内容延伸到状态栏/
+ * 导航栏之下、系统栏透明，并按背景明暗自动切深/浅图标（浅底深图标、
+ * 深底浅图标），避免白底白图标看不清；调用方须自己给内容加安全区 padding
+ * （WindowInsets），别让顶栏/底排按钮被系统栏遮住。
  *
  * 用法：LxTheme theme = new LxTheme(context); int c = theme.primaryColor();
  * 选主题 UI 用 LxTheme.all() 列表（每项 theme.primaryColor 可直接画色块），
@@ -383,6 +395,88 @@ public class LxTheme {
 
     public boolean isDark() {
         return current().dark;
+    }
+
+    // ---------- 沉浸式系统栏（背景明暗 -> 图标深浅） ----------
+
+    /** 颜色相对亮度 0~1（忽略 alpha）；>0.6 视为浅色背景。 */
+    public static double luminance(int color) {
+        return (0.299 * red(color) + 0.587 * green(color) + 0.114 * blue(color)) / 255.0;
+    }
+
+    /**
+     * 背景是否浅色（应配深色系统栏图标/深色文字）。
+     * 近乎全透明的颜色没有可判的底色，按浅色处理（调用方应传实际页面底色，
+     * 动态背景/模糊图+深色遮罩时传深色，如 Color.BLACK）。
+     */
+    public static boolean isLightColor(int color) {
+        if (((color >>> 24) & 0xFF) < 128) return true;
+        return luminance(color) > 0.6;
+    }
+
+    /**
+     * 沉浸式系统栏：内容延伸到状态栏/导航栏之下，系统栏背景透明，
+     * 图标颜色随 bgColor 明暗自动深浅——浅背景加 LIGHT_STATUS_BAR |
+     * LIGHT_NAVIGATION_BAR（深图标），深背景去掉（浅图标）。
+     * 只改窗口标志、不动布局：调用方须给内容加安全区 padding
+     * （OnApplyWindowInsetsListener 读 systemWindowInsets），
+     * 顶栏避状态栏、底排按钮避导航栏。
+     * 低版本降级：LIGHT_NAVIGATION_BAR 需 API 26，之前导航栏图标恒为浅色，
+     * 故 API <26 时导航栏不透明、直接用 bgColor 铺底保可读（状态栏仍透明沉浸，
+     * LIGHT_STATUS_BAR 需 API 23，之前状态栏同样改铺 bgColor）。
+     */
+    public static void applySystemBars(Activity activity, int bgColor) {
+        if (activity == null) return;
+        Window window = activity.getWindow();
+        if (window == null) return;
+        boolean light = isLightColor(bgColor);
+        if (Build.VERSION.SDK_INT >= 30) {
+            // API 30+ 正规沉浸式：decor 不再替内容避系统栏，insets 交给调用方 padding
+            try {
+                window.setDecorFitsSystemWindows(false);
+            } catch (Exception ignored) {
+            }
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        window.setStatusBarColor(Build.VERSION.SDK_INT >= 23 ? Color.TRANSPARENT : bgColor);
+        window.setNavigationBarColor(Build.VERSION.SDK_INT >= 26 ? Color.TRANSPARENT : bgColor);
+        if (Build.VERSION.SDK_INT >= 29) {
+            // 关掉系统给透明导航栏自动加的对比度衬底，背景与页面一致
+            try {
+                window.setNavigationBarContrastEnforced(false);
+            } catch (Exception ignored) {
+            }
+        }
+        View decor = window.getDecorView();
+        int visibility = decor.getSystemUiVisibility();
+        visibility |= View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+        visibility &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        if (light) {
+            visibility |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        decor.setSystemUiVisibility(visibility);
+        if (Build.VERSION.SDK_INT >= 30) {
+            // API 30+ 正规通道（systemUiVisibility 已废弃，上面保留作兜底）
+            try {
+                WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    int appearance = light
+                            ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                            : 0;
+                    controller.setSystemBarsAppearance(appearance,
+                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                }
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     // ---------- 颜色工具（官方 RGB_Linear_Shade 复刻） ----------

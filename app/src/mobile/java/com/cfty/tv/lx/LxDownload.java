@@ -4,7 +4,12 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ContentResolver;
 import android.content.SharedPreferences;
+import android.content.UriPermission;
+import android.database.Cursor;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -86,16 +91,38 @@ public class LxDownload {
         public String img = "";
         public String quality = "";
         public String fileName = "";
-        public String path = "";        // 音频文件绝对路径
+        public String path = "";        // 音频文件绝对路径，或 SAF 的 content:// uri
+        public String uri = "";         // SAF 下载时的 content:// uri（与 path 同值，旧索引为空）
         public long size = 0;
         public int duration = 0;
         public long downloadTime = 0;
 
         public File file() {
-            return path == null || path.isEmpty() ? null : new File(path);
+            if (path == null || path.isEmpty() || path.startsWith("content://")) return null;
+            return new File(path);
         }
 
+        private transient Boolean existsCache;
+
         public boolean exists() {
+            if (existsCache != null) return existsCache;
+            boolean result = computeExists();
+            existsCache = result;
+            return result;
+        }
+
+        private boolean computeExists() {
+            String target = uri != null && !uri.isEmpty() ? uri : path;
+            if (target != null && target.startsWith("content://")) {
+                Context context = appContext;
+                if (context == null) return true; // 尚无 Context 可查，先按存在处理
+                try (Cursor cursor = context.getContentResolver().query(Uri.parse(target),
+                        new String[]{OpenableColumns.SIZE}, null, null, null)) {
+                    return cursor != null && cursor.moveToFirst();
+                } catch (Exception e) {
+                    return false;
+                }
+            }
             File f = file();
             return f != null && f.isFile() && f.length() > 0;
         }
@@ -131,6 +158,8 @@ public class LxDownload {
     /** 自定义目录持久化（独立 SharedPreferences，不进 LxStore settings，避免随 WebDAV 同步到别的设备）。 */
     private static final String PREFS_NAME = "lx_download";
     private static final String KEY_CUSTOM_DIR = "custom_dir";
+    /** SAF 选择目录的 tree uri（独立 SharedPreferences，不随 WebDAV 同步）。 */
+    private static final String KEY_SAF_TREE_URI = "saf_tree_uri";
     /** requestAllFilesAccess 在 API&lt;30 走运行时权限时的 requestCode。 */
     public static final int REQUEST_CODE_ALL_FILES = 0x4C58;
     /** 最近一次带 Context 调用缓存的 applicationContext，供无参 hasAllFilesAccess 查 legacy 权限。 */
@@ -170,9 +199,170 @@ public class LxDownload {
         return dir(context).getAbsolutePath();
     }
 
-    /** 生效目录是否为非回退目录（自定义或默认根目录）；false 表示正回退旧 app 目录。 */
+    /** 生效目录是否为非回退目录（SAF/自定义/默认根目录）；false 表示正回退旧 app 目录。 */
     public static boolean isRootDirActive(Context context) {
+        if (isSafActive(context)) return true;
         return !dir(context).getAbsolutePath().equals(legacyDir(context).getAbsolutePath());
+    }
+
+    // ================= SAF 选择目录 =================
+    // 生效顺序：SAF 选择目录 > 自定义路径 > 默认根目录 > 应用目录回退。
+    // dir()/dirPath() 仍返回文件目录（临时文件/索引兜底），SAF 生效时
+    // 下载与备份导出走 writeTextToDownloadDir/doDownload 的 SAF 分支。
+
+    /** 保存 SAF tree uri（调用方须先 takePersistableUriPermission）；传 null/空清除。 */
+    public static void setSafTreeUri(Context context, String uri) {
+        if (context == null) return;
+        cacheContext(context);
+        SharedPreferences.Editor editor = prefs(context).edit();
+        if (uri == null || uri.trim().isEmpty()) editor.remove(KEY_SAF_TREE_URI);
+        else editor.putString(KEY_SAF_TREE_URI, uri.trim());
+        editor.apply();
+    }
+
+    /** 已保存的 SAF tree uri，未设置/格式不对返回 null（不代表权限仍有效）。 */
+    public static Uri safTreeUri(Context context) {
+        if (context == null) return null;
+        cacheContext(context);
+        String value = prefs(context).getString(KEY_SAF_TREE_URI, "");
+        if (value == null || value.isEmpty()) return null;
+        try {
+            Uri uri = Uri.parse(value);
+            return DocumentsContract.isTreeUri(uri) ? uri : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** SAF 目录是否实际生效：已保存且持久化写权限仍在（被系统回收则回退文件目录顺序）。 */
+    public static boolean isSafActive(Context context) {
+        Uri tree = safTreeUri(context);
+        if (tree == null) return false;
+        try {
+            for (UriPermission permission
+                    : context.getContentResolver().getPersistedUriPermissions()) {
+                if (permission.isWritePermission() && tree.equals(permission.getUri())) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /** SAF 目录可读路径（primary 卷转 /sdcard/...，其它卷给相对路径），无 SAF 返回空串。 */
+    public static String safDisplayPath(Context context) {
+        Uri tree = safTreeUri(context);
+        if (tree == null) return "";
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(tree);
+            int colon = docId.indexOf(':');
+            if (colon >= 0) {
+                String volume = docId.substring(0, colon);
+                String rel = docId.substring(colon + 1);
+                if ("primary".equalsIgnoreCase(volume)) {
+                    return rel.isEmpty() ? "/sdcard" : "/sdcard/" + rel;
+                }
+                return rel.isEmpty() ? volume : volume + "/" + rel;
+            }
+            return docId;
+        } catch (Exception e) {
+            return tree.toString();
+        }
+    }
+
+    /** 设置页展示的实际生效目录：SAF 可读路径优先，否则文件目录绝对路径。 */
+    public static String effectiveDirDisplay(Context context) {
+        if (isSafActive(context)) {
+            String display = safDisplayPath(context);
+            return display.isEmpty() ? String.valueOf(safTreeUri(context)) : display;
+        }
+        return dirPath(context);
+    }
+
+    /**
+     * 把文本文件写入实际生效下载目录（备份导出共用）：SAF 生效时在选择目录里
+     * 新建/覆盖同名文档，否则直写文件目录。返回展示用完整路径，失败抛异常由调用方回退。
+     */
+    public static String writeTextToDownloadDir(Context context, String fileName, String text)
+            throws Exception {
+        cacheContext(context);
+        byte[] bytes = (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
+        if (isSafActive(context)) {
+            Uri doc = safCreateOrReplace(context, fileName, "application/json");
+            try (OutputStream out = context.getContentResolver().openOutputStream(doc, "wt")) {
+                if (out == null) throw new Exception("打不开目标文件");
+                out.write(bytes);
+                out.flush();
+            }
+            String display = safDisplayPath(context);
+            return (display.isEmpty() ? doc.toString() : display) + "/" + fileName;
+        }
+        File folder = dir(context);
+        if (!folder.exists()) folder.mkdirs();
+        File target = new File(folder, fileName);
+        try (OutputStream out = new FileOutputStream(target)) {
+            out.write(bytes);
+            out.flush();
+        }
+        return target.getAbsolutePath();
+    }
+
+    /** SAF 目录下按显示名找子文档 uri，没有返回 null。 */
+    private static Uri safFindChild(Context context, String name) {
+        Uri tree = safTreeUri(context);
+        if (tree == null) return null;
+        try {
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                    tree, DocumentsContract.getTreeDocumentId(tree));
+            try (Cursor cursor = context.getContentResolver().query(children,
+                    new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                    null, null, null)) {
+                if (cursor == null) return null;
+                while (cursor.moveToNext()) {
+                    if (name.equals(cursor.getString(1))) {
+                        return DocumentsContract.buildDocumentUriUsingTree(
+                                tree, cursor.getString(0));
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** SAF 目录下新建文档（同名已存在则复用，调用方以 "wt" 覆盖写）。 */
+    private static Uri safCreateOrReplace(Context context, String name, String mime)
+            throws Exception {
+        Uri existing = safFindChild(context, name);
+        if (existing != null) return existing;
+        Uri tree = safTreeUri(context);
+        Uri parent = DocumentsContract.buildDocumentUriUsingTree(
+                tree, DocumentsContract.getTreeDocumentId(tree));
+        Uri created = DocumentsContract.createDocument(
+                context.getContentResolver(), parent, mime, name);
+        if (created == null) throw new Exception("在选择目录创建文件失败");
+        return created;
+    }
+
+    private static String mimeOfExt(String ext) {
+        if (".flac".equals(ext)) return "audio/flac";
+        if (".m4a".equals(ext)) return "audio/mp4";
+        if (".aac".equals(ext)) return "audio/aac";
+        if (".ogg".equals(ext)) return "audio/ogg";
+        if (".wav".equals(ext)) return "audio/wav";
+        return "audio/mpeg";
+    }
+
+    private static String safDisplayName(Context context, Uri doc, String fallback) {
+        try (Cursor cursor = context.getContentResolver().query(doc,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) return name;
+            }
+        } catch (Exception ignored) {
+        }
+        return fallback;
     }
 
     /**
@@ -402,8 +592,21 @@ public class LxDownload {
             for (Item item : items) {
                 if (id.equals(item.id)) {
                     removed = true;
-                    File f = item.file();
-                    if (f != null && f.exists()) f.delete();
+                    String target = item.uri != null && !item.uri.isEmpty() ? item.uri : item.path;
+                    if (target != null && target.startsWith("content://")) {
+                        try {
+                            DocumentsContract.deleteDocument(
+                                    context.getContentResolver(), Uri.parse(target));
+                        } catch (Exception e) {
+                            try {
+                                context.getContentResolver().delete(Uri.parse(target), null, null);
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    } else {
+                        File f = item.file();
+                        if (f != null && f.exists()) f.delete();
+                    }
                 } else {
                     next.add(item);
                 }
@@ -519,7 +722,9 @@ public class LxDownload {
 
     private static void doDownload(Context context, LxSong song, String quality, String key,
                                    String url, Callback callback) {
-        File dir = dir(context);
+        // SAF 生效时先落应用目录临时文件，下载完再拷贝进选择目录（断点/失败不留残文件）
+        final boolean saf = isSafActive(context);
+        File dir = saf ? legacyDir(context) : dir(context);
         File part = null;
         try {
             Map<String, String> headers = new HashMap<>();
@@ -533,7 +738,8 @@ public class LxDownload {
                 ResponseBody body = resp.body();
                 long total = body.contentLength();
                 String ext = extensionOf(url, body.contentType() == null ? "" : body.contentType().toString(), quality);
-                String fileName = uniqueFileName(dir, song, quality, ext);
+                String fileName = saf ? uniqueSafFileName(context, song, quality, ext)
+                        : uniqueFileName(dir, song, quality, ext);
                 part = new File(dir, fileName + ".part");
                 long downloaded = 0;
                 int lastPercent = -2;
@@ -560,6 +766,25 @@ public class LxDownload {
                 File target = new File(dir, fileName);
                 if (!part.renameTo(target)) throw new Exception("下载失败（保存文件失败）");
                 part = null;
+                String savedPath = target.getAbsolutePath();
+                String savedUri = "";
+                long savedSize = target.length();
+                if (saf) {
+                    // 拷贝进 SAF 选择目录，索引 path/uri 记 content uri 供本地播放
+                    Uri doc = safCreateOrReplace(context, fileName, mimeOfExt(ext));
+                    try (InputStream in = new FileInputStream(target);
+                         OutputStream out = context.getContentResolver().openOutputStream(doc, "wt")) {
+                        if (out == null) throw new Exception("下载失败（写入选择目录失败）");
+                        byte[] buffer = new byte[64 * 1024];
+                        int n;
+                        while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+                        out.flush();
+                    }
+                    fileName = safDisplayName(context, doc, fileName);
+                    savedUri = doc.toString();
+                    savedPath = savedUri;
+                    target.delete();
+                }
                 Item item = new Item();
                 item.id = key;
                 item.name = safe(song.name);
@@ -571,8 +796,9 @@ public class LxDownload {
                 item.img = safe(song.img);
                 item.quality = quality;
                 item.fileName = fileName;
-                item.path = target.getAbsolutePath();
-                item.size = target.length();
+                item.path = savedPath;
+                item.uri = savedUri;
+                item.size = savedSize;
                 item.duration = song.duration;
                 item.downloadTime = System.currentTimeMillis();
                 synchronized (INDEX_LOCK) {
@@ -637,8 +863,11 @@ public class LxDownload {
         List<File> dirs = knownDirs(context);
         Map<String, Item> byId = new LinkedHashMap<>();
         List<Item> noId = new ArrayList<>();
-        for (File dir : dirs) {
-            for (Item item : parseIndexFile(new File(dir, INDEX_NAME), dirs)) {
+        List<List<Item>> sources = new ArrayList<>();
+        for (File dir : dirs) sources.add(parseIndexFile(new File(dir, INDEX_NAME), dirs));
+        if (isSafActive(context)) sources.add(parseSafIndex(context, dirs));
+        for (List<Item> source : sources) {
+            for (Item item : source) {
                 if (item.id == null || item.id.isEmpty()) {
                     noId.add(item);
                     continue;
@@ -656,6 +885,8 @@ public class LxDownload {
         Collections.sort(items, (a, b) -> Long.compare(b.downloadTime, a.downloadTime));
         File effectiveIndex = new File(dirs.get(0), INDEX_NAME);
         if (!items.isEmpty() && !effectiveIndex.isFile()) writeIndexTo(dirs.get(0), items);
+        if (!items.isEmpty() && isSafActive(context)
+                && safFindChild(context, INDEX_NAME) == null) writeSafIndex(context, items);
         return items;
     }
 
@@ -671,7 +902,32 @@ public class LxDownload {
                 if (n < 0) break;
                 off += n;
             }
-            JsonElement el = JsonParser.parseString(new String(buf, 0, off, StandardCharsets.UTF_8));
+            return parseIndexJson(new String(buf, 0, off, StandardCharsets.UTF_8), dirs);
+        } catch (Exception ignored) {
+            return items;
+        }
+    }
+
+    /** 解析 SAF 目录里的 downloads.json（没有/读不到返回空表）。 */
+    private static List<Item> parseSafIndex(Context context, List<File> dirs) {
+        Uri doc = safFindChild(context, INDEX_NAME);
+        if (doc == null) return new ArrayList<>();
+        try (InputStream in = context.getContentResolver().openInputStream(doc)) {
+            if (in == null) return new ArrayList<>();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int n;
+            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+            return parseIndexJson(new String(out.toByteArray(), StandardCharsets.UTF_8), dirs);
+        } catch (Exception ignored) {
+            return new ArrayList<>();
+        }
+    }
+
+    private static List<Item> parseIndexJson(String json, List<File> dirs) {
+        List<Item> items = new ArrayList<>();
+        try {
+            JsonElement el = JsonParser.parseString(json);
             if (el == null || !el.isJsonArray()) return items;
             for (JsonElement itemEl : el.getAsJsonArray()) {
                 if (itemEl == null || !itemEl.isJsonObject()) continue;
@@ -688,12 +944,16 @@ public class LxDownload {
                 item.quality = str(o, "quality");
                 item.fileName = str(o, "fileName");
                 item.path = str(o, "path");
-                // 路径失效（换机/目录变化）时按文件名在各已知目录重定位
-                if (!item.exists() && !item.fileName.isEmpty()) {
+                item.uri = str(o, "uri");
+                if (item.uri.isEmpty() && item.path.startsWith("content://")) item.uri = item.path;
+                // 路径失效（换机/目录变化）时按文件名在各已知目录重定位（SAF 条目不重定位）
+                if (!item.exists() && !item.fileName.isEmpty()
+                        && !item.path.startsWith("content://")) {
                     for (File dir : dirs) {
                         File relocated = new File(dir, item.fileName);
                         if (relocated.isFile()) {
                             item.path = relocated.getAbsolutePath();
+                            item.existsCache = null; // 路径已重定位，作废 exists 缓存
                             break;
                         }
                     }
@@ -718,9 +978,23 @@ public class LxDownload {
         for (int i = 1; i < dirs.size(); i++) {
             if (new File(dirs.get(i), INDEX_NAME).isFile()) writeIndexTo(dirs.get(i), items);
         }
+        if (isSafActive(context)) writeSafIndex(context, items);
     }
 
-    private static void writeIndexTo(File dir, List<Item> items) {
+    /** 索引同步写进 SAF 选择目录的 downloads.json（失败静默，文件目录索引仍是兜底）。 */
+    private static void writeSafIndex(Context context, List<Item> items) {
+        try {
+            Uri doc = safCreateOrReplace(context, INDEX_NAME, "application/json");
+            try (OutputStream out = context.getContentResolver().openOutputStream(doc, "wt")) {
+                if (out == null) return;
+                out.write(indexJson(items).getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String indexJson(List<Item> items) {
         JsonArray arr = new JsonArray();
         for (Item item : items) {
             JsonObject o = new JsonObject();
@@ -735,23 +1009,29 @@ public class LxDownload {
             o.addProperty("quality", item.quality);
             o.addProperty("fileName", item.fileName);
             o.addProperty("path", item.path);
+            o.addProperty("uri", item.uri == null ? "" : item.uri);
             o.addProperty("size", item.size);
             o.addProperty("duration", item.duration);
             o.addProperty("downloadTime", item.downloadTime);
             arr.add(o);
         }
+        return arr.toString();
+    }
+
+    private static void writeIndexTo(File dir, List<Item> items) {
+        String json = indexJson(items);
         if (!dir.exists()) dir.mkdirs();
         File index = new File(dir, INDEX_NAME);
         File tmp = new File(dir, INDEX_NAME + ".tmp");
         try (OutputStream out = new FileOutputStream(tmp)) {
-            out.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+            out.write(json.getBytes(StandardCharsets.UTF_8));
             out.flush();
         } catch (Exception e) {
             return;
         }
         if (!tmp.renameTo(index)) {
             try (OutputStream out = new FileOutputStream(index)) {
-                out.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+                out.write(json.getBytes(StandardCharsets.UTF_8));
             } catch (Exception ignored) {
             }
             tmp.delete();
@@ -765,6 +1045,19 @@ public class LxDownload {
         String name = base + " [" + quality + "]" + ext;
         int suffix = 1;
         while (new File(dir, name).exists() || new File(dir, name + ".part").exists()) {
+            suffix++;
+            name = base + " [" + quality + "] (" + suffix + ")" + ext;
+        }
+        return name;
+    }
+
+    private static String uniqueSafFileName(Context context, LxSong song, String quality, String ext) {
+        String base = sanitize(safe(song.singer).isEmpty()
+                ? safe(song.name) : song.singer + " - " + song.name);
+        if (base.isEmpty()) base = "lx_song";
+        String name = base + " [" + quality + "]" + ext;
+        int suffix = 1;
+        while (safFindChild(context, name) != null) {
             suffix++;
             name = base + " [" + quality + "] (" + suffix + ")" + ext;
         }

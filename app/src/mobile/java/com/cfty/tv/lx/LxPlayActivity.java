@@ -1,5 +1,7 @@
 package com.cfty.tv.lx;
 
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
@@ -8,6 +10,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -15,8 +18,10 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -32,6 +37,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.LinearInterpolator;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.BaseAdapter;
@@ -49,6 +55,9 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.engine.bitmap_recycle.BitmapPool;
+import com.bumptech.glide.load.resource.bitmap.BitmapTransformation;
+import com.bumptech.glide.load.resource.bitmap.CircleCrop;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
 import com.google.gson.JsonArray;
@@ -56,6 +65,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -72,9 +83,18 @@ import java.util.regex.Pattern;
  * 中部 PagerView 两页左右滑：封面页 Pic / 歌词页 Lyric；
  * 底部 Player：进度条 + 当前时间/状态/总时长、上一首/播放暂停/下一首、
  * MoreBtn 四键（桌面歌词 / 添加到歌单 / 播放模式 / 评论）。
- * 官方播放页没有「⋯ 菜单」，也没有收藏/下载/分享/音质/不喜欢/歌曲信息入口
+ * 官方播放页没有「⋯ 菜单」，也没有收藏/下载/分享/音质/歌曲信息入口
  * （下载官方在列表菜单里还是注释掉的）；这些本壳已有能力收进顶栏 ⋯ 的底部
- * 弹出菜单，不占官方布局。菜单与设置弹层均为底部弹出列表（图标+文字+右侧值）。
+ * 弹出菜单，不占官方布局（不喜欢已按老楚要求移出播放页菜单，底层逻辑保留
+ * 在列表长按菜单/LxPlayer 里）。菜单与设置弹层均为底部弹出列表。
+ *
+ * changes11 B 路（老楚改进）：沉浸式全屏（内容延伸到状态栏/导航栏下，
+ * 系统栏透明且图标随背景明暗自动深浅，内容加 insets 安全区 padding）；
+ * 黑胶唱片封面（旋转唱片+中心封面圆图+唱针，播放转/暂停停）与黑胶风
+ * 三键；当前播放列表移入播放页（顶栏图标+⋯菜单，底部弹层，当前行高亮、
+ * 点选切歌、定位按钮滚到当前行）；动态背景（theme.dynamicBg）开时封面
+ * 模糊+深色遮罩铺底并切浅色文字/图标，字体阴影（theme.fontShadow）开时
+ * 标题/歌词加 shadowLayer，均在 onResume 现读 store 即时渲染。
  *
  * 设置生效（settings.json 现读）：common.allowProgressBarSeek、
  * player.isShowLyricTranslation / isShowLyricRoma / isS2t（歌词三路，见下）、
@@ -93,8 +113,40 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private LxPlayer player;
     private LxStore store;
+    private LxTheme lxTheme;
     private LxTheme.Theme theme;
     private LxPlayer.Listener playerListener;
+
+    // 沉浸式/动态背景/字体阴影（onResume 现读 store 刷新，见 refreshAppearance）
+    private FrameLayout rootFrame;
+    private LinearLayout contentRoot;
+    private ImageView dynamicBgView;
+    private View dynamicBgScrim;
+    private boolean dynamicBgOn = false;
+    private boolean fontShadowOn = false;
+    /** 页面实际底色是否深色（动态背景遮罩或深色主题）：决定文字/图标/系统栏图标深浅。 */
+    private boolean pageDark = false;
+    private String lastCoverUrl = "";
+    private IconView backIcon;
+    private IconView queueIcon;
+    private IconView sliderIcon;
+    private IconView moreIcon;
+    private IconView addIcon;
+    private IconView commentIcon;
+
+    // 黑胶唱片
+    private FrameLayout vinylDisc;
+    private View tonearmView;
+    private ObjectAnimator vinylAnimator;
+    private ObjectAnimator tonearmAnimator;
+    private Boolean tonearmPlaying = null;
+    private boolean resumed = false;
+
+    // 当前播放列表弹层（打开时非空，dismiss 时清）
+    private ListView queueListView;
+    private QueueAdapter queueAdapter;
+    private TextView queueTitleView;
+    private String lastQueueSig = "";
 
     private ImageView cover;
     private TextView nameView;
@@ -168,13 +220,16 @@ public class LxPlayActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         store = new LxStore(this);
         player = LxPlayer.get(this);
-        theme = new LxTheme(this).current();
-        // 官方 StatusBar 随主题背景；浅色主题用深色状态栏图标
-        getWindow().setStatusBarColor(theme.mainBackgroundColor());
-        if (!theme.dark) {
-            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        }
+        lxTheme = new LxTheme(this);
+        theme = lxTheme.current();
+        dynamicBgOn = lxTheme.isDynamicBg();
+        fontShadowOn = lxTheme.isFontShadow();
+        pageDark = computePageDark();
+        // 沉浸式：内容延伸到状态栏/导航栏下，系统栏透明、图标随背景明暗深浅
+        // （浅底深图标/深底浅图标，治白底白导航键看不清）；安全区 padding 见 buildUi。
+        LxTheme.applySystemBars(this, pageBgColor());
         setContentView(buildUi());
+        if (rootFrame != null) rootFrame.requestApplyInsets();
         playerListener = new LxPlayer.Listener() {
             @Override
             public void onSongChanged(LxSong song, int index) {
@@ -197,11 +252,15 @@ public class LxPlayActivity extends AppCompatActivity {
         };
         player.setListener(playerListener);
         showSong(player.currentSong());
+        updatePlayButton(player.isPlaying());
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
+        // 主题/动态背景/字体阴影可能在设置页改过：现读 store 即时重渲染
+        refreshAppearance();
         applyProgressSeekSetting();
         // 设置页改了翻译/罗马音/繁体开关回来：用缓存歌词本地重渲染
         if (lastLyric != null && !lyricSettingSignature().equals(lyricSettingSig)) {
@@ -212,19 +271,43 @@ public class LxPlayActivity extends AppCompatActivity {
         refreshDesktopIcon();
         refreshTimerIcon();
         if (currentSong != null) favoriteState = LxActivity.isFavorite(store, currentSong);
+        syncVinylAnimation(player != null && player.isPlaying());
         handler.post(ticker);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
         handler.removeCallbacks(ticker);
+        // 页面不可见时停转省电（音乐继续播）；onResume 按播放状态恢复
+        if (vinylAnimator != null && vinylAnimator.isStarted()
+                && vinylAnimator.isRunning() && !vinylAnimator.isPaused()) {
+            vinylAnimator.pause();
+        }
     }
 
     @Override
     protected void onDestroy() {
         handler.removeCallbacks(ticker);
         handler.removeCallbacks(resumeLyricScroll);
+        if (vinylAnimator != null) {
+            vinylAnimator.cancel();
+            vinylAnimator = null;
+        }
+        if (tonearmAnimator != null) {
+            tonearmAnimator.cancel();
+            tonearmAnimator = null;
+        }
+        queueListView = null;
+        queueAdapter = null;
+        queueTitleView = null;
+        lastQueueSig = "";
+        try {
+            if (cover != null) Glide.with(getApplicationContext()).clear(cover);
+            if (dynamicBgView != null) Glide.with(getApplicationContext()).clear(dynamicBgView);
+        } catch (Exception ignored) {
+        }
         if (commentDialog != null) {
             commentDialog.dismiss();
             commentDialog = null;
@@ -246,16 +329,154 @@ public class LxPlayActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ UI（官方 Vertical 布局）
 
-    private View buildUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(theme.mainBackgroundColor());
+    /** 页面实际底色：动态背景开时是模糊封面+深色遮罩，按深色判系统栏图标。 */
+    private int pageBgColor() {
+        return dynamicBgOn ? Color.rgb(18, 18, 18) : theme.mainBackgroundColor();
+    }
 
-        root.addView(buildHeader());
-        root.addView(buildPager(), new LinearLayout.LayoutParams(
+    private boolean computePageDark() {
+        return dynamicBgOn || !LxTheme.isLightColor(theme.mainBackgroundColor());
+    }
+
+    /** 页面主文字/图标色：深底白字，浅底主题字色。 */
+    private int fgMain() {
+        return pageDark ? Color.WHITE : theme.fontColor;
+    }
+
+    /** 页面次要文字/图标色。 */
+    private int fgSub() {
+        return pageDark ? 0xCCFFFFFF : theme.secondaryFontColor();
+    }
+
+    private int dividerColor() {
+        return pageDark ? 0x66FFFFFF : LxActivity.DIVIDER;
+    }
+
+    /** 字体阴影开关（theme.fontShadow）：开加 shadowLayer，关清掉。 */
+    private void applyFontShadow(TextView view) {
+        if (view == null) return;
+        if (fontShadowOn) {
+            float density = getResources().getDisplayMetrics().density;
+            view.setShadowLayer(3f * density, 0, density,
+                    pageDark ? 0xB3000000 : 0x66000000);
+        } else {
+            view.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
+        }
+    }
+
+    private int systemBarHeight(String name) {
+        int id = getResources().getIdentifier(name, "dimen", "android");
+        return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+    }
+
+    /**
+     * 沉浸式根布局：动态背景图+深色遮罩全屏铺底（延伸到系统栏下），
+     * 内容层按 WindowInsets 加安全区 padding（顶避状态栏、底避导航栏、
+     * 左右避刘海），系统栏透明且图标深浅由 applySystemBars 按底色定。
+     */
+    private View buildUi() {
+        rootFrame = new FrameLayout(this);
+        rootFrame.setFitsSystemWindows(false);
+        rootFrame.setBackgroundColor(pageBgColor());
+
+        dynamicBgView = new ImageView(this);
+        dynamicBgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        dynamicBgView.setVisibility(dynamicBgOn ? View.VISIBLE : View.GONE);
+        rootFrame.addView(dynamicBgView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        GradientDrawable scrim = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x99000000, 0x66000000, 0xB3000000});
+        dynamicBgScrim = new View(this);
+        dynamicBgScrim.setBackground(scrim);
+        dynamicBgScrim.setVisibility(dynamicBgOn ? View.VISIBLE : View.GONE);
+        rootFrame.addView(dynamicBgScrim, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        contentRoot = new LinearLayout(this);
+        contentRoot.setOrientation(LinearLayout.VERTICAL);
+        // insets 到达前的初始安全区（到达后以 insets 为准，手势导航会自动收小）
+        contentRoot.setPadding(0, systemBarHeight("status_bar_height"), 0,
+                systemBarHeight("navigation_bar_height"));
+        contentRoot.addView(buildHeader());
+        contentRoot.addView(buildPager(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        root.addView(buildPlayer());
-        return root;
+        contentRoot.addView(buildPlayer());
+        rootFrame.addView(contentRoot, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        rootFrame.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (contentRoot != null) {
+                contentRoot.setPadding(insets.getSystemWindowInsetLeft(),
+                        insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),
+                        insets.getSystemWindowInsetBottom());
+            }
+            return insets;
+        });
+        return rootFrame;
+    }
+
+    /**
+     * onResume 现读主题/动态背景/字体阴影并即时重渲染：底色、系统栏图标深浅、
+     * 文字/图标颜色、动态背景图显隐、字体阴影、歌词行色。
+     */
+    private void refreshAppearance() {
+        if (store == null) return;
+        lxTheme = new LxTheme(this);
+        theme = lxTheme.current();
+        dynamicBgOn = lxTheme.isDynamicBg();
+        fontShadowOn = lxTheme.isFontShadow();
+        pageDark = computePageDark();
+        if (rootFrame != null) rootFrame.setBackgroundColor(pageBgColor());
+        if (dynamicBgView != null) {
+            dynamicBgView.setVisibility(dynamicBgOn ? View.VISIBLE : View.GONE);
+        }
+        if (dynamicBgScrim != null) {
+            dynamicBgScrim.setVisibility(dynamicBgOn ? View.VISIBLE : View.GONE);
+        }
+        if (dynamicBgOn) loadDynamicBg(lastCoverUrl);
+        LxTheme.applySystemBars(this, pageBgColor());
+        if (nameView != null) {
+            nameView.setTextColor(fgMain());
+            applyFontShadow(nameView);
+        }
+        if (singerView != null) {
+            singerView.setTextColor(fgSub());
+            applyFontShadow(singerView);
+        }
+        if (backIcon != null) backIcon.setIconColor(fgMain());
+        if (queueIcon != null) queueIcon.setIconColor(fgMain());
+        if (sliderIcon != null) sliderIcon.setIconColor(fgMain());
+        if (moreIcon != null) moreIcon.setIconColor(fgMain());
+        if (addIcon != null) addIcon.setIconColor(fgSub());
+        if (commentIcon != null) commentIcon.setIconColor(fgSub());
+        if (modeIcon != null) modeIcon.setIconColor(fgSub());
+        refreshTimerIcon();
+        refreshDesktopIcon();
+        if (positionView != null) {
+            positionView.setTextColor(fgSub());
+            applyFontShadow(positionView);
+        }
+        if (durationView != null) {
+            durationView.setTextColor(fgSub());
+            applyFontShadow(durationView);
+        }
+        if (statusView != null) {
+            statusView.setTextColor(fgSub());
+            applyFontShadow(statusView);
+        }
+        if (seekBar != null) {
+            seekBar.setProgressTintList(ColorStateList.valueOf(theme.primaryColor));
+            seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(
+                    pageDark ? 0x66FFFFFF : theme.primaryColorWithAlpha(64)));
+        }
+        if (dotCover != null && dotLyric != null) {
+            dotCover.setBackground(rounded(lyricPage ? dividerColor() : theme.primaryColor, dp(3)));
+            dotLyric.setBackground(rounded(lyricPage ? theme.primaryColor : dividerColor(), dp(3)));
+        }
+        if (lyricAdapter != null) lyricAdapter.notifyDataSetChanged();
+        refreshQueueSheet();
     }
 
     /** 官方 Header：高 42、按钮宽 42、图标 18；此处 48/44/20 保触控，结构一致。 */
@@ -264,8 +485,8 @@ public class LxPlayActivity extends AppCompatActivity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), 0, dp(4), 0);
-        bar.addView(iconButton("back", LxActivity.TEXT_MAIN, 20, "返回", v -> finish()),
-                new LinearLayout.LayoutParams(dp(44), dp(48)));
+        backIcon = iconButton("back", fgMain(), 20, "返回", v -> finish());
+        bar.addView(backIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
 
         LinearLayout title = new LinearLayout(this);
         title.setOrientation(LinearLayout.VERTICAL);
@@ -274,47 +495,100 @@ public class LxPlayActivity extends AppCompatActivity {
         nameView = new TextView(this);
         nameView.setTextSize(16);
         nameView.setTypeface(Typeface.DEFAULT_BOLD);
-        nameView.setTextColor(LxActivity.TEXT_MAIN);
+        nameView.setTextColor(fgMain());
+        applyFontShadow(nameView);
         nameView.setSingleLine(true);
         nameView.setEllipsize(TextUtils.TruncateAt.END);
         title.addView(nameView);
         singerView = new TextView(this);
         singerView.setTextSize(12);
-        singerView.setTextColor(LxActivity.TEXT_SUB);
+        singerView.setTextColor(fgSub());
+        applyFontShadow(singerView);
         singerView.setSingleLine(true);
         singerView.setEllipsize(TextUtils.TruncateAt.END);
         title.addView(singerView);
         bar.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
 
-        // 官方：TimeoutExitBtn + slider(SettingPopup)；⋯ 为本壳扩展菜单入口
-        timerIcon = iconButton("timer", LxActivity.TEXT_MAIN, 20, "定时关闭", v -> showTimerSheet());
+        // 官方：TimeoutExitBtn + slider(SettingPopup)；播放列表/⋯ 为本壳扩展入口
+        timerIcon = iconButton("timer", fgMain(), 20, "定时关闭", v -> showTimerSheet());
         bar.addView(timerIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
-        bar.addView(iconButton("slider", LxActivity.TEXT_MAIN, 20, "播放页设置", v -> showSettingSheet()),
-                new LinearLayout.LayoutParams(dp(44), dp(48)));
-        bar.addView(iconButton("more", LxActivity.TEXT_MAIN, 20, "更多", v -> showMoreSheet()),
-                new LinearLayout.LayoutParams(dp(44), dp(48)));
+        sliderIcon = iconButton("slider", fgMain(), 20, "播放页设置", v -> showSettingSheet());
+        bar.addView(sliderIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        queueIcon = iconButton("queue", fgMain(), 20, "播放列表", v -> showQueueSheet());
+        bar.addView(queueIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        moreIcon = iconButton("more", fgMain(), 20, "更多", v -> showMoreSheet());
+        bar.addView(moreIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
         return bar;
     }
 
     /** 官方 PagerView：封面页 / 歌词页左右滑；歌词页常亮（官方 screenkeepAwake）。 */
     private View buildPager() {
         pager = new FrameLayout(this);
-        // 封面页：封面居中，尺寸 min(屏宽*0.8, 可用高*0.5)，圆角 4，elevation 3（官方 Pic）
+        // 封面页：天扬黑胶唱片风——黑色唱片（纹理圆环+光泽）+中心封面圆图+中心孔，
+        // 播放时整盘旋转、唱针落下，暂停停转、唱针抬起；点唱片切歌词页（见下方）。
         coverPage = new FrameLayout(this);
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        int coverSize = Math.min((int) (screenW * 0.8f), (int) (screenH * 0.42f));
-        FrameLayout coverWrap = new FrameLayout(this);
-        coverWrap.setBackground(rounded(LxActivity.CHIP_BG, dp(4)));
-        coverWrap.setElevation(dp(6));
-        coverWrap.setClipToOutline(true);
+        int coverSize = Math.min((int) (screenW * 0.86f), (int) (screenH * 0.44f));
+        FrameLayout vinylWrap = new FrameLayout(this);
+        // 盘下投影
+        View vinylShadow = new View(this);
+        GradientDrawable shadowBg = new GradientDrawable();
+        shadowBg.setShape(GradientDrawable.OVAL);
+        shadowBg.setColor(0x40000000);
+        vinylShadow.setBackground(shadowBg);
+        vinylShadow.setTranslationY(dp(10));
+        vinylShadow.setScaleX(0.97f);
+        vinylShadow.setScaleY(0.97f);
+        FrameLayout.LayoutParams shadowLp = new FrameLayout.LayoutParams(coverSize, coverSize);
+        shadowLp.gravity = Gravity.CENTER;
+        vinylWrap.addView(vinylShadow, shadowLp);
+        // 旋转层：唱片盘面 + 中心封面圆图 + 中心孔（一起转）
+        vinylDisc = new FrameLayout(this);
+        vinylDisc.addView(new VinylDiscView(this), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        int labelSize = (int) (coverSize * 0.60f);
+        View labelRing = new View(this);
+        GradientDrawable ringBg = new GradientDrawable();
+        ringBg.setShape(GradientDrawable.OVAL);
+        ringBg.setColor(Color.TRANSPARENT);
+        ringBg.setStroke(Math.max(2, dp(2)), theme.primaryColorWithAlpha(200));
+        labelRing.setBackground(ringBg);
+        FrameLayout.LayoutParams ringLp = new FrameLayout.LayoutParams(labelSize, labelSize);
+        ringLp.gravity = Gravity.CENTER;
+        vinylDisc.addView(labelRing, ringLp);
         cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        coverWrap.addView(cover, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        int coverImgSize = (int) (coverSize * 0.56f);
+        FrameLayout.LayoutParams coverImgLp = new FrameLayout.LayoutParams(coverImgSize, coverImgSize);
+        coverImgLp.gravity = Gravity.CENTER;
+        vinylDisc.addView(cover, coverImgLp);
+        View centerHole = new View(this);
+        GradientDrawable holeBg = new GradientDrawable();
+        holeBg.setShape(GradientDrawable.OVAL);
+        holeBg.setColor(Color.rgb(24, 24, 24));
+        holeBg.setStroke(Math.max(2, dp(2)), Color.rgb(225, 225, 225));
+        centerHole.setBackground(holeBg);
+        FrameLayout.LayoutParams holeLp = new FrameLayout.LayoutParams(dp(16), dp(16));
+        holeLp.gravity = Gravity.CENTER;
+        vinylDisc.addView(centerHole, holeLp);
+        FrameLayout.LayoutParams discLp = new FrameLayout.LayoutParams(coverSize, coverSize);
+        discLp.gravity = Gravity.CENTER;
+        vinylWrap.addView(vinylDisc, discLp);
+        // 光泽层不随盘转（光源固定），唱针层在右上
+        FrameLayout.LayoutParams glossLp = new FrameLayout.LayoutParams(coverSize, coverSize);
+        glossLp.gravity = Gravity.CENTER;
+        vinylWrap.addView(new VinylGlossView(this), glossLp);
+        int tonearmSize = (int) (coverSize * 0.42f);
+        tonearmView = new TonearmView(this);
+        tonearmView.setRotation(-24f);
+        FrameLayout.LayoutParams tonearmLp = new FrameLayout.LayoutParams(tonearmSize, tonearmSize);
+        tonearmLp.gravity = Gravity.TOP | Gravity.END;
+        tonearmLp.rightMargin = (int) (coverSize * 0.01f);
+        vinylWrap.addView(tonearmView, tonearmLp);
         FrameLayout.LayoutParams coverLp = new FrameLayout.LayoutParams(coverSize, coverSize);
         coverLp.gravity = Gravity.CENTER;
-        ((FrameLayout) coverPage).addView(coverWrap, coverLp);
+        ((FrameLayout) coverPage).addView(vinylWrap, coverLp);
         pager.addView(coverPage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -398,7 +672,7 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private View dotView(boolean active) {
         View dot = new View(this);
-        dot.setBackground(rounded(active ? LxActivity.PRIMARY : LxActivity.DIVIDER, dp(3)));
+        dot.setBackground(rounded(active ? theme.primaryColor : dividerColor(), dp(3)));
         dot.setLayoutParams(new LinearLayout.LayoutParams(dp(6), dp(6)));
         return dot;
     }
@@ -408,8 +682,8 @@ public class LxPlayActivity extends AppCompatActivity {
         lyricPage = showLyric;
         coverPage.setVisibility(showLyric ? View.GONE : View.VISIBLE);
         lyricList.setVisibility(showLyric ? View.VISIBLE : View.GONE);
-        dotCover.setBackground(rounded(showLyric ? LxActivity.DIVIDER : LxActivity.PRIMARY, dp(3)));
-        dotLyric.setBackground(rounded(showLyric ? LxActivity.PRIMARY : LxActivity.DIVIDER, dp(3)));
+        dotCover.setBackground(rounded(showLyric ? dividerColor() : theme.primaryColor, dp(3)));
+        dotLyric.setBackground(rounded(showLyric ? theme.primaryColor : dividerColor(), dp(3)));
         // 官方：歌词页 screenkeepAwake，封面页解除
         if (showLyric) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -428,12 +702,12 @@ public class LxPlayActivity extends AppCompatActivity {
         seekBar = new SeekBar(this);
         seekBar.setMax(1000);
         seekBar.setPadding(dp(2), dp(10), dp(2), dp(6));
-        seekBar.setProgressTintList(ColorStateList.valueOf(LxActivity.PRIMARY));
+        seekBar.setProgressTintList(ColorStateList.valueOf(theme.primaryColor));
         seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(
-                theme.primaryColorWithAlpha(64)));
+                pageDark ? 0x66FFFFFF : theme.primaryColorWithAlpha(64)));
         GradientDrawable thumb = new GradientDrawable();
         thumb.setShape(GradientDrawable.OVAL);
-        thumb.setColor(LxActivity.PRIMARY);
+        thumb.setColor(theme.primaryColor);
         thumb.setSize(dp(14), dp(14));
         seekBar.setThumb(thumb);
         seekBar.setSplitTrack(false);
@@ -470,7 +744,8 @@ public class LxPlayActivity extends AppCompatActivity {
         info.addView(positionView);
         statusView = new TextView(this);
         statusView.setTextSize(13);
-        statusView.setTextColor(LxActivity.TEXT_SUB);
+        statusView.setTextColor(fgSub());
+        applyFontShadow(statusView);
         statusView.setGravity(Gravity.CENTER);
         statusView.setSingleLine(true);
         statusView.setEllipsize(TextUtils.TruncateAt.END);
@@ -480,20 +755,20 @@ public class LxPlayActivity extends AppCompatActivity {
         info.addView(durationView);
         playerBox.addView(info);
 
-        // 控制键：官方三键等大、无底圆、图标为键宽 0.7、space-evenly、paddingV 22
+        // 控制键：黑胶风三键——圆形深色底+白色图标，播放键更大居中
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setGravity(Gravity.CENTER_VERTICAL);
-        controls.setPadding(dp(14), dp(14), dp(14), dp(14));
-        IconView prev = iconButton("prev", LxActivity.TEXT_MAIN, 38, "上一首", v -> {
+        controls.setGravity(Gravity.CENTER);
+        controls.setPadding(dp(14), dp(10), dp(14), dp(10));
+        IconView prev = iconButton("prev", Color.WHITE, 26, "上一首", v -> {
             try {
                 player.prev();
             } catch (Exception e) {
                 toast("上一首失败");
             }
         });
-        controls.addView(prev, new LinearLayout.LayoutParams(0, dp(64), 1));
-        playIcon = iconButton("play", LxActivity.TEXT_MAIN, 44, "播放/暂停", v -> {
+        controls.addView(vinylControl(prev, 56, false));
+        playIcon = iconButton("play", Color.WHITE, 34, "播放/暂停", v -> {
             try {
                 player.toggle();
             } catch (Exception e) {
@@ -501,15 +776,18 @@ public class LxPlayActivity extends AppCompatActivity {
             }
             updatePlayButton(player.isPlaying());
         });
-        controls.addView(playIcon, new LinearLayout.LayoutParams(0, dp(64), 1));
-        IconView next = iconButton("next", LxActivity.TEXT_MAIN, 38, "下一首", v -> {
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        playLp.leftMargin = dp(26);
+        playLp.rightMargin = dp(26);
+        controls.addView(vinylControl(playIcon, 72, true), playLp);
+        IconView next = iconButton("next", Color.WHITE, 26, "下一首", v -> {
             try {
                 player.next();
             } catch (Exception e) {
                 toast("下一首失败");
             }
         });
-        controls.addView(next, new LinearLayout.LayoutParams(0, dp(64), 1));
+        controls.addView(vinylControl(next, 56, false));
         playerBox.addView(controls);
 
         // MoreBtn 四键（官方顺序）：桌面歌词 / 添加到歌单 / 播放模式 / 评论
@@ -517,19 +795,19 @@ public class LxPlayActivity extends AppCompatActivity {
         LinearLayout more = new LinearLayout(this);
         more.setOrientation(LinearLayout.HORIZONTAL);
         more.setGravity(Gravity.CENTER_VERTICAL);
-        desktopIcon = iconButton("lyric-off", LxActivity.TEXT_SUB, 24, "桌面歌词", v -> toggleDesktopLyric());
+        desktopIcon = iconButton("lyric-off", fgSub(), 24, "桌面歌词", v -> toggleDesktopLyric());
         desktopIcon.setOnLongClickListener(v -> {
             toggleDesktopLyricLock();
             return true;
         });
         more.addView(desktopIcon, new LinearLayout.LayoutParams(0, dp(48), 1));
-        more.addView(iconButton("add-music", LxActivity.TEXT_SUB, 24, "添加到歌单",
-                v -> showAddToListSheet()), new LinearLayout.LayoutParams(0, dp(48), 1));
+        addIcon = iconButton("add-music", fgSub(), 24, "添加到歌单", v -> showAddToListSheet());
+        more.addView(addIcon, new LinearLayout.LayoutParams(0, dp(48), 1));
         modeIndex = player.mode();
-        modeIcon = iconButton(MODE_ICONS[modeIndex], LxActivity.TEXT_SUB, 24, "播放模式", v -> cycleMode());
+        modeIcon = iconButton(MODE_ICONS[modeIndex], fgSub(), 24, "播放模式", v -> cycleMode());
         more.addView(modeIcon, new LinearLayout.LayoutParams(0, dp(48), 1));
-        more.addView(iconButton("comment", LxActivity.TEXT_SUB, 24, "评论", v -> showComments()),
-                new LinearLayout.LayoutParams(0, dp(48), 1));
+        commentIcon = iconButton("comment", fgSub(), 24, "评论", v -> showComments());
+        more.addView(commentIcon, new LinearLayout.LayoutParams(0, dp(48), 1));
         playerBox.addView(more);
         refreshDesktopIcon();
         refreshTimerIcon();
@@ -549,6 +827,31 @@ public class LxPlayActivity extends AppCompatActivity {
         return view;
     }
 
+    /** 黑胶风圆形键底：深色圆+细描边（播放键主色描边），图标白色居中，圆形水波。 */
+    private View vinylControl(IconView icon, int sizeDp, boolean primary) {
+        FrameLayout wrap = new FrameLayout(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Color.rgb(22, 22, 22));
+        bg.setStroke(Math.max(2, dp(primary ? 2 : 1)),
+                primary ? theme.primaryColor : Color.rgb(61, 61, 61));
+        wrap.setBackground(bg);
+        wrap.setElevation(dp(4));
+        if (Build.VERSION.SDK_INT >= 21) {
+            GradientDrawable mask = new GradientDrawable();
+            mask.setShape(GradientDrawable.OVAL);
+            mask.setColor(Color.WHITE);
+            icon.setBackground(new RippleDrawable(
+                    ColorStateList.valueOf(0x33FFFFFF), null, mask));
+        } else {
+            icon.setBackground(null);
+        }
+        wrap.addView(icon, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return wrap;
+    }
+
     private Button textButton(String text) {
         Button button = new Button(this);
         button.setText(text);
@@ -563,7 +866,8 @@ public class LxPlayActivity extends AppCompatActivity {
         TextView view = new TextView(this);
         view.setText(text);
         view.setTextSize(12);
-        view.setTextColor(LxActivity.TEXT_SUB);
+        view.setTextColor(fgSub());
+        applyFontShadow(view);
         return view;
     }
 
@@ -577,8 +881,47 @@ public class LxPlayActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ 状态刷新
 
     private void updatePlayButton(boolean playing) {
-        if (!alive() || playIcon == null) return;
-        playIcon.setIcon(playing ? "pause" : "play");
+        if (!alive()) return;
+        if (playIcon != null) playIcon.setIcon(playing ? "pause" : "play");
+        syncVinylAnimation(playing);
+        refreshQueueSheet();
+    }
+
+    /**
+     * 黑胶旋转+唱针：播放时整盘匀速旋转（14 秒/圈）、唱针落到盘面；
+     * 暂停停转（保留角度，切歌不重置）、唱针抬起。页面不可见时不转，
+     * onResume 再按播放状态恢复；onDestroy 取消动画防泄漏。
+     * tick 每 500ms 也会调进来，须幂等（唱针只在状态变化时动）。
+     */
+    private void syncVinylAnimation(boolean playing) {
+        if (!alive() || vinylDisc == null) return;
+        boolean shouldSpin = playing && resumed;
+        if (shouldSpin) {
+            if (vinylAnimator == null) {
+                float start = vinylDisc.getRotation();
+                vinylAnimator = ObjectAnimator.ofFloat(vinylDisc, "rotation", start, start + 360f);
+                vinylAnimator.setDuration(14000);
+                vinylAnimator.setInterpolator(new LinearInterpolator());
+                vinylAnimator.setRepeatCount(ValueAnimator.INFINITE);
+                vinylAnimator.setRepeatMode(ValueAnimator.RESTART);
+            }
+            if (!vinylAnimator.isStarted()) vinylAnimator.start();
+            else if (vinylAnimator.isPaused()) vinylAnimator.resume();
+        } else if (vinylAnimator != null && vinylAnimator.isStarted()
+                && vinylAnimator.isRunning() && !vinylAnimator.isPaused()) {
+            vinylAnimator.pause();
+        }
+        if (tonearmView != null && (tonearmPlaying == null || tonearmPlaying != playing)) {
+            tonearmPlaying = playing;
+            float target = playing ? 0f : -24f;
+            if (Math.abs(tonearmView.getRotation() - target) > 0.5f) {
+                if (tonearmAnimator != null) tonearmAnimator.cancel();
+                tonearmAnimator = ObjectAnimator.ofFloat(tonearmView, "rotation",
+                        tonearmView.getRotation(), target);
+                tonearmAnimator.setDuration(450);
+                tonearmAnimator.start();
+            }
+        }
     }
 
     /** 收藏状态只存字段，菜单打开时现读渲染（官方播放页无收藏键）。 */
@@ -609,13 +952,13 @@ public class LxPlayActivity extends AppCompatActivity {
         if (desktopIcon == null) return;
         boolean on = LxDesktopLyric.isEnabledSetting(this) || LxDesktopLyric.isRunning();
         desktopIcon.setIcon(on ? "lyric-on" : "lyric-off");
-        desktopIcon.setIconColor(on ? LxActivity.PRIMARY : LxActivity.TEXT_SUB);
+        desktopIcon.setIconColor(on ? theme.primaryColor : fgSub());
     }
 
     private void refreshTimerIcon() {
         if (timerIcon == null || player == null) return;
         timerIcon.setIconColor(player.isSleepTimerActive()
-                ? LxActivity.PRIMARY : LxActivity.TEXT_MAIN);
+                ? theme.primaryColor : fgMain());
     }
 
     private String sourceName(String source) {
@@ -664,6 +1007,15 @@ public class LxPlayActivity extends AppCompatActivity {
 
     /** 底部弹出层容器：圆角顶、拖拽把手、标题行；内容滚动。 */
     private Dialog showSheet(String title, View content) {
+        return showSheetInternal(title, content, true);
+    }
+
+    /**
+     * 底部弹出层容器。scrollable=false 时内容自带滚动（如播放列表 ListView），
+     * 不再套 ScrollView 避免嵌套滚动冲突。弹层窗口导航栏铺弹层底色、
+     * 图标随底色明暗深浅，保证底部系统导航键在弹层打开时也看得清。
+     */
+    private Dialog showSheetInternal(String title, View content, boolean scrollable) {
         if (!alive()) return null;
         if (sheetDialog != null) sheetDialog.dismiss();
         LinearLayout root = new LinearLayout(this);
@@ -694,15 +1046,20 @@ public class LxPlayActivity extends AppCompatActivity {
             titleView.setEllipsize(TextUtils.TruncateAt.END);
             root.addView(titleView);
         }
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(content);
-        int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.72f);
-        content.measure(View.MeasureSpec.makeMeasureSpec(
-                        getResources().getDisplayMetrics().widthPixels, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int scrollH = Math.min(content.getMeasuredHeight(), maxH);
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, scrollH));
+        if (scrollable) {
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(content);
+            int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.72f);
+            content.measure(View.MeasureSpec.makeMeasureSpec(
+                            getResources().getDisplayMetrics().widthPixels, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            int scrollH = Math.min(content.getMeasuredHeight(), maxH);
+            root.addView(scroll, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, scrollH));
+        } else {
+            root.addView(content, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -713,9 +1070,26 @@ public class LxPlayActivity extends AppCompatActivity {
             window.setGravity(Gravity.BOTTOM);
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             window.setWindowAnimations(android.R.style.Animation_InputMethod);
+            int sheetBg = theme.mainBackgroundColor();
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.setNavigationBarColor(sheetBg);
+            View decor = window.getDecorView();
+            int visibility = decor.getSystemUiVisibility();
+            if (LxTheme.isLightColor(sheetBg)) {
+                visibility |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            } else {
+                visibility &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
+            decor.setSystemUiVisibility(visibility);
         }
         dialog.setOnDismissListener(d -> {
-            if (sheetDialog == d) sheetDialog = null;
+            if (sheetDialog == d) {
+                sheetDialog = null;
+                queueListView = null;
+                queueAdapter = null;
+                queueTitleView = null;
+                lastQueueSig = "";
+            }
         });
         sheetDialog = dialog;
         dialog.show();
@@ -790,7 +1164,6 @@ public class LxPlayActivity extends AppCompatActivity {
         final LxSong song = currentSong;
         boolean local = LxDownload.isLocalSong(song);
         favoriteState = LxActivity.isFavorite(store, song);
-        boolean disliked = store.isDisliked(song);
         LxDownload.Item downloaded = local ? null : LxDownload.find(this, song, null);
 
         LinearLayout list = new LinearLayout(this);
@@ -840,6 +1213,9 @@ public class LxPlayActivity extends AppCompatActivity {
                     toast(now ? "已收藏" : "已取消收藏");
                 }));
         list.addView(menuRow("add-music", "添加到歌单", "›", false, v -> showAddToListSheet()));
+        int queueSize = player.queue().size();
+        list.addView(menuRow("queue", "播放列表",
+                queueSize > 0 ? queueSize + " 首 ›" : "空 ›", false, v -> showQueueSheet()));
         list.addView(menuRow("comment", "评论", "", false, v -> {
             dismissSheet();
             showComments();
@@ -870,11 +1246,7 @@ public class LxPlayActivity extends AppCompatActivity {
                     dismissSheet();
                     toggleDesktopLyric();
                 }));
-        list.addView(menuRow("dislike", disliked ? "移除不喜欢" : "不喜欢", "", false, v -> {
-            dismissSheet();
-            boolean now = player.toggleDislike(song);
-            toast(now ? "已加入不喜欢" : "已移除不喜欢");
-        }));
+        // 不喜欢已按老楚要求移出播放页菜单（底层 toggleDislike/列表长按入口保留）
         list.addView(menuRow("share", "分享", "", false, v -> {
             dismissSheet();
             shareSong(song);
@@ -884,6 +1256,249 @@ public class LxPlayActivity extends AppCompatActivity {
             showSongInfo(song);
         }));
         showSheet(null, list);
+    }
+
+    // ------------------------------------------------------------------ 当前播放列表
+
+    /**
+     * 当前播放列表（顶栏图标 / ⋯ 菜单入口）：底部弹层显示 LxPlayer.queue()，
+     * 当前行主色高亮+播放指示，点行切歌播放（弹层不关，高亮跟随切歌），
+     * 「定位当前」滚动到当前播放行；空队列给提示。
+     */
+    private void showQueueSheet() {
+        if (!alive() || player == null) return;
+        List<LxSong> queue = player.queue();
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(20), dp(2), dp(16), dp(8));
+        TextView title = new TextView(this);
+        title.setText(queue.isEmpty() ? "播放列表" : "播放列表（" + queue.size() + "）");
+        title.setTextSize(16);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(theme.fontColor);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        head.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (!queue.isEmpty()) {
+            TextView locate = new TextView(this);
+            locate.setText("定位当前");
+            locate.setTextSize(13);
+            locate.setTextColor(theme.onPrimaryColor());
+            locate.setGravity(Gravity.CENTER);
+            locate.setPadding(dp(14), dp(6), dp(14), dp(6));
+            locate.setBackground(rounded(theme.primaryColor, dp(14)));
+            locate.setContentDescription("定位到当前播放");
+            locate.setOnClickListener(v -> locateQueueCurrent(true));
+            head.addView(locate);
+        }
+        box.addView(head);
+        box.addView(menuDivider());
+
+        if (queue.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("播放列表为空\n先去搜索或歌单里点一首歌吧");
+            empty.setTextSize(14);
+            empty.setTextColor(theme.secondaryFontColor());
+            empty.setGravity(Gravity.CENTER);
+            empty.setLineSpacing(0, 1.4f);
+            empty.setPadding(dp(20), dp(36), dp(20), dp(40));
+            box.addView(empty);
+            showSheetInternal(null, box, false);
+            return;
+        }
+
+        ListView list = new ListView(this);
+        list.setDivider(new ColorDrawable(LxActivity.DIVIDER));
+        list.setDividerHeight(Math.max(1, dp(1) / 2));
+        list.setSelector(new ColorDrawable(theme.primaryBackgroundColor()));
+        list.setCacheColorHint(Color.TRANSPARENT);
+        list.setVerticalScrollBarEnabled(true);
+        QueueAdapter adapter = new QueueAdapter(queue, player.currentIndex());
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, position, id) -> playQueueAt(position));
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        int listH = Math.min((int) (screenH * 0.62f), queue.size() * dp(58));
+        box.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, listH));
+        showSheetInternal(null, box, false);
+        // showSheetInternal 会先 dismiss 旧弹层并清队列字段，之后再登记本弹层
+        queueListView = list;
+        queueAdapter = adapter;
+        queueTitleView = title;
+        // 打开即定位到当前行（居中附近），长列表不用自己翻
+        list.post(() -> locateQueueCurrent(false));
+    }
+
+    /** 滚动到当前播放行：smooth=true 平滑滚（定位按钮），false 直接定位（打开弹层）。 */
+    private void locateQueueCurrent(boolean smooth) {
+        if (!alive() || queueListView == null || queueAdapter == null || player == null) return;
+        int current = player.currentIndex();
+        if (current < 0 || current >= queueAdapter.getCount()) {
+            if (smooth) toast("暂无正在播放的歌曲");
+            return;
+        }
+        int offset = Math.max(0, queueListView.getHeight() / 2 - dp(29));
+        if (smooth) queueListView.smoothScrollToPositionFromTop(current, offset);
+        else queueListView.setSelectionFromTop(current, offset);
+    }
+
+    /** 点队列行切歌：同队列换下标后经 UrlProvider 取链播放（与上一首/下一首同路，本地文件短路）。 */
+    private void playQueueAt(int position) {
+        if (!alive() || player == null) return;
+        List<LxSong> queue = player.queue();
+        if (position < 0 || position >= queue.size()) return;
+        try {
+            player.setQueue(queue, position);
+            player.playCurrent();
+        } catch (Exception e) {
+            toast("播放失败");
+            return;
+        }
+        // 高亮先跟上（切歌回调随后还会 refreshQueueSheet 校准）
+        if (queueAdapter != null) {
+            queueAdapter.setData(player.queue(), position);
+            queueAdapter.notifyDataSetChanged();
+        }
+    }
+
+    /** 弹层打开时切歌/播放状态变化：刷新队列快照与当前行高亮（不抢滚动位置）。 */
+    private void refreshQueueSheet() {
+        if (queueAdapter == null || player == null) return;
+        if (sheetDialog == null || !sheetDialog.isShowing()) return;
+        List<LxSong> queue = player.queue();
+        // tick 每 500ms 也会进来：签名不变不重绘，免打断列表滚动
+        StringBuilder sig = new StringBuilder();
+        sig.append(queue.size()).append('/').append(player.currentIndex())
+                .append('/').append(player.isPlaying());
+        for (LxSong song : queue) sig.append('|').append(LxActivity.songKey(song));
+        if (sig.toString().equals(lastQueueSig)) return;
+        lastQueueSig = sig.toString();
+        queueAdapter.setData(queue, player.currentIndex());
+        queueAdapter.notifyDataSetChanged();
+        if (queueTitleView != null) {
+            queueTitleView.setText(queue.isEmpty()
+                    ? "播放列表" : "播放列表（" + queue.size() + "）");
+        }
+    }
+
+    /** 播放列表行：序号/播放指示 + 歌名/歌手 + 时长；当前行主色底+主色字。 */
+    private class QueueAdapter extends BaseAdapter {
+        private List<LxSong> data;
+        private int currentIndex;
+
+        QueueAdapter(List<LxSong> data, int currentIndex) {
+            this.data = data == null ? new ArrayList<>() : data;
+            this.currentIndex = currentIndex;
+        }
+
+        void setData(List<LxSong> data, int currentIndex) {
+            this.data = data == null ? new ArrayList<>() : data;
+            this.currentIndex = currentIndex;
+        }
+
+        @Override
+        public int getCount() {
+            return data.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return data.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            QueueHolder holder;
+            if (convertView != null && convertView.getTag() instanceof QueueHolder) {
+                holder = (QueueHolder) convertView.getTag();
+            } else {
+                LinearLayout row = new LinearLayout(LxPlayActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(20), dp(8), dp(20), dp(8));
+                row.setMinimumHeight(dp(58));
+                holder = new QueueHolder();
+                holder.root = row;
+                FrameLayout lead = new FrameLayout(LxPlayActivity.this);
+                holder.index = new TextView(LxPlayActivity.this);
+                holder.index.setTextSize(13);
+                holder.index.setGravity(Gravity.CENTER);
+                lead.addView(holder.index, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                holder.indicator = new IconView(LxPlayActivity.this, "play",
+                        theme.primaryColor, dp(18));
+                FrameLayout.LayoutParams indicatorLp = new FrameLayout.LayoutParams(dp(24), dp(24));
+                indicatorLp.gravity = Gravity.CENTER;
+                lead.addView(holder.indicator, indicatorLp);
+                LinearLayout.LayoutParams leadLp = new LinearLayout.LayoutParams(dp(36), dp(42));
+                leadLp.rightMargin = dp(10);
+                row.addView(lead, leadLp);
+                LinearLayout texts = new LinearLayout(LxPlayActivity.this);
+                texts.setOrientation(LinearLayout.VERTICAL);
+                texts.setGravity(Gravity.CENTER_VERTICAL);
+                holder.name = new TextView(LxPlayActivity.this);
+                holder.name.setTextSize(15);
+                holder.name.setSingleLine(true);
+                holder.name.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(holder.name);
+                holder.sub = new TextView(LxPlayActivity.this);
+                holder.sub.setTextSize(12);
+                holder.sub.setSingleLine(true);
+                holder.sub.setEllipsize(TextUtils.TruncateAt.END);
+                texts.addView(holder.sub);
+                row.addView(texts, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                holder.duration = new TextView(LxPlayActivity.this);
+                holder.duration.setTextSize(12);
+                holder.duration.setTextColor(theme.secondaryFontColor());
+                row.addView(holder.duration);
+                row.setTag(holder);
+                convertView = row;
+            }
+            LxSong song = data.get(position);
+            boolean current = position == currentIndex;
+            holder.root.setBackgroundColor(current
+                    ? theme.primaryBackgroundColor() : Color.TRANSPARENT);
+            holder.index.setText(String.valueOf(position + 1));
+            holder.index.setTextColor(theme.secondaryFontColor());
+            holder.index.setVisibility(current ? View.INVISIBLE : View.VISIBLE);
+            holder.indicator.setVisibility(current ? View.VISIBLE : View.INVISIBLE);
+            holder.indicator.setIcon(player != null && player.isPlaying() ? "pause" : "play");
+            holder.indicator.setIconColor(theme.primaryColor);
+            holder.name.setText(LxActivity.safe(song.name));
+            holder.name.setTypeface(current ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            holder.name.setTextColor(current ? theme.primaryColor : theme.fontColor);
+            StringBuilder sub = new StringBuilder(LxActivity.safe(song.singer));
+            String source = sourceName(song.source);
+            if (!source.isEmpty()) {
+                if (sub.length() > 0) sub.append(" · ");
+                sub.append(source);
+            }
+            holder.sub.setText(sub.toString());
+            holder.sub.setTextColor(current
+                    ? theme.primaryDarkColor(2) : theme.secondaryFontColor());
+            holder.duration.setText(song.intervalText());
+            holder.duration.setTextColor(theme.secondaryFontColor());
+            return convertView;
+        }
+    }
+
+    private static class QueueHolder {
+        LinearLayout root;
+        TextView index;
+        IconView indicator;
+        TextView name;
+        TextView sub;
+        TextView duration;
     }
 
     private void confirmDeleteDownload(LxSong song, LxDownload.Item item) {
@@ -1426,6 +2041,9 @@ public class LxPlayActivity extends AppCompatActivity {
             nameView.setText("暂无播放");
             singerView.setText("");
             setLyricText("");
+            glideCover(null);
+            updatePlayButton(false);
+            refreshQueueSheet();
             return;
         }
         String key = LxActivity.songKey(song);
@@ -1439,6 +2057,7 @@ public class LxPlayActivity extends AppCompatActivity {
         updateFavoriteButton(LxActivity.isFavorite(store, song));
         updatePlayButton(player.isPlaying());
         updateDownloadButton(song);
+        refreshQueueSheet();
         if (key.equals(currentKey)) return;
         currentKey = key;
         if (commentDialog != null && commentDialog.isShowing() && !key.equals(commentKey)) {
@@ -1469,20 +2088,134 @@ public class LxPlayActivity extends AppCompatActivity {
         }).start();
     }
 
+    /** 黑胶中心封面圆图占位（圆形底，勿用方形 ColorDrawable 以免露方角）。 */
+    private GradientDrawable coverPlaceholder() {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.OVAL);
+        drawable.setColor(pageDark ? Color.rgb(34, 34, 34) : LxActivity.CHIP_BG);
+        return drawable;
+    }
+
     private void glideCover(String url) {
         if (!alive() || cover == null) return;
+        lastCoverUrl = url == null ? "" : url;
         if (url == null || url.isEmpty()) {
             Glide.with(getApplicationContext()).clear(cover);
-            cover.setImageDrawable(new ColorDrawable(LxActivity.CHIP_BG));
+            cover.setImageDrawable(coverPlaceholder());
+            loadDynamicBg(null);
             return;
         }
         Glide.with(getApplicationContext())
                 .load(url)
-                .placeholder(new ColorDrawable(LxActivity.CHIP_BG))
-                .error(new ColorDrawable(LxActivity.CHIP_BG))
-                .apply(RequestOptions.bitmapTransform(new RoundedCorners(dp(4))))
-                .centerCrop()
+                .placeholder(coverPlaceholder())
+                .error(coverPlaceholder())
+                .apply(RequestOptions.bitmapTransform(new CircleCrop()))
                 .into(cover);
+        loadDynamicBg(url);
+    }
+
+    /**
+     * 动态背景（theme.dynamicBg）：封面强模糊铺满全屏，深色遮罩在 buildUi
+     * 已叠好；开关关/无封面时清图隐藏。Glide applicationContext + alive 守卫。
+     */
+    private void loadDynamicBg(String url) {
+        if (!alive() || dynamicBgView == null) return;
+        if (!dynamicBgOn || url == null || url.isEmpty()) {
+            if (url == null || url.isEmpty()) {
+                Glide.with(getApplicationContext()).clear(dynamicBgView);
+                dynamicBgView.setImageDrawable(null);
+            }
+            dynamicBgView.setVisibility(dynamicBgOn ? View.VISIBLE : View.GONE);
+            if (dynamicBgScrim != null) {
+                dynamicBgScrim.setVisibility(dynamicBgOn ? View.VISIBLE : View.GONE);
+            }
+            return;
+        }
+        dynamicBgView.setVisibility(View.VISIBLE);
+        if (dynamicBgScrim != null) dynamicBgScrim.setVisibility(View.VISIBLE);
+        Glide.with(getApplicationContext())
+                .load(url)
+                .apply(RequestOptions.bitmapTransform(new BlurDownscaleTransformation()))
+                .centerCrop()
+                .into(dynamicBgView);
+    }
+
+    /**
+     * 强模糊变换：先缩到约 40px 再盒式模糊，ImageView 放大铺满即成毛玻璃底。
+     * 不引第三方 transformations 库；不回收 Glide 传入的原图。
+     */
+    static class BlurDownscaleTransformation extends BitmapTransformation {
+        private static final String ID = "lx.blurDownscale.v1";
+
+        @Override
+        protected Bitmap transform(BitmapPool pool, Bitmap toTransform, int outWidth, int outHeight) {
+            int srcW = Math.max(1, toTransform.getWidth());
+            int srcH = Math.max(1, toTransform.getHeight());
+            int w = 40;
+            int h = Math.max(1, srcH * w / srcW);
+            if (h > 40) {
+                h = 40;
+                w = Math.max(1, srcW * h / srcH);
+            }
+            Bitmap scaled = Bitmap.createScaledBitmap(toTransform, w, h, true);
+            Bitmap blurred = boxBlur(scaled);
+            if (scaled != toTransform && scaled != blurred && !scaled.isRecycled()) {
+                scaled.recycle();
+            }
+            return blurred;
+        }
+
+        /** 3x3 盒式模糊两遍（小图上跑，开销可忽略）。 */
+        private static Bitmap boxBlur(Bitmap src) {
+            int w = src.getWidth();
+            int h = src.getHeight();
+            if (w < 3 || h < 3) return src;
+            int[] pixels = new int[w * h];
+            src.getPixels(pixels, 0, w, 0, 0, w, h);
+            for (int pass = 0; pass < 2; pass++) {
+                int[] out = new int[w * h];
+                for (int y = 0; y < h; y++) {
+                    for (int x = 0; x < w; x++) {
+                        int a = 0, r = 0, g = 0, b = 0, count = 0;
+                        for (int dy = -1; dy <= 1; dy++) {
+                            int yy = y + dy;
+                            if (yy < 0 || yy >= h) continue;
+                            for (int dx = -1; dx <= 1; dx++) {
+                                int xx = x + dx;
+                                if (xx < 0 || xx >= w) continue;
+                                int px = pixels[yy * w + xx];
+                                a += (px >>> 24) & 0xFF;
+                                r += (px >> 16) & 0xFF;
+                                g += (px >> 8) & 0xFF;
+                                b += px & 0xFF;
+                                count++;
+                            }
+                        }
+                        out[y * w + x] = ((a / count) << 24) | ((r / count) << 16)
+                                | ((g / count) << 8) | (b / count);
+                    }
+                }
+                pixels = out;
+            }
+            Bitmap result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            result.setPixels(pixels, 0, w, 0, 0, w, h);
+            return result;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof BlurDownscaleTransformation;
+        }
+
+        @Override
+        public int hashCode() {
+            return ID.hashCode();
+        }
+
+        @Override
+        public void updateDiskCacheKey(MessageDigest messageDigest) {
+            messageDigest.update(ID.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     private void loadLyric(LxSong song, String key) {
@@ -2023,14 +2756,15 @@ public class LxPlayActivity extends AppCompatActivity {
                 spannable.setSpan(new RelativeSizeSpan(0.8f), subStart, spannable.length(),
                         Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 spannable.setSpan(new ForegroundColorSpan(
-                                current ? theme.primaryLightColor(2) : LxActivity.TEXT_SUB),
+                                current ? theme.primaryLightColor(2) : fgSub()),
                         subStart, spannable.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 view.setText(spannable);
             }
             view.setTextSize(fontSize);
             view.setLineSpacing(0, 1.3f);
-            view.setTextColor(current ? LxActivity.PRIMARY : LxActivity.TEXT_SUB);
+            view.setTextColor(current ? theme.primaryColor : fgSub());
             view.setAlpha(current ? 1f : 0.65f);
+            applyFontShadow(view);
             return view;
         }
     }
@@ -2104,6 +2838,167 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    // ------------------------------------------------------------------ 黑胶唱片自绘
+
+    /** 唱片盘面：黑色盘体+同心纹理圆环+曲目分隔带+外缘高光（随 vinylDisc 旋转）。 */
+    static class VinylDiscView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        VinylDiscView(Context context) {
+            super(context);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float radius = Math.min(cx, cy);
+            if (radius <= 0) return;
+            float density = getResources().getDisplayMetrics().density;
+            // 盘体
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(16, 16, 16));
+            canvas.drawCircle(cx, cy, radius, paint);
+            // 纹理圆环（封面标签外侧的沟槽区，明暗交替）
+            paint.setStyle(Paint.Style.STROKE);
+            for (int i = 0; i < 22; i++) {
+                float r = radius * (0.615f + i * 0.0165f);
+                if (r > radius * 0.985f) break;
+                paint.setStrokeWidth(Math.max(1f, density * 0.7f));
+                paint.setColor(i % 2 == 0 ? 0x2EFFFFFF : 0xFF000000);
+                canvas.drawCircle(cx, cy, r, paint);
+            }
+            // 曲目分隔带（几道更宽的暗环，像真唱片分曲）
+            paint.setColor(0x66000000);
+            paint.setStrokeWidth(density * 3f);
+            canvas.drawCircle(cx, cy, radius * 0.72f, paint);
+            canvas.drawCircle(cx, cy, radius * 0.84f, paint);
+            canvas.drawCircle(cx, cy, radius * 0.93f, paint);
+            // 外缘描边+顶部高光
+            paint.setColor(Color.rgb(58, 58, 58));
+            paint.setStrokeWidth(Math.max(1.5f, density * 1.2f));
+            canvas.drawCircle(cx, cy, radius - paint.getStrokeWidth() / 2f, paint);
+            paint.setColor(0x59FFFFFF);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            RectF rim = new RectF(cx - radius * 0.97f, cy - radius * 0.97f,
+                    cx + radius * 0.97f, cy + radius * 0.97f);
+            canvas.drawArc(rim, -150, 70, false, paint);
+        }
+    }
+
+    /** 盘面光泽（不随盘转，光源固定）：两道斜向柔光弧。 */
+    static class VinylGlossView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        VinylGlossView(Context context) {
+            super(context);
+            setClickable(false);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float cx = getWidth() / 2f;
+            float cy = getHeight() / 2f;
+            float radius = Math.min(cx, cy);
+            if (radius <= 0) return;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(0x1FFFFFFF);
+            paint.setStrokeWidth(radius * 0.16f);
+            RectF outer = new RectF(cx - radius * 0.82f, cy - radius * 0.82f,
+                    cx + radius * 0.82f, cy + radius * 0.82f);
+            canvas.drawArc(outer, -165, 62, false, paint);
+            canvas.drawArc(outer, 15, 62, false, paint);
+            paint.setColor(0x14FFFFFF);
+            paint.setStrokeWidth(radius * 0.10f);
+            RectF inner = new RectF(cx - radius * 0.68f, cy - radius * 0.68f,
+                    cx + radius * 0.68f, cy + radius * 0.68f);
+            canvas.drawArc(inner, -150, 50, false, paint);
+            canvas.drawArc(inner, 30, 50, false, paint);
+        }
+    }
+
+    /**
+     * 唱针：右上转轴底座+金属臂+唱头。整 View 以转轴为 pivot 旋转，
+     * 播放 0° 针尖落在沟槽区，暂停 -24° 抬起移出盘面。
+     */
+    static class TonearmView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        TonearmView(Context context) {
+            super(context);
+            setClickable(false);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            setPivotX(w * 0.82f);
+            setPivotY(h * 0.14f);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            float pivotX = w * 0.82f;
+            float pivotY = h * 0.14f;
+            float needleX = w * 0.52f;
+            float needleY = h * 0.52f;
+            float density = getResources().getDisplayMetrics().density;
+            // 配重（转轴另一侧短臂+圆锤）
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setColor(Color.rgb(120, 120, 120));
+            paint.setStrokeWidth(Math.max(3f, density * 3f));
+            float weightX = pivotX + (pivotX - needleX) * 0.28f;
+            float weightY = pivotY + (pivotY - needleY) * 0.28f;
+            canvas.drawLine(pivotX, pivotY, weightX, weightY, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(42, 42, 42));
+            canvas.drawCircle(weightX, weightY, w * 0.055f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(Color.rgb(90, 90, 90));
+            paint.setStrokeWidth(Math.max(1.5f, density));
+            canvas.drawCircle(weightX, weightY, w * 0.055f, paint);
+            // 唱臂（带阴影的金属杆）
+            paint.setColor(0x55000000);
+            paint.setStrokeWidth(Math.max(4f, density * 4f));
+            canvas.drawLine(pivotX + density, pivotY + density * 1.5f,
+                    needleX + density, needleY + density * 1.5f, paint);
+            paint.setColor(Color.rgb(198, 198, 198));
+            paint.setStrokeWidth(Math.max(3f, density * 3f));
+            canvas.drawLine(pivotX, pivotY, needleX, needleY, paint);
+            // 唱头
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(30, 30, 30));
+            canvas.save();
+            canvas.translate(needleX, needleY);
+            canvas.rotate(38f);
+            float headW = w * 0.16f;
+            float headH = h * 0.055f;
+            canvas.drawRoundRect(new RectF(-headW / 2f, -headH / 2f, headW / 2f, headH / 2f),
+                    headH / 2f, headH / 2f, paint);
+            canvas.restore();
+            paint.setColor(Color.rgb(230, 230, 230));
+            canvas.drawCircle(needleX, needleY, Math.max(2f, density * 2f), paint);
+            // 转轴底座
+            paint.setColor(Color.rgb(38, 38, 38));
+            canvas.drawCircle(pivotX, pivotY, w * 0.125f, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(Color.rgb(96, 96, 96));
+            paint.setStrokeWidth(Math.max(1.5f, density * 1.2f));
+            canvas.drawCircle(pivotX, pivotY, w * 0.125f, paint);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.rgb(150, 150, 150));
+            canvas.drawCircle(pivotX, pivotY, w * 0.045f, paint);
+        }
     }
 
     // ------------------------------------------------------------------ 自绘图标（统一线性风格）
@@ -2412,6 +3307,21 @@ public class LxPlayActivity extends AppCompatActivity {
                     paint.setTypeface(Typeface.DEFAULT_BOLD);
                     paint.setTextAlign(Paint.Align.CENTER);
                     c.drawText("HQ", 12, 15.2f, paint);
+                    break;
+                case "queue":
+                    stroke(1.8f);
+                    line(c, 10, 6, 20, 6);
+                    line(c, 10, 12, 20, 12);
+                    line(c, 10, 18, 20, 18);
+                    fill();
+                    Path queuePlay = new Path();
+                    queuePlay.moveTo(3.5f, 4.5f);
+                    queuePlay.lineTo(8, 7.5f);
+                    queuePlay.lineTo(3.5f, 10.5f);
+                    queuePlay.close();
+                    c.drawPath(queuePlay, paint);
+                    c.drawCircle(5.5f, 12, 1.3f, paint);
+                    c.drawCircle(5.5f, 18, 1.3f, paint);
                     break;
                 case "list":
                     stroke(1.8f);
