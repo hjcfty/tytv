@@ -1,24 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 天扬影视 TYTV 图标前景：白色粗体 TYTV 字母，位于 adaptive icon 安全区内 -->
+<!-- 天扬影视 TYTV 图标：字母整体缩至安全区正中 x=30~78 y=44~64，避免 adaptive icon 裁切 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- T -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M20,42h14v5h-4.5v19h-5V47H20z" />
-    <!-- Y -->
+        android:pathData="M30,44h10v3.6h-3.2V64h-3.6V47.6H30z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M38,42h5l2,5 2,-5h5l-4.5,10v14h-5V52z" />
-    <!-- T -->
+        android:pathData="M42.7,44h3.6l1.45,3.6L49.2,44h3.6l-3.25,7.2V64h-3.6v-12.8z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M56,42h14v5h-4.5v19h-5V47H56z" />
-    <!-- V -->
+        android:pathData="M55.3,44h10v3.6h-3.2V64h-3.6V47.6h-3.2z" />
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M74,42h5.5L81,57l1.5,-15H88l-4.5,24h-5z" />
+        android:pathData="M68,44h3.8l1.2,12.8L74.2,44H78l-3.3,20h-3.4z" />
 </vector>

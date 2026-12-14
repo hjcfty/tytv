@@ -17,6 +17,10 @@ public class LxSong {
     public String hash;
     /** 时长秒 */
     public int duration;
+    /** 封面图 URL */
+    public String img;
+    /** 可用音质，如 128k/320k/flac */
+    public String types;
 
     public String intervalText() {
         if (duration <= 0) return "";
