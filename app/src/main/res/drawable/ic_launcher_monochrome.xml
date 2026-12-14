@@ -1,18 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 由 scripts/gen_app_icon.py 生成，请勿手工编辑 -->
+<!-- 天扬影视 TYTV 图标单色版（Android 13+ 主题图标，系统自动着色） -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="512"
-    android:viewportHeight="512">
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- T -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M122.88,200.99 151.48,200.99 151.48,311.01 122.88,311.01zM210.89,200.99 239.5,200.99 239.5,311.01 210.89,311.01zM122.88,200.99 151.48,200.99 181.19,280.2zM210.89,200.99 239.5,200.99 181.19,280.2z" />
+        android:pathData="M20,42h14v5h-4.5v19h-5V47H20z" />
+    <!-- Y -->
     <path
         android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M251.6,256a68.76,68.76 0 1,1 137.52,0a68.76,68.76 0 1,1 -137.52,0zM279.63,256a40.73,40.73 0 1,0 81.46,0a40.73,40.73 0 1,0 -81.46,0z" />
+        android:pathData="M38,42h5l2,5 2,-5h5l-4.5,10v14h-5V52z" />
+    <!-- T -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M303.78,225.86 303.78,286.14 348.99,256z" />
+        android:pathData="M56,42h14v5h-4.5v19h-5V47H56z" />
+    <!-- V -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M74,42h5.5L81,57l1.5,-15H88l-4.5,24h-5z" />
 </vector>
