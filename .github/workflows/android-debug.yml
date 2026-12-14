@@ -65,6 +65,23 @@ jobs:
           test -n "$platform_jar"
           mv "$(dirname "$platform_jar")" "$ANDROID_HOME/platforms/android-37"
 
+
+      - name: Fixed debug signing key
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.android
+          if [ -f debug.keystore.b64 ]; then
+            base64 -d debug.keystore.b64 > ~/.android/debug.keystore
+          else
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            base64 -w0 ~/.android/debug.keystore > debug.keystore.b64
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add debug.keystore.b64
+            git commit -m "固定debug签名密钥，后续可覆盖安装"
+            git push
+          fi
+
       - name: Assemble debug APK
         timeout-minutes: 55
         env:
@@ -124,4 +141,5 @@ jobs:
         run: |
           set -euo pipefail
           gh release view debug-latest >/dev/null 2>&1 || gh release create debug-latest --title "天扬影视 debug 最新版" --notes "自动构建，push 即更新" --prerelease
-          gh release upload debug-latest dist/tytv-mobile-arm64-debug.apk --clobber
+          cd dist && zip -9 -q tytv-mobile-arm64-debug.zip tytv-mobile-arm64-debug.apk && cd ..
+          gh release upload debug-latest dist/tytv-mobile-arm64-debug.apk dist/tytv-mobile-arm64-debug.zip --clobber
