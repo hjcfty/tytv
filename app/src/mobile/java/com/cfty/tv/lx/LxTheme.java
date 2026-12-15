@@ -1,11 +1,16 @@
 package com.cfty.tv.lx;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.View;
+import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
@@ -449,6 +454,35 @@ public class LxTheme {
     public static boolean isLightColor(int color) {
         if (((color >>> 24) & 0xFF) < 128) return true;
         return luminance(color) > 0.6;
+    }
+
+    /**
+     * 对话框统一圆角卡片（changes20）：窗口背景透明、decor 铺圆角 16
+     * 卡片底并按同半径裁切子内容（AlertDialog 自带方角 panel 的四角
+     * 一并裁掉）、窗口 elevation 柔和投影、背景压暗 35%。
+     * 所有 AlertDialog 经各 Activity 的 RoundedDialogBuilder 走这里，
+     * 不再逐个弹窗单独设样式。
+     */
+    public static void styleRoundedDialog(Dialog dialog, int bgColor, int radiusPx) {
+        if (dialog == null) return;
+        Window window = dialog.getWindow();
+        if (window == null) return;
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.setDimAmount(0.35f);
+        window.setElevation(radiusPx * 0.75f);
+        View decor = window.getDecorView();
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(radiusPx);
+        decor.setBackground(bg);
+        decor.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radiusPx);
+            }
+        });
+        decor.setClipToOutline(true);
     }
 
     /**

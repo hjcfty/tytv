@@ -1,6 +1,7 @@
 package com.cfty.tv.lx;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -28,6 +29,8 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
@@ -1941,7 +1944,7 @@ public class LxActivity extends AppCompatActivity {
             empty.setPadding(0, dp(12), 0, dp(12));
             box.addView(empty);
         }
-        dialogRef[0] = new AlertDialog.Builder(this)
+        dialogRef[0] = new RoundedDialogBuilder()
                 .setTitle("歌单类别")
                 .setView(scroll)
                 .setNegativeButton("取消", null)
@@ -2555,7 +2558,7 @@ public class LxActivity extends AppCompatActivity {
                         store.putSetting("player.isShowBluetoothFullLyric", false);
                         return;
                     }
-                    new AlertDialog.Builder(this)
+                    new RoundedDialogBuilder()
                             .setTitle("显示完整蓝牙歌词")
                             .setMessage("开启后，完整歌词将通过蓝牙标题推送到车载等蓝牙设备（需设备支持）。是否开启？")
                             .setPositiveButton("开启", (dialog, which) -> {
@@ -2823,7 +2826,7 @@ public class LxActivity extends AppCompatActivity {
         cacheSizeText = smallText("当前已用缓存大小：统计缓存中...");
         page.addView(cacheSizeText);
         Button clearCacheBtn = primaryButton("清理缓存");
-        clearCacheBtn.setOnClickListener(v -> new AlertDialog.Builder(this)
+        clearCacheBtn.setOnClickListener(v -> new RoundedDialogBuilder()
                 .setMessage("再确认一下，你真的要这样做吗？")
                 .setPositiveButton("清理缓存", (dialog, which) -> clearResourceCache())
                 .setNegativeButton("取消", null)
@@ -3051,7 +3054,7 @@ public class LxActivity extends AppCompatActivity {
         button.setTextColor(primaryDark());
         button.setGravity(Gravity.CENTER);
         button.setBackground(rounded(CHIP_BG, dp(11)));
-        button.setOnClickListener(v -> new AlertDialog.Builder(this)
+        button.setOnClickListener(v -> new RoundedDialogBuilder()
                 .setTitle(title)
                 .setMessage(help)
                 .setPositiveButton("已了解 👌", null)
@@ -3346,7 +3349,7 @@ public class LxActivity extends AppCompatActivity {
                 + "但导入包含恶意行为的脚本仍可能会影响你的系统，请谨慎导入。"));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(content);
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = new RoundedDialogBuilder()
                 .setTitle("自定义源管理（实验性）")
                 .setView(scroll)
                 .setPositiveButton("导入", null)
@@ -3382,7 +3385,7 @@ public class LxActivity extends AppCompatActivity {
                 delete.setTextSize(sp(20));
                 delete.setTextColor(Color.rgb(220, 53, 69));
                 delete.setPadding(dp(10), 0, dp(2), 0);
-                delete.setOnClickListener(v -> new AlertDialog.Builder(this)
+                delete.setOnClickListener(v -> new RoundedDialogBuilder()
                         .setMessage("你真的要移除「" + name + "」吗？")
                         .setPositiveButton("是的", (d, which) -> {
                             try {
@@ -3454,7 +3457,7 @@ public class LxActivity extends AppCompatActivity {
                         toast("最多只能同时存在 20 个源哦🤪 想要继续导入的话，请先移除一些旧的源腾出位置吧");
                         return;
                     }
-                    new AlertDialog.Builder(this)
+                    new RoundedDialogBuilder()
                             .setItems(new String[]{"本地导入", "在线导入", "粘贴导入"},
                                     (dd, which) -> {
                                         dialog.dismiss();
@@ -3486,7 +3489,7 @@ public class LxActivity extends AppCompatActivity {
             }
             return;
         }
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setMessage("桌面歌词功能需要在系统权限设置中授予 LX Music 显示悬浮窗口的权限才能使用，"
                         + "是否去相关界面授予该权限？")
                 .setPositiveButton("去开启", (dialog, which) -> {
@@ -3629,7 +3632,7 @@ public class LxActivity extends AppCompatActivity {
     private void showDavHistoryDialog() {
         List<String> history = davHistory();
         if (history.isEmpty()) {
-            new AlertDialog.Builder(this)
+            new RoundedDialogBuilder()
                     .setTitle("连接历史")
                     .setMessage("这里啥也没有😮")
                     .setPositiveButton("关闭", null)
@@ -3639,7 +3642,7 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(20), dp(8), dp(20), dp(8));
-        AlertDialog dialog = new AlertDialog.Builder(this)
+        AlertDialog dialog = new RoundedDialogBuilder()
                 .setTitle("连接历史")
                 .setView(content)
                 .setNegativeButton("关闭", null)
@@ -3731,7 +3734,7 @@ public class LxActivity extends AppCompatActivity {
                 ui(() -> {
                     setLoading(false);
                     if (!alive()) return;
-                    new AlertDialog.Builder(LxActivity.this)
+                    new RoundedDialogBuilder()
                             .setTitle("同步冲突")
                             .setMessage("云端备份（" + formatSyncTime(cloudModified)
                                     + "）与本地数据（" + formatSyncTime(localModified)
@@ -3818,7 +3821,7 @@ public class LxActivity extends AppCompatActivity {
                 + "3. 指定某首歌：歌曲名\n"
                 + "4. 指定某艺术家：@艺术家");
         content.addView(tips);
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("「不喜欢的歌曲」规则")
                 .setView(content)
                 .setPositiveButton("确认", (dialog, which) -> {
@@ -3843,7 +3846,7 @@ public class LxActivity extends AppCompatActivity {
         text.setPadding(dp(20), dp(12), dp(20), dp(12));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(text);
-        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+        AlertDialog.Builder builder = new RoundedDialogBuilder()
                 .setTitle("错误日志")
                 .setView(scroll)
                 .setNegativeButton("关闭", null);
@@ -3962,7 +3965,7 @@ public class LxActivity extends AppCompatActivity {
                 + "目录不可写时自动回退默认目录。"
                 + (LxDownload.isSafActive(this)
                         ? "当前已用「选择目录」，其优先于手动路径，清除选择后手动路径才生效。" : "")));
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("修改下载目录")
                 .setView(layout)
                 .setPositiveButton("保存", (dialog, which) -> {
@@ -4086,7 +4089,7 @@ public class LxActivity extends AppCompatActivity {
         input.setHint("分钟数，如 45");
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setSingleLine(true);
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("自定义定时关闭")
                 .setView(input)
                 .setPositiveButton("开启", (dialog, which) -> {
@@ -4168,7 +4171,7 @@ public class LxActivity extends AppCompatActivity {
         EditText input = new EditText(this);
         input.setHint("请输入 HTTP 链接");
         input.setSingleLine(true);
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("在线导入")
                 .setView(input)
                 .setPositiveButton("导入", (dialog, which) -> {
@@ -4196,7 +4199,7 @@ public class LxActivity extends AppCompatActivity {
         scriptInput.setMinLines(6);
         scriptInput.setGravity(Gravity.TOP);
         layout.addView(scriptInput);
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("粘贴脚本导入")
                 .setView(layout)
                 .setPositiveButton("导入", (dialog, which) -> {
@@ -4522,7 +4525,7 @@ public class LxActivity extends AppCompatActivity {
         }
         if (downloaded != null) {
             labels.add("删除下载");
-            actions.add(() -> new AlertDialog.Builder(this)
+            actions.add(() -> new RoundedDialogBuilder()
                     .setTitle("删除下载")
                     .setMessage("确定删除「" + safe(song.name) + "」的本地文件？")
                     .setPositiveButton("删除", (dialog, which) -> {
@@ -4534,7 +4537,7 @@ public class LxActivity extends AppCompatActivity {
                     .setNegativeButton("取消", null)
                     .show());
         }
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle(safe(song.name))
                 .setItems(labels.toArray(new String[0]),
                         (dialog, which) -> actions.get(which).run())
@@ -5846,26 +5849,99 @@ public class LxActivity extends AppCompatActivity {
                 LxSettingsUi.isRealSourceName(store)) + " ▾");
     }
 
-    /** 平台选择弹窗（样式同歌单分类弹窗：标题 + 取消；当前项带 ✓）。 */
+    /**
+     * 平台选择（changes20）：底部弹出圆角 16 卡片，当前项红字粗体+
+     * 左侧红圆点，不再用 ✓ 打钩；行高 56、极淡分割线、按下水波纹，
+     * 点行即切换并收起，点卡片外或「取消」关闭。
+     */
     private void showSourceDropdownDialog(TextView btn, ChipListener listener) {
         if (!alive()) return;
         String current = btn.getTag() instanceof String ? (String) btn.getTag() : "";
         boolean realName = LxSettingsUi.isRealSourceName(store);
-        String[] names = new String[SOURCES.length];
-        for (int i = 0; i < SOURCES.length; i++) {
-            names[i] = (SOURCES[i].equals(current) ? "✓ " : "    ")
-                    + LxSettingsUi.sourceName(SOURCES[i], realName);
+
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(cardBg(), dp(16)));
+        card.setElevation(dp(8));
+        card.setPadding(0, dp(8), 0, dp(8));
+
+        TextView title = new TextView(this);
+        title.setText("选择平台");
+        title.setTextSize(sp(15));
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(TEXT_MAIN);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(dp(20), dp(10), dp(20), dp(10));
+        card.addView(title);
+
+        for (String code : SOURCES) {
+            boolean selected = code.equals(current);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(56));
+            row.setPadding(dp(24), 0, dp(24), 0);
+            android.util.TypedValue ripple = new android.util.TypedValue();
+            if (getTheme().resolveAttribute(
+                    android.R.attr.selectableItemBackground, ripple, true)) {
+                row.setBackgroundResource(ripple.resourceId);
+            }
+            View dot = new View(this);
+            dot.setBackground(rounded(selected ? primary() : Color.TRANSPARENT, dp(4)));
+            LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+            dotLp.rightMargin = dp(14);
+            row.addView(dot, dotLp);
+            TextView name = new TextView(this);
+            name.setText(LxSettingsUi.sourceName(code, realName));
+            name.setTextSize(sp(16));
+            name.setTextColor(selected ? primary() : TEXT_MAIN);
+            if (selected) name.setTypeface(Typeface.DEFAULT_BOLD);
+            row.addView(name, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            row.setOnClickListener(v -> {
+                dialog.dismiss();
+                btn.setTag(code);
+                refreshSourceDropdownLabel(btn);
+                listener.onSelected(code);
+            });
+            card.addView(row);
+            View line = divider();
+            LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1);
+            lineLp.leftMargin = dp(46);
+            lineLp.rightMargin = dp(24);
+            line.setLayoutParams(lineLp);
+            card.addView(line);
         }
-        new AlertDialog.Builder(this)
-                .setTitle("选择平台")
-                .setItems(names, (dialog, which) -> {
-                    String code = SOURCES[which];
-                    btn.setTag(code);
-                    refreshSourceDropdownLabel(btn);
-                    listener.onSelected(code);
-                })
-                .setNegativeButton("取消", null)
-                .show();
+
+        TextView cancel = new TextView(this);
+        cancel.setText("取消");
+        cancel.setTextSize(sp(16));
+        cancel.setTextColor(TEXT_SUB);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(dp(20), dp(16), dp(20), dp(12));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        card.addView(cancel);
+
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(dp(12), dp(12), dp(12), dp(12));
+        wrap.addView(card, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dialog.setContentView(wrap);
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setGravity(Gravity.BOTTOM);
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.setDimAmount(0.35f);
+            window.setWindowAnimations(android.R.style.Animation_InputMethod);
+        }
+        dialog.show();
     }
 
     /** 平台 tab 行（搜索页保留横滚；官方 SourceSelector 字号 15；下划线选中态）。 */
@@ -6116,6 +6192,30 @@ public class LxActivity extends AppCompatActivity {
         view.setBackgroundColor(DIVIDER);
         view.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
         return view;
+    }
+
+
+    /**
+     * 圆角对话框 Builder（changes20）：全站 AlertDialog 统一走这里，
+     * create 后套 LxTheme.styleRoundedDialog 圆角 16 卡片+柔和投影；
+     * decor post 再套一次，防 show 时窗口重置背景把圆角冲掉。
+     * 不占用 OnShowListener，原有监听逻辑不受影响。
+     */
+    private class RoundedDialogBuilder extends AlertDialog.Builder {
+        RoundedDialogBuilder() {
+            super(LxActivity.this);
+        }
+
+        @Override
+        public AlertDialog create() {
+            AlertDialog dialog = super.create();
+            LxTheme.styleRoundedDialog(dialog, cardBg(), dp(16));
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().getDecorView().post(
+                        () -> LxTheme.styleRoundedDialog(dialog, cardBg(), dp(16)));
+            }
+            return dialog;
+        }
     }
 
     private GradientDrawable rounded(int color, int radius) {

@@ -420,6 +420,15 @@ public class LxPlayActivity extends AppCompatActivity {
         return pageDark ? 0xCCFFFFFF : theme.secondaryFontColor();
     }
 
+    /**
+     * 歌手·专辑小字色（changes20 加深）：fgSub 是官方 c-450 浅灰，
+     * 压在封面主色浅渐变上几乎看不清；歌手行单独用 c-720 深灰，
+     * 仍弱于歌名但可读。深色页用近白。
+     */
+    private int fgSinger() {
+        return pageDark ? 0xE6FFFFFF : theme.fontShadeColor(720);
+    }
+
     private int dividerColor() {
         return pageDark ? 0x66FFFFFF : LxActivity.DIVIDER;
     }
@@ -513,7 +522,7 @@ public class LxPlayActivity extends AppCompatActivity {
             applyFontShadow(nameView);
         }
         if (singerView != null) {
-            singerView.setTextColor(fgSub());
+            singerView.setTextColor(fgSinger());
             applyFontShadow(singerView);
         }
         if (backIcon != null) backIcon.setIconColor(fgMain());
@@ -585,8 +594,8 @@ public class LxPlayActivity extends AppCompatActivity {
         titleBox.addView(nameView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         singerView = new TextView(this);
-        singerView.setTextSize(12);
-        singerView.setTextColor(fgSub());
+        singerView.setTextSize(13);
+        singerView.setTextColor(fgSinger());
         applyFontShadow(singerView);
         singerView.setGravity(Gravity.CENTER);
         singerView.setSingleLine(true);
@@ -1431,6 +1440,31 @@ public class LxPlayActivity extends AppCompatActivity {
         return view;
     }
 
+
+    /**
+     * 圆角对话框 Builder（changes20）：本页所有 AlertDialog 统一走这里，
+     * create 后套 LxTheme.styleRoundedDialog 圆角 16 卡片+柔和投影；
+     * decor post 再套一次，防 show 时窗口重置背景把圆角冲掉。
+     * 不占用 OnShowListener，原有监听逻辑不受影响。
+     */
+    private class RoundedDialogBuilder extends AlertDialog.Builder {
+        RoundedDialogBuilder() {
+            super(LxPlayActivity.this);
+        }
+
+        @Override
+        public AlertDialog create() {
+            AlertDialog dialog = super.create();
+            int bg = theme == null ? Color.WHITE : theme.surfaceColor();
+            LxTheme.styleRoundedDialog(dialog, bg, dp(16));
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().getDecorView().post(
+                        () -> LxTheme.styleRoundedDialog(dialog, bg, dp(16)));
+            }
+            return dialog;
+        }
+    }
+
     private GradientDrawable rounded(int color, int radius) {
         GradientDrawable drawable = new GradientDrawable();
         drawable.setColor(color);
@@ -2091,7 +2125,7 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     private void confirmDeleteDownload(LxSong song, LxDownload.Item item) {
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("删除下载")
                 .setMessage("确定删除「" + LxActivity.safe(song.name) + "」的本地文件？")
                 .setPositiveButton("删除", (dialog, which) -> {
@@ -2133,7 +2167,7 @@ public class LxPlayActivity extends AppCompatActivity {
                 : qualityLabel(LxActivity.quality(store)));
         appendInfo(sb, "歌曲ID", song.songmid);
         if (song.hash != null && !song.hash.isEmpty()) appendInfo(sb, "Hash", song.hash);
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("歌曲信息")
                 .setMessage(sb.toString().trim())
                 .setPositiveButton("复制歌名", (dialog, which) -> {
@@ -2208,7 +2242,7 @@ public class LxPlayActivity extends AppCompatActivity {
         EditText input = new EditText(this);
         input.setHint("列表名称");
         input.setSingleLine(true);
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("新建列表")
                 .setView(input)
                 .setPositiveButton("创建并收藏", (dialog, which) -> {
@@ -2400,7 +2434,7 @@ public class LxPlayActivity extends AppCompatActivity {
         input.setSingleLine(true);
         int remembered = player.sleepTimerMinutesSetting();
         if (remembered > 0) input.setText(String.valueOf(remembered));
-        new AlertDialog.Builder(this)
+        new RoundedDialogBuilder()
                 .setTitle("定时关闭")
                 .setView(input)
                 .setPositiveButton("确定", (dialog, which) -> {
@@ -3384,7 +3418,7 @@ public class LxPlayActivity extends AppCompatActivity {
         commentMoreButton.setOnClickListener(v -> loadComments(song, commentPage + 1));
         root.addView(commentMoreButton);
 
-        commentDialog = new AlertDialog.Builder(this)
+        commentDialog = new RoundedDialogBuilder()
                 .setTitle(LxActivity.safe(song.name) + " · 评论")
                 .setView(root)
                 .setNegativeButton("关闭", null)
@@ -3813,6 +3847,13 @@ public class LxPlayActivity extends AppCompatActivity {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            // changes20 根治盘面变银灰：复用 Paint 必须每帧 reset。
+            // 旧版上一帧末尾 setColor(0x08FFFFFF) 把 alpha 留在 8/255，
+            // 下一帧径向渐变填充带着这个 alpha 画，盘体近乎透明、
+            // 只剩沟槽线透出背景渐变，整盘银灰且回不去；首帧 alpha
+            // 默认 255 所以初看是深黑，切换歌词行数改尺寸触发重绘即中招。
+            paint.reset();
+            paint.setFlags(Paint.ANTI_ALIAS_FLAG);
             float cx = getWidth() / 2f;
             float cy = getHeight() / 2f;
             float radius = Math.min(cx, cy);
@@ -3820,6 +3861,7 @@ public class LxPlayActivity extends AppCompatActivity {
             float density = getResources().getDisplayMetrics().density;
             // 盘体：中心略亮、边缘沉黑的径向渐变，避免一块死黑
             paint.setStyle(Paint.Style.FILL);
+            paint.setAlpha(255);
             // 深黑压实（changes18）：中心也压到近黑，旧版中心 #2a2a2e +
             // 宽光泽弧叠加在真机上整盘泛银灰像光盘
             paint.setShader(new RadialGradient(cx, cy, radius,
@@ -3885,6 +3927,9 @@ public class LxPlayActivity extends AppCompatActivity {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            // 复用 Paint 每帧 reset，防 alpha/样式残留污染下一帧（见 VinylDiscView）
+            paint.reset();
+            paint.setFlags(Paint.ANTI_ALIAS_FLAG);
             float cx = getWidth() / 2f;
             float cy = getHeight() / 2f;
             float radius = Math.min(cx, cy);
@@ -3934,6 +3979,9 @@ public class LxPlayActivity extends AppCompatActivity {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            // 复用 Paint 每帧 reset，防 alpha/样式残留污染下一帧（见 VinylDiscView）
+            paint.reset();
+            paint.setFlags(Paint.ANTI_ALIAS_FLAG);
             float w = getWidth();
             float h = getHeight();
             if (w <= 0 || h <= 0) return;
