@@ -297,7 +297,7 @@ public class LxActivity extends AppCompatActivity {
     private boolean playlistLoadFailed = false;
     private int playlistSeq = 0;
     private long playlistRetryAfter = 0L;
-    private LinearLayout playlistChips;
+    private TextView playlistSourceBtn; // 平台下拉钮（筛选栏最左）
     private boolean playlistLoaded = false;
     private String playlistSortId = defaultSortId("kw");
     private String playlistTagId = "";
@@ -320,7 +320,7 @@ public class LxActivity extends AppCompatActivity {
     private PlaylistAdapter boardAdapter;
     private TextView boardStatus;
     private int boardSeq = 0;
-    private LinearLayout boardChips;
+    private TextView boardSourceBtn; // 平台下拉钮（紧凑栏左侧）
     private boolean boardLoaded = false;
 
     // 详情页（歌单详情 / 榜单详情 / 我的收藏共用）
@@ -344,6 +344,7 @@ public class LxActivity extends AppCompatActivity {
     private List<LxDownload.Item> downloadItems = new ArrayList<>();
 
     // 我的页（官方设置）
+    private LinearLayout headerBar; // 顶栏行（仅返回桌面/退出应用，两钮都关时整行隐藏）
     private Button headerBackBtn;
     private Button headerExitBtn;
     private LinearLayout myPageRoot;
@@ -800,43 +801,23 @@ public class LxActivity extends AppCompatActivity {
             root.setPadding(0, statusBarHeight, 0, 0);
         }
 
-        // 顶部标题栏：官方 HEADER_HEIGHT=42，标题 18（Vertical/Header），
-        // 右侧动作钮等高紧凑排布（去 Button 默认 minWidth/minHeight，避免挤压标题）
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackgroundColor(surfaceBarBg());
-        header.setElevation(dp(1));
-        header.setPadding(dp(16), 0, dp(6), 0);
-        TextView title = new TextView(this);
-        title.setText("落雪音乐");
-        title.setTextSize(sp(20));
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(TEXT_MAIN);
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        title.setIncludeFontPadding(false);
-        header.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        // 顶栏行：不再放「落雪音乐」大标题与「正在播放」（进播放页走迷你栏），
+        // 只保留设置控制的返回桌面/退出应用两钮右对齐；两钮都关时整行 GONE，
+        // 搜索框真正置顶（显隐由 refreshHeaderButtons 同步控制）
+        headerBar = new LinearLayout(this);
+        headerBar.setOrientation(LinearLayout.HORIZONTAL);
+        headerBar.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        headerBar.setBackgroundColor(surfaceBarBg());
+        headerBar.setElevation(dp(1));
+        headerBar.setPadding(dp(6), 0, dp(6), 0);
         headerBackBtn = headerActionButton("返回桌面");
         headerBackBtn.setOnClickListener(v -> moveTaskToBack(true));
-        header.addView(headerBackBtn);
+        headerBar.addView(headerBackBtn);
         headerExitBtn = headerActionButton("退出应用");
         headerExitBtn.setOnClickListener(v -> finishAffinity());
-        header.addView(headerExitBtn);
+        headerBar.addView(headerExitBtn);
         refreshHeaderButtons();
-        Button nowPlaying = headerActionButton("♪ 正在播放");
-        nowPlaying.setTextColor(primary());
-        nowPlaying.setOnClickListener(v -> {
-            LxSong current = null;
-            try {
-                current = LxPlayer.get(this).currentSong();
-            } catch (Exception ignored) {
-            }
-            if (current != null) LxPlayActivity.start(this);
-            else toast("还没有播放的歌曲");
-        });
-        header.addView(nowPlaying);
-        root.addView(header, new LinearLayout.LayoutParams(
+        root.addView(headerBar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
 
         // 搜索栏（常驻顶部，提交后打开搜索结果页）
@@ -1729,10 +1710,13 @@ public class LxActivity extends AppCompatActivity {
 
     private View buildPlaylistPage() {
         LinearLayout page = pageLayout();
-        // 平台切换（横滚下划线 tab）；切平台重置排序为该平台官方首项、标签回默认（官方 Content 语义）
-        playlistChips = buildSourceChips(playlistSource, code -> {
+        // 筛选栏一行（高 38）：平台下拉（最左）+ 竖分割线 + SortTab 排序横滚
+        // + 竖分割线 + 当前标签钮；切平台重置排序为该平台官方首项、标签回默认（官方 Content 语义）
+        LinearLayout filterBar = new LinearLayout(this);
+        filterBar.setOrientation(LinearLayout.HORIZONTAL);
+        filterBar.setGravity(Gravity.CENTER_VERTICAL);
+        playlistSourceBtn = buildSourceDropdown(playlistSource, code -> {
             playlistSource = code;
-            refreshTabChips(playlistChips, code);
             playlistSortId = defaultSortId(code);
             playlistTagId = "";
             playlistTagName = "默认";
@@ -1740,23 +1724,15 @@ public class LxActivity extends AppCompatActivity {
             refreshPlaylistTagBtn();
             loadPlaylists(true);
         });
-        page.addView(scrollWrap(playlistChips));
-        page.addView(divider());
-        // 筛选栏（官方 SongList HeaderBar 高 38：SortTab 排序横滚 + 当前标签钮 + 来源）
-        LinearLayout filterBar = new LinearLayout(this);
-        filterBar.setOrientation(LinearLayout.HORIZONTAL);
-        filterBar.setGravity(Gravity.CENTER_VERTICAL);
+        filterBar.addView(playlistSourceBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        filterBar.addView(vDivider());
         playlistSortChips = new LinearLayout(this);
         playlistSortChips.setOrientation(LinearLayout.HORIZONTAL);
         playlistSortChips.setPadding(dp(6), 0, dp(6), 0);
         HorizontalScrollView sortScroll = scrollWrap(playlistSortChips);
         filterBar.addView(sortScroll, new LinearLayout.LayoutParams(0, dp(38), 1));
-        View vDivider = new View(this);
-        vDivider.setBackgroundColor(DIVIDER);
-        LinearLayout.LayoutParams vdLp = new LinearLayout.LayoutParams(1, dp(20));
-        vdLp.leftMargin = dp(2);
-        vdLp.rightMargin = dp(2);
-        filterBar.addView(vDivider, vdLp);
+        filterBar.addView(vDivider());
         playlistTagBtn = new TextView(this);
         playlistTagBtn.setTextSize(sp(14));
         playlistTagBtn.setTextColor(TEXT_MAIN);
@@ -2071,12 +2047,18 @@ public class LxActivity extends AppCompatActivity {
 
     private View buildBoardPage() {
         LinearLayout page = pageLayout();
-        boardChips = buildSourceChips(boardSource, code -> {
+        // 紧凑栏一行（高 38）：左平台下拉，右侧留空；榜单数仍走下方 boardStatus 独立行
+        LinearLayout boardBar = new LinearLayout(this);
+        boardBar.setOrientation(LinearLayout.HORIZONTAL);
+        boardBar.setGravity(Gravity.CENTER_VERTICAL);
+        boardSourceBtn = buildSourceDropdown(boardSource, code -> {
             boardSource = code;
-            refreshTabChips(boardChips, code);
             loadBoards();
         });
-        page.addView(scrollWrap(boardChips));
+        boardBar.addView(boardSourceBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(38)));
+        page.addView(boardBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
         page.addView(divider());
         boardStatus = statusView();
         page.addView(boardStatus);
@@ -4125,13 +4107,17 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void refreshHeaderButtons() {
+        boolean showBack = store.getSettingBoolean("common.showBackBtn", false);
+        boolean showExit = store.getSettingBoolean("common.showExitBtn", true);
         if (headerBackBtn != null) {
-            headerBackBtn.setVisibility(store.getSettingBoolean("common.showBackBtn", false)
-                    ? View.VISIBLE : View.GONE);
+            headerBackBtn.setVisibility(showBack ? View.VISIBLE : View.GONE);
         }
         if (headerExitBtn != null) {
-            headerExitBtn.setVisibility(store.getSettingBoolean("common.showExitBtn", true)
-                    ? View.VISIBLE : View.GONE);
+            headerExitBtn.setVisibility(showExit ? View.VISIBLE : View.GONE);
+        }
+        // 两钮都关时整行隐藏，搜索框置顶不留空行
+        if (headerBar != null) {
+            headerBar.setVisibility(showBack || showExit ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -5834,7 +5820,55 @@ public class LxActivity extends AppCompatActivity {
         void onSelected(String code);
     }
 
-    /** 平台 tab 行（官方 SourceSelector 字号 15、横向内边距 15；下划线选中态）。 */
+    /**
+     * 平台下拉钮（歌单/排行榜页，不再独占横滚行）：「平台名 ▾」15sp 主色粗体，
+     * 当前平台 code 存 tag；点击弹五平台列表，选中更新文案并回调 listener。
+     */
+    private TextView buildSourceDropdown(String selected, ChipListener listener) {
+        TextView btn = new TextView(this);
+        btn.setTextSize(sp(15));
+        btn.setTextColor(primary());
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setGravity(Gravity.CENTER);
+        btn.setSingleLine(true);
+        btn.setIncludeFontPadding(false);
+        btn.setPadding(dp(14), 0, dp(10), 0);
+        btn.setTag(selected);
+        refreshSourceDropdownLabel(btn);
+        btn.setOnClickListener(v -> showSourceDropdownDialog(btn, listener));
+        return btn;
+    }
+
+    /** 刷新平台下拉钮文案（按 tag 里的当前 code 与来源名称设置）。 */
+    private void refreshSourceDropdownLabel(TextView btn) {
+        if (btn == null || !(btn.getTag() instanceof String)) return;
+        btn.setText(LxSettingsUi.sourceName((String) btn.getTag(),
+                LxSettingsUi.isRealSourceName(store)) + " ▾");
+    }
+
+    /** 平台选择弹窗（样式同歌单分类弹窗：标题 + 取消；当前项带 ✓）。 */
+    private void showSourceDropdownDialog(TextView btn, ChipListener listener) {
+        if (!alive()) return;
+        String current = btn.getTag() instanceof String ? (String) btn.getTag() : "";
+        boolean realName = LxSettingsUi.isRealSourceName(store);
+        String[] names = new String[SOURCES.length];
+        for (int i = 0; i < SOURCES.length; i++) {
+            names[i] = (SOURCES[i].equals(current) ? "✓ " : "    ")
+                    + LxSettingsUi.sourceName(SOURCES[i], realName);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择平台")
+                .setItems(names, (dialog, which) -> {
+                    String code = SOURCES[which];
+                    btn.setTag(code);
+                    refreshSourceDropdownLabel(btn);
+                    listener.onSelected(code);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 平台 tab 行（搜索页保留横滚；官方 SourceSelector 字号 15；下划线选中态）。 */
     private LinearLayout buildSourceChips(String selected, ChipListener listener) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -5850,20 +5884,20 @@ public class LxActivity extends AppCompatActivity {
         return row;
     }
 
-    /** 来源名称（原名/别名）切换后刷新三处平台 tab 文案。 */
+    /** 来源名称（原名/别名）切换后刷新三处平台文案：搜索页 tab + 歌单/排行榜下拉钮。 */
     private void refreshSourceChipLabels() {
         boolean real = LxSettingsUi.isRealSourceName(store);
-        LinearLayout[] rows = {searchChips, playlistChips, boardChips};
-        for (LinearLayout row : rows) {
-            if (row == null) continue;
-            for (int i = 0; i < row.getChildCount(); i++) {
-                View child = row.getChildAt(i);
+        if (searchChips != null) {
+            for (int i = 0; i < searchChips.getChildCount(); i++) {
+                View child = searchChips.getChildAt(i);
                 if (child instanceof TextView && child.getTag() instanceof String) {
                     ((TextView) child).setText(
                             LxSettingsUi.sourceName((String) child.getTag(), real));
                 }
             }
         }
+        refreshSourceDropdownLabel(playlistSourceBtn);
+        refreshSourceDropdownLabel(boardSourceBtn);
     }
 
     /**
@@ -6064,6 +6098,17 @@ public class LxActivity extends AppCompatActivity {
             paint.setColorFilter(colorFilter);
         }
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /** 竖分割线（筛选栏内隔开平台下拉/排序/分类，高 20 居中）。 */
+    private View vDivider() {
+        View view = new View(this);
+        view.setBackgroundColor(DIVIDER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(1, dp(20));
+        lp.leftMargin = dp(2);
+        lp.rightMargin = dp(2);
+        view.setLayoutParams(lp);
+        return view;
     }
 
     private View divider() {

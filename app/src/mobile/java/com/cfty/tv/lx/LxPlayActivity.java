@@ -93,19 +93,24 @@ import java.util.regex.Pattern;
  * 落雪播放页（官方 PlayDetail Vertical 一比一复刻，第九刀 C）。
  *
  * 官方结构（src/screens/PlayDetail/Vertical）：
- * 顶栏 Header（返回 chevron + 左对齐歌名/歌手 + 定时关闭 + slider 设置弹层）；
  * 中部 PagerView 两页左右滑：封面页 Pic / 歌词页 Lyric；
- * 底部 Player：进度条 + 当前时间/状态/总时长、上一首/播放暂停/下一首、
- * MoreBtn 四键（桌面歌词 / 添加到歌单 / 播放模式 / 评论）。
+ * 底部 Player：进度条 + 当前时间/状态/总时长、上一首/播放暂停/下一首。
  * 官方播放页没有「⋯ 菜单」，也没有收藏/下载/分享/音质/歌曲信息入口
- * （下载官方在列表菜单里还是注释掉的）；这些本壳已有能力收进顶栏 ⋯ 的底部
- * 弹出菜单，不占官方布局（不喜欢已按老楚要求移出播放页菜单，底层逻辑保留
- * 在列表长按菜单/LxPlayer 里）。菜单与设置弹层均为底部弹出列表。
+ * （下载官方在列表菜单里还是注释掉的）；不喜欢已按老楚要求移出播放页
+ * 菜单，底层逻辑保留在列表长按菜单/LxPlayer 里。
+ *
+ * 版式调整（老楚实测后商定，解决左上大标题+右上四图标+底行三按钮
+ * 挤压黑胶唱片、唱片上方被切）：顶栏只留左返回键 + 正中间歌名/歌手·
+ * 专辑两行居中标题 + 右侧等宽占位保真居中；播放三键下面一行五等分
+ * 小图标功能行（定时/音质/收藏/队列/更多，图标+小字标签竖排）替代
+ * 原底行三个大按钮，控制行右端队列键去掉留等宽空格；⋯ 菜单去重
+ * （已在功能行的不再重复），slider 播放页设置收进 ⋯ 菜单；黑胶尺寸
+ * 按 pager 实际可用高度动态收放，整盘完整显示不被切。
  *
  * changes11 B 路（老楚改进）：沉浸式全屏（内容延伸到状态栏/导航栏下，
  * 系统栏透明且图标随背景明暗自动深浅，内容加 insets 安全区 padding）；
  * 黑胶唱片封面（旋转唱片+中心封面圆图+唱针，播放转/暂停停）与黑胶风
- * 三键；当前播放列表移入播放页（顶栏图标+⋯菜单，底部弹层，当前行高亮、
+ * 三键；当前播放列表移入播放页（功能行队列键，底部弹层，当前行高亮、
  * 点选切歌、定位按钮滚到当前行）；动态背景（theme.dynamicBg）开时封面
  * 模糊+深色遮罩铺底并切浅色文字/图标，字体阴影（theme.fontShadow）开时
  * 标题/歌词加 shadowLayer，均在 onResume 现读 store 即时渲染。
@@ -151,9 +156,6 @@ public class LxPlayActivity extends AppCompatActivity {
     /** 封面请求序号：每次 glideCover +1，迟到的 Glide/取色回调凭序号丢弃。 */
     private int coverSeq = 0;
     private IconView backIcon;
-    private IconView queueIcon;
-    private IconView sliderIcon;
-    private IconView moreIcon;
     private IconView addIcon;
     private IconView commentIcon;
     // changes13 老楚黑胶风：封面主色浅渐变背景（平滑过渡）+ 三行歌词 + 人性化控制行
@@ -167,9 +169,18 @@ public class LxPlayActivity extends AppCompatActivity {
     private final List<TextView> lyricLineViews = new ArrayList<>();
     private int lyricLineCount = 3;
     private TextView modeTextView;
-    private TextView qualityPillView;
-    private TextView sleepPillView;
-    private TextView favoritePillView;
+    // 播放三键下面的五格功能行（定时/音质/收藏/队列/更多）：
+    // 图标+小字标签竖排，状态刷新见 refreshFuncRow()/refreshTimerIcon()
+    private IconView timerIcon;
+    private TextView timerLabelView;
+    private IconView qualityIcon;
+    private TextView qualityLabelView;
+    private IconView favoriteIcon;
+    private TextView favoriteLabelView;
+    private IconView funcQueueIcon;
+    private IconView funcMoreIcon;
+    /** 功能行全部小字标签（主题刷新时统一刷次要色，激活态再由刷新函数覆红）。 */
+    private final List<TextView> funcLabelViews = new ArrayList<>();
 
     // 黑胶唱片
     private FrameLayout vinylDisc;
@@ -182,6 +193,8 @@ public class LxPlayActivity extends AppCompatActivity {
     private View labelOuterRingView;
     private View vinylGlossView;
     private int baseCoverSize = 0;
+    /** pager 实测高度 px（布局监听写入，0=尚未布局）：黑胶按可用高度收尺寸。 */
+    private int pagerHeightPx = 0;
     // 黑胶逐帧旋转（changes14）：Choreographer 每帧积分角速度，
     // 播放平滑加速、暂停平滑减速，恒定角速度不跳帧
     private static final float VINYL_FULL_SPEED = 360f / 14f; // 度/秒，14 秒/圈
@@ -224,7 +237,6 @@ public class LxPlayActivity extends AppCompatActivity {
     private IconView playIcon;
     private IconView modeIcon;
     private IconView desktopIcon;
-    private IconView timerIcon;
 
     // 评论对话框状态
     private AlertDialog commentDialog;
@@ -463,7 +475,6 @@ public class LxPlayActivity extends AppCompatActivity {
         contentRoot.setPadding(0, systemBarHeight("status_bar_height"), 0,
                 systemBarHeight("navigation_bar_height"));
         contentRoot.addView(buildHeader());
-        contentRoot.addView(buildTitleBlock());
         contentRoot.addView(buildPager(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
         contentRoot.addView(buildPlayer());
@@ -506,9 +517,12 @@ public class LxPlayActivity extends AppCompatActivity {
             applyFontShadow(singerView);
         }
         if (backIcon != null) backIcon.setIconColor(fgMain());
-        if (queueIcon != null) queueIcon.setIconColor(fgMain());
-        if (sliderIcon != null) sliderIcon.setIconColor(fgMain());
-        if (moreIcon != null) moreIcon.setIconColor(fgMain());
+        // 功能行图标/标签先刷基础色，定时/收藏激活红由下方
+        // refreshTimerIcon()/refreshFuncRow() 再覆上
+        if (qualityIcon != null) qualityIcon.setIconColor(fgMain());
+        if (funcQueueIcon != null) funcQueueIcon.setIconColor(fgMain());
+        if (funcMoreIcon != null) funcMoreIcon.setIconColor(fgMain());
+        for (TextView label : funcLabelViews) label.setTextColor(fgSub());
         if (addIcon != null) addIcon.setIconColor(fgSub());
         if (commentIcon != null) commentIcon.setIconColor(fgSub());
         if (modeIcon != null) modeIcon.setIconColor(fgSub());
@@ -532,7 +546,7 @@ public class LxPlayActivity extends AppCompatActivity {
         }
         applyLyricLineCount();
         refreshModeIcon();
-        refreshPills();
+        refreshFuncRow();
         if (dotCover != null && dotLyric != null) {
             dotCover.setBackground(rounded(lyricPage ? dividerColor() : theme.primaryColor, dp(3)));
             dotLyric.setBackground(rounded(lyricPage ? theme.primaryColor : dividerColor(), dp(3)));
@@ -541,27 +555,53 @@ public class LxPlayActivity extends AppCompatActivity {
         refreshQueueSheet();
     }
 
-    /** 官方 Header：高 42、按钮宽 42、图标 18；此处 48/44/20 保触控，结构一致。 */
+    /**
+     * 顶栏（新版式）：只留左返回键 + 正中间歌名/歌手·专辑两行居中标题 +
+     * 右侧与返回键等宽（44dp）占位，保证标题真居中；原右上定时/slider/
+     * 队列/更多四图标已移走（定时/队列/更多进底部功能行，slider 播放页
+     * 设置收进 ⋯ 菜单）。顶栏高约 54dp 容纳两行标题。
+     */
     private View buildHeader() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(6), 0, dp(6), 0);
         backIcon = iconButton("back", fgMain(), 20, "返回", v -> finish());
-        bar.addView(backIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        bar.addView(backIcon, new LinearLayout.LayoutParams(dp(44), dp(54)));
 
-        View headerSpacer = new View(this);
-        bar.addView(headerSpacer, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        LinearLayout titleBox = new LinearLayout(this);
+        titleBox.setOrientation(LinearLayout.VERTICAL);
+        titleBox.setGravity(Gravity.CENTER);
+        nameView = new TextView(this);
+        nameView.setTextSize(17);
+        nameView.setTypeface(Typeface.DEFAULT_BOLD);
+        nameView.setTextColor(fgMain());
+        applyFontShadow(nameView);
+        nameView.setGravity(Gravity.CENTER);
+        nameView.setSingleLine(true);
+        nameView.setEllipsize(TextUtils.TruncateAt.END);
+        nameView.setIncludeFontPadding(false);
+        nameView.setMinHeight(dp(21));
+        titleBox.addView(nameView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        singerView = new TextView(this);
+        singerView.setTextSize(12);
+        singerView.setTextColor(fgSub());
+        applyFontShadow(singerView);
+        singerView.setGravity(Gravity.CENTER);
+        singerView.setSingleLine(true);
+        singerView.setEllipsize(TextUtils.TruncateAt.END);
+        singerView.setIncludeFontPadding(false);
+        singerView.setMinHeight(dp(15));
+        LinearLayout.LayoutParams singerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        singerLp.topMargin = dp(2);
+        titleBox.addView(singerView, singerLp);
+        bar.addView(titleBox, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-        // 官方：TimeoutExitBtn + slider(SettingPopup)；播放列表/⋯ 为本壳扩展入口
-        timerIcon = iconButton("timer", fgMain(), 20, "定时关闭", v -> showTimerSheet());
-        bar.addView(timerIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
-        sliderIcon = iconButton("slider", fgMain(), 20, "播放页设置", v -> showSettingSheet());
-        bar.addView(sliderIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
-        queueIcon = iconButton("queue", fgMain(), 20, "播放列表", v -> showQueueSheet());
-        bar.addView(queueIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
-        moreIcon = iconButton("more", fgMain(), 20, "更多", v -> showMoreSheet());
-        bar.addView(moreIcon, new LinearLayout.LayoutParams(dp(44), dp(48)));
+        // 右侧等宽占位：与返回键同宽，标题列在屏幕正中间不偏
+        bar.addView(new View(this), new LinearLayout.LayoutParams(dp(44), dp(54)));
         return bar;
     }
 
@@ -577,11 +617,22 @@ public class LxPlayActivity extends AppCompatActivity {
         coverColumn.setClipToPadding(false);
         coverColumn.setPadding(dp(20), dp(4), dp(20), dp(4));
         coverPage = coverColumn;
+        // pager 高度一变（首帧布局/分屏/横竖屏）就按可用高度重收唱片尺寸，
+        // 不靠屏高比例猜；coverColumn 高度由权重决定，不随唱片尺寸变，无循环
+        coverColumn.addOnLayoutChangeListener(
+                (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                    int height = bottom - top;
+                    if (height > 0 && height != pagerHeightPx) {
+                        pagerHeightPx = height;
+                        resizeVinylForLyricLines();
+                    }
+                });
         int screenW = getResources().getDisplayMetrics().widthPixels;
         int screenH = getResources().getDisplayMetrics().heightPixels;
-        // 标题已移左上角；唱片放大一号填纵向（宽度受 wrap+边距约束取 0.83，
-        // 高度封顶 0.42H 保 5/7 行歌词时整盘完整不裁切，行数缩放见 resize）
-        int coverSize = Math.min((int) (screenW * 0.83f), (int) (screenH * 0.42f));
+        // 顶栏/底行省出的空间给唱片：基准放宽到 min(0.85W, 0.46H)；
+        // 实际尺寸再按 pager 可用高度动态收（见 resizeVinylForLyricLines
+        // 与下方布局监听），保整盘完整不被切
+        int coverSize = Math.min((int) (screenW * 0.85f), (int) (screenH * 0.46f));
         // wrap 比唱片大一圈：投影/唱针/光泽全部收在 wrap 内，下方边界不被父容器裁掉
         int wrapW = coverSize + dp(28);
         int wrapH = coverSize + dp(34);
@@ -782,37 +833,6 @@ public class LxPlayActivity extends AppCompatActivity {
         return pager;
     }
 
-    /** 标题块：顶栏下方左对齐（歌名大字单行省略 + 歌手·专辑灰字），与底栏左右边距对齐。 */
-    private View buildTitleBlock() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(2), dp(20), dp(6));
-        nameView = new TextView(this);
-        nameView.setTextSize(24);
-        nameView.setTypeface(Typeface.DEFAULT_BOLD);
-        nameView.setTextColor(fgMain());
-        applyFontShadow(nameView);
-        nameView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        nameView.setSingleLine(true);
-        nameView.setEllipsize(TextUtils.TruncateAt.END);
-        nameView.setIncludeFontPadding(false);
-        box.addView(nameView, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        singerView = new TextView(this);
-        singerView.setTextSize(14);
-        singerView.setTextColor(fgSub());
-        applyFontShadow(singerView);
-        singerView.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        singerView.setSingleLine(true);
-        singerView.setEllipsize(TextUtils.TruncateAt.END);
-        singerView.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams singerLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        singerLp.topMargin = dp(5);
-        box.addView(singerView, singerLp);
-        return box;
-    }
-
     private TextView lyricLineView() {
         TextView view = new TextView(this);
         view.setGravity(Gravity.CENTER);
@@ -866,13 +886,34 @@ public class LxPlayActivity extends AppCompatActivity {
         refreshLyricLines();
     }
 
-    /** 歌词行数越多唱片越收：1 行放大、3 行基准、5/7 行缩小，整页完整不溢出。 */
+    /**
+     * 黑胶尺寸：基准尺寸×歌词行数缩放（1 行放大、3 行基准、5/7 行缩小），
+     * 再按 pager 可用高度封顶——pager 高 - 歌词盒高（含与唱片间距）-
+     * 边距（coverColumn 上下 padding + 呼吸留白）- wrap 额外高 dp(34)，
+     * 下限 dp(160)；整盘完整显示、上方不被切。pager 尚未布局
+     * （pagerHeightPx=0）时先按基准走，布局监听量到高度后再收。
+     */
     private void resizeVinylForLyricLines() {
         if (vinylWrapView == null || vinylDisc == null || baseCoverSize <= 0) return;
         float scale = lyricLineCount <= 1 ? 1.02f
                 : lyricLineCount >= 7 ? 0.76f
                 : lyricLineCount >= 5 ? 0.88f : 1f;
         int size = (int) (baseCoverSize * scale);
+        if (pagerHeightPx > 0) {
+            int lyricBoxH = 0;
+            if (lyricBoxView != null) {
+                // 行数/行距刚改时实测高还是旧值，现量一次（高度与宽度无关）
+                int unspec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+                lyricBoxView.measure(unspec, unspec);
+                lyricBoxH = lyricBoxView.getMeasuredHeight();
+                ViewGroup.LayoutParams boxLp = lyricBoxView.getLayoutParams();
+                if (boxLp instanceof ViewGroup.MarginLayoutParams) {
+                    lyricBoxH += ((ViewGroup.MarginLayoutParams) boxLp).topMargin;
+                }
+            }
+            int avail = pagerHeightPx - lyricBoxH - dp(20) - dp(34);
+            size = Math.min(size, Math.max(dp(160), avail));
+        }
         int label = (int) (size * 0.47f);
         setSize(vinylWrapView, size + dp(28), size + dp(34));
         setSize(vinylShadowFarView, (int) (size * 0.96f), (int) (size * 0.96f));
@@ -1032,7 +1073,7 @@ public class LxPlayActivity extends AppCompatActivity {
         return layer;
     }
 
-    /** 底部播放区：进度条 + 时间行 + 控制行 + 底行三按钮，左右边距与标题对齐。 */
+    /** 底部播放区：进度条 + 时间行 + 控制行 + 五格功能行，左右边距 dp(20)。 */
     private View buildPlayer() {
         LinearLayout playerBox = new LinearLayout(this);
         playerBox.setOrientation(LinearLayout.VERTICAL);
@@ -1093,7 +1134,8 @@ public class LxPlayActivity extends AppCompatActivity {
         info.addView(durationView);
         playerBox.addView(info);
 
-        // 控制行（老楚图）：左模式文字 / 上一曲灰圆 / 大红圆播放 / 下一曲灰圆 / 右队列。
+        // 控制行（老楚图）：左模式文字 / 上一曲灰圆 / 大红圆播放 / 下一曲灰圆 /
+        // 右等宽空格（队列已移下面功能行，此处留空保播放键真居中）。
         // 五等分权重格子，窄屏也不挤压（changes14 修队列图标被挤出屏幕）。
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
@@ -1142,24 +1184,43 @@ public class LxPlayActivity extends AppCompatActivity {
         });
         controls.addView(controlCell(greyControl(next, 52), 52, 52),
                 new LinearLayout.LayoutParams(0, dp(76), 1));
-        IconView queueBtn = iconButton("queue", fgMain(), 24, "播放列表", v -> showQueueSheet());
-        controls.addView(controlCell(queueBtn, 52, 52),
+        controls.addView(controlCell(new View(this), 52, 52),
                 new LinearLayout.LayoutParams(0, dp(76), 1));
         playerBox.addView(controls);
 
-        // 底行三按钮：音质 / 睡眠 / 收藏（均衡器不要；桌面歌词/加歌单/评论在 ⋯ 菜单）
-        LinearLayout pills = new LinearLayout(this);
-        pills.setOrientation(LinearLayout.HORIZONTAL);
-        pills.setPadding(0, dp(8), 0, 0);
-        pills.setClipChildren(false);
-        qualityPillView = pillButton("音质", v -> showQualitySheet());
-        sleepPillView = pillButton("睡眠", v -> showTimerSheet());
-        favoritePillView = pillButton("收藏", v -> showFavoriteSheet());
-        pills.addView(qualityPillView, pillLp(0));
-        pills.addView(sleepPillView, pillLp(dp(10)));
-        pills.addView(favoritePillView, pillLp(dp(10)));
-        playerBox.addView(pills);
-        refreshPills();
+        // 功能行（新版式）：播放三键下面一行五等分小图标格子（图标+小字
+        // 标签竖排、整格可点），替代原底行音质/睡眠/收藏三个大按钮；
+        // 顺序定时/音质/收藏/队列/更多，桌面歌词/加歌单/评论/设置在 ⋯ 菜单
+        LinearLayout funcRow = new LinearLayout(this);
+        funcRow.setOrientation(LinearLayout.HORIZONTAL);
+        funcRow.setPadding(0, dp(2), 0, 0);
+        funcRow.setClipChildren(false);
+        funcLabelViews.clear();
+        timerIcon = new IconView(this, "timer", fgMain(), dp(22));
+        timerLabelView = funcLabel("定时");
+        funcRow.addView(funcCell(timerIcon, timerLabelView, "定时关闭",
+                v -> showTimerSheet()),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        qualityIcon = new IconView(this, "quality", fgMain(), dp(22));
+        qualityLabelView = funcLabel(qualityShortLabel(LxActivity.quality(store)));
+        funcRow.addView(funcCell(qualityIcon, qualityLabelView, "音质切换",
+                v -> showQualitySheet()),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        favoriteIcon = new IconView(this, "heart", fgMain(), dp(22));
+        favoriteLabelView = funcLabel("收藏");
+        funcRow.addView(funcCell(favoriteIcon, favoriteLabelView, "收藏",
+                v -> showFavoriteSheet()),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        funcQueueIcon = new IconView(this, "queue", fgMain(), dp(22));
+        funcRow.addView(funcCell(funcQueueIcon, funcLabel("队列"), "播放列表",
+                v -> showQueueSheet()),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        funcMoreIcon = new IconView(this, "more", fgMain(), dp(22));
+        funcRow.addView(funcCell(funcMoreIcon, funcLabel("更多"), "更多",
+                v -> showMoreSheet()),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        playerBox.addView(funcRow);
+        refreshFuncRow();
         refreshDesktopIcon();
         refreshTimerIcon();
         return playerBox;
@@ -1262,47 +1323,68 @@ public class LxPlayActivity extends AppCompatActivity {
         return wrap;
     }
 
-    private LinearLayout.LayoutParams pillLp(int leftMargin) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
-        lp.leftMargin = leftMargin;
-        return lp;
-    }
-
-    private TextView pillButton(String text, View.OnClickListener click) {
+    /** 功能行小字标签：11sp 次要色居中单行，登记进 funcLabelViews 供主题刷新。 */
+    private TextView funcLabel(String text) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextSize(16);
-        view.setTextColor(Color.rgb(38, 38, 38));
+        view.setTextSize(11);
+        view.setTextColor(fgSub());
         view.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0x99FFFFFF);
-        bg.setCornerRadius(dp(14));
-        bg.setStroke(Math.max(1, dp(1)), 0x14000000);
-        view.setBackground(bg);
-        view.setElevation(dp(1));
-        view.setClickable(true);
-        view.setOnClickListener(click);
+        view.setSingleLine(true);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+        view.setIncludeFontPadding(false);
+        funcLabelViews.add(view);
         return view;
     }
 
-    /** 底行三按钮状态：音质带当前值、睡眠定时中变红、收藏已收藏变红。 */
-    private void refreshPills() {
-        if (qualityPillView != null) {
-            setTextIfChanged(qualityPillView, "音质");
+    /** 功能行一格：图标（约 22dp）+ 标签竖排居中，整格可点带水波。 */
+    private View funcCell(IconView icon, TextView label, String desc,
+                          View.OnClickListener click) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER);
+        cell.setPadding(0, dp(6), 0, dp(4));
+        cell.setClickable(true);
+        cell.setFocusable(true);
+        cell.setContentDescription(desc);
+        TypedValue ripple = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)) {
+            cell.setBackgroundResource(ripple.resourceId);
         }
-        if (sleepPillView != null && player != null) {
-            boolean active = player.isSleepTimerActive();
-            setTextIfChanged(sleepPillView, active
-                    ? "睡眠 " + formatMs(player.getSleepTimerRemainingMs()) : "睡眠");
-            sleepPillView.setTextColor(active ? ACCENT : Color.rgb(38, 38, 38));
+        cell.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+        LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        labelLp.topMargin = dp(3);
+        cell.addView(label, labelLp);
+        cell.setOnClickListener(click);
+        return cell;
+    }
+
+    /** 功能行音质标签短名：128k/320k/FLAC/24bit（格子窄，FLAC 24bit 全称放不下）。 */
+    private String qualityShortLabel(String quality) {
+        if ("flac24bit".equals(quality)) return "24bit";
+        return qualityLabel(quality);
+    }
+
+    /**
+     * 功能行状态：音质标签显当前音质短名、收藏已收藏图标变红心+标签
+     * 「已收藏」变红；定时激活红见 refreshTimerIcon()。
+     */
+    private void refreshFuncRow() {
+        if (qualityLabelView != null && store != null) {
+            setTextIfChanged(qualityLabelView, qualityShortLabel(LxActivity.quality(store)));
         }
-        if (favoritePillView != null) {
-            setTextIfChanged(favoritePillView, favoriteState ? "已收藏" : "收藏");
-            favoritePillView.setTextColor(favoriteState ? ACCENT : Color.rgb(38, 38, 38));
+        if (favoriteIcon != null) {
+            favoriteIcon.setIcon(favoriteState ? "heart-fill" : "heart");
+            favoriteIcon.setIconColor(favoriteState ? ACCENT : fgMain());
+        }
+        if (favoriteLabelView != null) {
+            setTextIfChanged(favoriteLabelView, favoriteState ? "已收藏" : "收藏");
+            favoriteLabelView.setTextColor(favoriteState ? ACCENT : fgSub());
         }
     }
 
-    /** 底行收藏：弹选择窗口（默认收藏 / 已有歌单 / 新建列表），见 showAddToListSheet。 */
+    /** 功能行收藏：弹选择窗口（默认收藏 / 已有歌单 / 新建列表），见 showAddToListSheet。 */
     private void showFavoriteSheet() {
         if (currentSong == null) {
             toast("暂无播放歌曲");
@@ -1311,7 +1393,7 @@ public class LxPlayActivity extends AppCompatActivity {
         showAddToListSheet();
     }
 
-    /** 是否已收藏到任一处（默认收藏或任一用户歌单）：底行按钮变红的依据。 */
+    /** 是否已收藏到任一处（默认收藏或任一用户歌单）：功能行收藏变红的依据。 */
     private boolean isCollected(LxSong song) {
         if (song == null) return false;
         if (LxActivity.isFavorite(store, song)) return true;
@@ -1321,12 +1403,12 @@ public class LxPlayActivity extends AppCompatActivity {
         return false;
     }
 
-    /** 收藏动作后同步底行按钮状态（当前曲才刷新）。 */
+    /** 收藏动作后同步功能行收藏状态（当前曲才刷新）。 */
     private void syncFavoriteState(LxSong song) {
         if (song != null && currentSong != null
                 && LxActivity.songKey(song).equals(LxActivity.songKey(currentSong))) {
             favoriteState = isCollected(song);
-            refreshPills();
+            refreshFuncRow();
         }
     }
 
@@ -1432,10 +1514,10 @@ public class LxPlayActivity extends AppCompatActivity {
         }
     }
 
-    /** 收藏状态只存字段，菜单打开时现读渲染（官方播放页无收藏键）。 */
+    /** 收藏状态存字段并刷功能行收藏格（红心/已收藏）。 */
     private void updateFavoriteButton(boolean favorite) {
         favoriteState = favorite;
-        refreshPills();
+        refreshFuncRow();
     }
 
     private void updateDownloadButton(LxSong song) {
@@ -1465,10 +1547,14 @@ public class LxPlayActivity extends AppCompatActivity {
         desktopIcon.setIconColor(on ? theme.primaryColor : fgSub());
     }
 
+    /** 功能行定时格：定时激活时图标+标签变红，未激活回基础色。 */
     private void refreshTimerIcon() {
         if (timerIcon == null || player == null) return;
-        timerIcon.setIconColor(player.isSleepTimerActive()
-                ? theme.primaryColor : fgMain());
+        boolean active = player.isSleepTimerActive();
+        timerIcon.setIconColor(active ? ACCENT : fgMain());
+        if (timerLabelView != null) {
+            timerLabelView.setTextColor(active ? ACCENT : fgSub());
+        }
     }
 
     private String sourceName(String source) {
@@ -1664,7 +1750,12 @@ public class LxPlayActivity extends AppCompatActivity {
         return divider;
     }
 
-    /** ⋯ 菜单：官方播放页没有的本壳能力全清单（逐项见 notes 对照表）。 */
+    /**
+     * ⋯ 菜单（功能行「更多」）：只留功能行没有的本壳能力——添加到歌单/
+     * 评论/下载/删除下载/桌面歌词/播放页设置/分享/歌曲信息；播放列表/
+     * 音质切换/定时关闭/收藏已在功能行，不再重复（slider 播放页设置
+     * 原在顶栏，现收进这里）。
+     */
     private void showMoreSheet() {
         if (!alive()) return;
         if (currentSong == null) {
@@ -1674,7 +1765,7 @@ public class LxPlayActivity extends AppCompatActivity {
         final LxSong song = currentSong;
         boolean local = LxDownload.isLocalSong(song);
         favoriteState = isCollected(song);
-        final boolean defaultFav = LxActivity.isFavorite(store, song);
+        refreshFuncRow();
         LxDownload.Item downloaded = local ? null : LxDownload.find(this, song, null);
 
         LinearLayout list = new LinearLayout(this);
@@ -1717,17 +1808,7 @@ public class LxPlayActivity extends AppCompatActivity {
         list.addView(head);
         list.addView(menuDivider());
 
-        list.addView(menuRow(defaultFav ? "heart-fill" : "heart",
-                defaultFav ? "取消默认收藏" : "收藏到默认收藏", "", false, v -> {
-                    dismissSheet();
-                    boolean now = LxActivity.toggleFavorite(store, song);
-                    syncFavoriteState(song);
-                    toast(now ? "已收藏到默认收藏" : "已取消默认收藏");
-                }));
         list.addView(menuRow("add-music", "添加到歌单", "›", false, v -> showAddToListSheet()));
-        int queueSize = player.queue().size();
-        list.addView(menuRow("queue", "播放列表",
-                queueSize > 0 ? queueSize + " 首 ›" : "空 ›", false, v -> showQueueSheet()));
         list.addView(menuRow("comment", "评论", "", false, v -> {
             dismissSheet();
             showComments();
@@ -1746,18 +1827,14 @@ public class LxPlayActivity extends AppCompatActivity {
                     confirmDeleteDownload(song, downloaded);
                 }));
             }
-            list.addView(menuRow("quality", "音质切换",
-                    qualityLabel(LxActivity.quality(store)) + " ›", false, v -> showQualitySheet()));
         }
-        String timerValue = player.isSleepTimerActive()
-                ? formatMs(player.getSleepTimerRemainingMs()) + " ›" : "关 ›";
-        list.addView(menuRow("timer", "定时关闭", timerValue, false, v -> showTimerSheet()));
         boolean desktopOn = LxDesktopLyric.isEnabledSetting(this) || LxDesktopLyric.isRunning();
         list.addView(menuRow(desktopOn ? "lyric-on" : "lyric-off", "桌面歌词",
                 desktopOn ? "开" : "关", false, v -> {
                     dismissSheet();
                     toggleDesktopLyric();
                 }));
+        list.addView(menuRow("slider", "播放页设置", "›", false, v -> showSettingSheet()));
         // 不喜欢已按老楚要求移出播放页菜单（底层 toggleDislike/列表长按入口保留）
         list.addView(menuRow("share", "分享", "", false, v -> {
             dismissSheet();
@@ -1773,7 +1850,7 @@ public class LxPlayActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ 当前播放列表
 
     /**
-     * 当前播放列表（顶栏图标 / ⋯ 菜单入口）：底部弹层显示 LxPlayer.queue()，
+     * 当前播放列表（功能行队列键入口）：底部弹层显示 LxPlayer.queue()，
      * 当前行主色高亮+播放指示，点行切歌播放（弹层不关，高亮跟随切歌），
      * 「定位当前」滚动到当前播放行；空队列给提示。
      */
@@ -2275,6 +2352,7 @@ public class LxPlayActivity extends AppCompatActivity {
                     LxActivity.QUALITY_NAMES[i], selected ? "当前" : "", false, v -> {
                         dismissSheet();
                         LxActivity.setQuality(store, quality);
+                        refreshFuncRow();
                         refreshStatus();
                         toast("音质已切换为 " + qualityLabel(quality) + "，下次播放生效");
                     }));
@@ -3621,7 +3699,7 @@ public class LxPlayActivity extends AppCompatActivity {
             updatePlayButton(player.isPlaying());
             updateLyricHighlight(position);
             refreshTimerIcon();
-            refreshPills();
+            refreshFuncRow();
             refreshStatus();
         } catch (Exception ignored) {
         }
