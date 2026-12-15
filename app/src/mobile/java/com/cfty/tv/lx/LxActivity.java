@@ -1896,7 +1896,7 @@ public class LxActivity extends AppCompatActivity {
             rank.setText(String.valueOf(i + 1));
             rank.setTextSize(sp(14));
             rank.setTypeface(i < 3 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            rank.setTextColor(i < 3 ? Color.rgb(230, 50, 50) : TEXT_SUB);
+            rank.setTextColor(i < 3 ? primary() : TEXT_SUB);
             rank.setGravity(Gravity.CENTER);
             rank.setIncludeFontPadding(false);
             row.addView(rank, new LinearLayout.LayoutParams(dp(26),
@@ -2633,7 +2633,7 @@ public class LxActivity extends AppCompatActivity {
         detailMultiBar.addView(multiSpacer,
                 new LinearLayout.LayoutParams(0, dp(1), 1));
         detailMultiDeleteBtn = smallActionButton("删除所选(0)");
-        detailMultiDeleteBtn.setTextColor(Color.rgb(220, 53, 53));
+        detailMultiDeleteBtn.setTextColor(primary());
         detailMultiDeleteBtn.setOnClickListener(v -> deleteSelectedDownloads());
         detailMultiBar.addView(detailMultiDeleteBtn);
         TextView multiCancelBtn = smallActionButton("取消");

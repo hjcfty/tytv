@@ -1803,7 +1803,7 @@ public class LxPlayActivity extends AppCompatActivity {
         if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)) {
             row.setBackgroundResource(ripple.resourceId);
         }
-        int color = danger ? Color.rgb(220, 53, 69) : theme.labelColor();
+        int color = danger ? theme.controlColor() : theme.labelColor();
         if (icon == null) {
             View spacer = new View(this);
             LinearLayout.LayoutParams spacerLp = new LinearLayout.LayoutParams(dp(24), dp(24));
