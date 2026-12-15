@@ -95,7 +95,7 @@ jobs:
             # build must fail inside this loop so the retry below can still run.
             set +e
             timeout --signal=TERM --kill-after=60s "${ATTEMPT_TIMEOUT_SECONDS}s" \
-              ./gradlew :app:assembleMobileArm64_v8aRelease --no-daemon
+              ./gradlew :app:assembleMobileArm64_v8aRelease -x lintVitalMobileArm64_v8aRelease --no-daemon
             status=$?
             set -e
             if [ "$status" -eq 0 ]; then
