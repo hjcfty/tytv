@@ -21,7 +21,7 @@ env:
 
 jobs:
   build:
-    name: Build mobile arm64 debug APK
+    name: Build mobile arm64 release APK
     runs-on: ubuntu-latest
     timeout-minutes: 65
 
@@ -82,7 +82,7 @@ jobs:
             git push
           fi
 
-      - name: Assemble debug APK
+      - name: Assemble release APK
         timeout-minutes: 55
         env:
           BUILD_ATTEMPTS: "2"
@@ -95,7 +95,7 @@ jobs:
             # build must fail inside this loop so the retry below can still run.
             set +e
             timeout --signal=TERM --kill-after=60s "${ATTEMPT_TIMEOUT_SECONDS}s" \
-              ./gradlew :app:assembleMobileArm64_v8aDebug --no-daemon
+              ./gradlew :app:assembleMobileArm64_v8aRelease --no-daemon
             status=$?
             set -e
             if [ "$status" -eq 0 ]; then
@@ -103,10 +103,10 @@ jobs:
             fi
             if [ "$status" -eq 124 ] || [ "$status" -eq 125 ]; then
               # 124 = GNU timeout expired; 125 = the timeout wrapper itself failed or terminated the attempt.
-              echo "::warning title=Build attempt timed out::assembleMobileArm64_v8aDebug did not finish within ${ATTEMPT_TIMEOUT_SECONDS}s on attempt ${attempt} (exit ${status})."
+              echo "::warning title=Build attempt timed out::assembleMobileArm64_v8aRelease did not finish within ${ATTEMPT_TIMEOUT_SECONDS}s on attempt ${attempt} (exit ${status})."
             fi
             if [ "$attempt" -ge "$BUILD_ATTEMPTS" ]; then
-              echo "::error title=Debug build failed::assembleMobileArm64_v8aDebug failed on attempt ${attempt} of ${BUILD_ATTEMPTS} (last exit status ${status})."
+              echo "::error title=Release build failed::assembleMobileArm64_v8aRelease failed on attempt ${attempt} of ${BUILD_ATTEMPTS} (last exit status ${status})."
               exit 1
             fi
             echo "::warning title=Retrying debug build::Attempt ${attempt} exited with ${status}; retrying once. This covers transient runner saturation, network, and AAPT2 daemon failures, not deterministic build errors."
@@ -118,19 +118,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          mapfile -t apks < <(find app/build/outputs/apk -name '*.apk' -path '*debug*')
+          mapfile -t apks < <(find app/build/outputs/apk -name '*.apk' -path '*release*')
           if [ "${#apks[@]}" -ne 1 ]; then
-            echo "::error title=Unexpected APK count::Expected exactly one debug APK, found ${#apks[@]}."
+            echo "::error title=Unexpected APK count::Expected exactly one release APK, found ${#apks[@]}."
             printf '%s\n' "${apks[@]}"
             exit 1
           fi
-          cp "${apks[0]}" dist/tytv-mobile-arm64-debug.apk
+          cp "${apks[0]}" dist/tytv-mobile-arm64-release.apk
           ls -lh dist/
 
-      - name: Upload debug APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: tytv-mobile-arm64-debug
+          name: tytv-mobile-arm64-release
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 14
@@ -140,6 +140,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view debug-latest >/dev/null 2>&1 || gh release create debug-latest --title "天扬影视 debug 最新版" --notes "自动构建，push 即更新" --prerelease
-          cd dist && zip -9 -q tytv-mobile-arm64-debug.zip tytv-mobile-arm64-debug.apk && cd ..
-          gh release upload debug-latest dist/tytv-mobile-arm64-debug.apk dist/tytv-mobile-arm64-debug.zip --clobber
+          gh release view debug-latest >/dev/null 2>&1 || gh release create debug-latest --title "天扬影视 release 最新版" --notes "自动构建，push 即更新" --prerelease
+          cd dist && zip -9 -q tytv-mobile-arm64-release.zip tytv-mobile-arm64-release.apk && cd ..
+          gh release upload debug-latest dist/tytv-mobile-arm64-release.apk dist/tytv-mobile-arm64-release.zip --clobber
