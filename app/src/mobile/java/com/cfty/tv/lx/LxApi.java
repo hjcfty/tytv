@@ -55,7 +55,7 @@ import okhttp3.Response;
  * - LxSong.types 为斜杠分隔的可用音质，如 "128k/320k/flac/flac24bit"，无信息时为空串。
  * - LxSong.img 能从列表结果直接拿到的已填好；kw 歌单详情/搜索、kg 榜单/搜索等
  *   接口本身不带封面时为空串，用 pic() 逐首补查。所有出口的 img 都经
- *   normalizeImgUrl 归一化（协议相对 // 补 https、http 明文升 https、{size} 换 400）。
+ *   normalizeImgUrl 归一化（协议相对 // 补 https、http 明文升 https、{size} 换 200（小图，列表不卡））。
  * - boards() 返回的 LxPlaylist.id 是纯数字 bangid，boardDetail 也接受官方的 "kw__93" 形式。
  * - songLists() 返回的 id 原样传给 songListDetail()（kw 为 "digest-8__123"、kg 为 "id_123" 形式）。
  * - songListTags()/songList() 为歌单广场分类筛选接口（Callback 主线程回调，JSONObject）；
@@ -410,7 +410,7 @@ public class LxApi {
 
     /**
      * 封面 URL 归一化：去空白、协议相对 // 补 https、http 明文升 https
-     * （避免壳子 cleartext 策略拦截导致整片占位）、酷狗 {size} 占位换 400
+     * （避免壳子 cleartext 策略拦截导致整片占位）、酷狗 {size} 占位换 200
      * （双列大封面不糊，小图 Glide 自行降采样）。
      * 例外（changes18 实测根源）：酷我 pic 接口返回的 imgN.kwcdn.kuwo.cn
      * 主机不支持 TLS，https 直接断连（RemoteDisconnected），一律升 https
@@ -421,7 +421,7 @@ public class LxApi {
      */
     static String normalizeImgUrl(String url) {
         if (url == null) return "";
-        String img = url.trim().replace("{size}", "400");
+        String img = url.trim().replace("{size}", "200");
         if (img.isEmpty() || "null".equals(img) || "NO_PIC".equals(img)) return "";
         if (img.startsWith("//")) img = "https:" + img;
         else if (img.startsWith("http://")) img = "https://" + img.substring(7);
@@ -688,7 +688,7 @@ public class LxApi {
         song.albumId = str(info, "AlbumID");
         song.songmid = str(info, "Audioid");
         song.hash = str(info, "FileHash");
-        // 搜索结果项带 Image（{size} 占位，出口归一化换 400）；无则靠 pic() 补
+        // 搜索结果项带 Image（{size} 占位，出口归一化换 200）；无则靠 pic() 补
         song.img = firstStr(info, "Image", "imgurl", "img");
         song.duration = parseInt(str(info, "Duration"));
         // 官方 kg/musicSearch.js：各音质独立 hash，取链必须按音质取
@@ -2543,7 +2543,7 @@ public class LxApi {
             if (imgsize != null && imgsize.size() > 0) {
                 img = img.replace("{size}", imgsize.get(0).getAsString());
             } else {
-                img = img.replace("{size}", "400");
+                img = img.replace("{size}", "200");
             }
             return img;
         } catch (Exception e) {

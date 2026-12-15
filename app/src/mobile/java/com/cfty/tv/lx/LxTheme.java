@@ -13,7 +13,14 @@ import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsetsController;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
+import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.AbsListView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -592,5 +599,130 @@ public class LxTheme {
 
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
+    }
+
+    /**
+     * 可下滑收回的底部弹层容器（changes23）：任意底部弹层（播放页
+     * 设置/播放列表/收藏窗/更多菜单/平台选择）统一用它作根布局。
+     * 手势规则：内容已滚到顶（或从顶部把手区起手）时向下拉动整层
+     * 跟随手指下移；松手位移超过层高 1/4 或下滑速度够快则滑出
+     * 关闭，否则回弹归位。内容还能向上滚时不拦截，列表/滚动区
+     * 正常滚动；横向滑动不拦截（滑杆拖动不受影响）。
+     */
+    public static class DragSheetLayout extends LinearLayout {
+        private Dialog dialog;
+        private View scrollChild;
+        private float downX, downY;
+        private boolean dragging;
+        private VelocityTracker velocity;
+
+        public DragSheetLayout(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+        }
+
+        /** 绑定所属 Dialog（拖拽关闭时 dismiss 它）。 */
+        public void bindDialog(Dialog dialog) { this.dialog = dialog; }
+
+        /** 登记可滚动内容（ScrollView/ListView），滚到顶才允许拖拽收回。 */
+        public void setScrollChild(View view) { this.scrollChild = view; }
+
+        private boolean contentCanScrollUp() {
+            View v = scrollChild;
+            if (v == null) v = findScrollable(this);
+            if (v instanceof AbsListView) {
+                AbsListView list = (AbsListView) v;
+                if (list.getFirstVisiblePosition() > 0) return true;
+                View first = list.getChildAt(0);
+                return first != null && first.getTop() < list.getPaddingTop();
+            }
+            if (v instanceof ScrollView) return v.getScrollY() > 0;
+            return false;
+        }
+
+        private static View findScrollable(View v) {
+            if (v instanceof AbsListView || v instanceof ScrollView) return v;
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    View found = findScrollable(g.getChildAt(i));
+                    if (found != null) return found;
+                }
+            }
+            return null;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = ev.getX(); downY = ev.getY(); dragging = false;
+                    recycleVelocity();
+                    velocity = VelocityTracker.obtain();
+                    velocity.addMovement(ev);
+                    break;
+                case MotionEvent.ACTION_MOVE: {
+                    if (velocity != null) velocity.addMovement(ev);
+                    float dy = ev.getY() - downY;
+                    float dx = ev.getX() - downX;
+                    int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+                    // 顶部把手区（56dp 内）起手恒可拖；其余区域内容滚到顶才拖
+                    boolean fromHandle = downY < 56 * getResources().getDisplayMetrics().density;
+                    if (dy > slop && dy > Math.abs(dx) * 1.2f
+                            && (fromHandle || !contentCanScrollUp())) {
+                        dragging = true;
+                        return true;
+                    }
+                    break;
+                }
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    recycleVelocity();
+                    break;
+                default:
+                    break;
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!dragging) return super.onTouchEvent(ev);
+            if (velocity != null) velocity.addMovement(ev);
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE:
+                    setTranslationY(Math.max(0f, ev.getY() - downY));
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL: {
+                    float vy = 0f;
+                    if (velocity != null) {
+                        velocity.computeCurrentVelocity(1000);
+                        vy = velocity.getYVelocity();
+                    }
+                    recycleVelocity();
+                    dragging = false;
+                    float density = getResources().getDisplayMetrics().density;
+                    boolean dismiss = getTranslationY() > getHeight() * 0.25f
+                            || (vy > 800 * density && getTranslationY() > 24 * density);
+                    if (dismiss && dialog != null) {
+                        animate().translationY(getHeight()).setDuration(180)
+                                .withEndAction(() -> {
+                                    if (dialog != null) dialog.dismiss();
+                                    setTranslationY(0f);
+                                }).start();
+                    } else {
+                        animate().translationY(0f).setDuration(200).start();
+                    }
+                    return true;
+                }
+                default:
+                    return true;
+            }
+        }
+
+        private void recycleVelocity() {
+            if (velocity != null) { velocity.recycle(); velocity = null; }
+        }
     }
 }

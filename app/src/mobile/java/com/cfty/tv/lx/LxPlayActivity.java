@@ -1744,8 +1744,8 @@ public class LxPlayActivity extends AppCompatActivity {
     private Dialog showSheetInternal(String title, View content, boolean scrollable) {
         if (!alive()) return null;
         if (sheetDialog != null) sheetDialog.dismiss();
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        // changes23：弹层根布局可下滑拖拽收回（把手区/内容滚到顶时下拉）
+        LxTheme.DragSheetLayout root = new LxTheme.DragSheetLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(theme.mainBackgroundColor());
         float r = dp(16);
@@ -1791,6 +1791,7 @@ public class LxPlayActivity extends AppCompatActivity {
             int scrollH = Math.min(content.getMeasuredHeight(), maxH);
             root.addView(scroll, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, scrollH));
+            root.setScrollChild(scroll);
         } else {
             root.addView(content, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1826,6 +1827,7 @@ public class LxPlayActivity extends AppCompatActivity {
                 lastQueueSig = "";
             }
         });
+        root.bindDialog(dialog);
         sheetDialog = dialog;
         dialog.show();
         return dialog;
