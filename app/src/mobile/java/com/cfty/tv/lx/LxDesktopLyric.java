@@ -60,7 +60,6 @@ import java.util.regex.Pattern;
  * textPosition.y 垂直对齐 top|center|bottom（当前行在多行窗口中的位置）/
  * position.x、position.y 窗口位置（拖动松手保存；旧版存 SharedPreferences
  * lx_desktop_lyric 的 x/y，settings 无位置时自动迁移过来）。
- * theme.fontShadow 开时歌词阴影加深（桌面歌词阴影色本身始终生效）。
  *
  * 设置页改完任意桌面歌词键后调用 refreshSettings(context) 即时刷新悬浮窗：
  * enable 开且有权限则启动/刷新样式，enable 关则关闭悬浮窗。
@@ -122,7 +121,6 @@ public class LxDesktopLyric extends Service {
     private int settingOpacity = 100;
     private String settingTextX = "left";
     private String settingTextY = "top";
-    private boolean settingFontShadow;
     private boolean hasSettingPosition;
     private int settingPositionX;
     private int settingPositionY;
@@ -213,7 +211,6 @@ public class LxDesktopLyric extends Service {
      * enable 开：有悬浮窗权限则启动服务（已在运行则刷新样式/尺寸/位置），
      * 无权限返回 false 且不改设置（设置页应引导授权，授权回来再调一次）。
      * enable 关：关闭悬浮窗，返回 true。
-     * theme.fontShadow 改动后调它也能刷新桌面歌词阴影强弱。
      */
     public static boolean refreshSettings(Context context) {
         if (!isEnabledSetting(context)) {
@@ -379,7 +376,6 @@ public class LxDesktopLyric extends Service {
                 "left", "center", "right");
         settingTextY = normalizeAlign(store.getSettingString(KEY_TEXT_Y, "top"),
                 "top", "center", "bottom");
-        settingFontShadow = new LxTheme(store).isFontShadow();
 
         // 位置：settings 有就用 settings；没有则迁移旧 SharedPreferences（迁完删旧键，
         // 免得以后备份恢复清掉 settings 位置后旧位置又冒出来）；都没有则用默认位置
@@ -498,9 +494,9 @@ public class LxDesktopLyric extends Service {
         view.setTextSize(current ? sp : sp * 14f / 16f);
         view.setTextColor(withOpacity(current ? settingPlayedColor : settingUnplayColor));
         view.setTypeface(current ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-        // 阴影色始终生效（悬浮在任意背景上可读）；theme.fontShadow 开时加深一档
-        float radius = current ? (settingFontShadow ? 6f : 4f)
-                : (settingFontShadow ? 4f : 2f);
+        // 阴影色始终生效（悬浮在任意背景上可读）；字体阴影设置已删
+        // （changes25/27），不再读 theme.fontShadow 旧存值，强弱恒定一档
+        float radius = current ? 4f : 2f;
         view.setShadowLayer(radius, 0f, 1f, withOpacity(settingShadowColor));
     }
 

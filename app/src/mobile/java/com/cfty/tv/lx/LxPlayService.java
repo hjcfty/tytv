@@ -44,9 +44,8 @@ import java.util.concurrent.Executors;
  * 设置生效（settings.json 现读）：player.isShowNotificationImage 关则通知与
  * MediaSession 都不带封面、也不下载封面；player.isShowBluetoothLyric 开则
  * MediaSession metadata 标题推当前歌词行（歌手位显示「歌名 - 歌手」），
- * 车机/蓝牙设备据此显示歌词；player.isShowBluetoothFullLyric 开则在此基础上
- * 把完整 LRC 文本塞进 metadata 的 DISPLAY_DESCRIPTION 与自定义键
- * com.cfty.tv.lx.LYRIC（需设备支持，官方同为把整段歌词交给播放器 metadata）。
+ * 车机/蓝牙设备据此显示歌词。完整蓝牙歌词设置已删（changes24/27），
+ * player.isShowBluetoothFullLyric 旧存值不再读取。
  * 通知栏标题始终是歌名，不随蓝牙歌词变。
  */
 public class LxPlayService extends Service implements LxPlayer.Listener {
@@ -59,9 +58,6 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
 
     private static final String CHANNEL_ID = "lx_playback";
     private static final int NOTIFICATION_ID = 0x4C58; // "LX"
-
-    /** 完整蓝牙歌词在 MediaSession metadata 中的自定义键（值为整段 LRC 文本）。 */
-    public static final String METADATA_KEY_LYRIC = "com.cfty.tv.lx.LYRIC";
 
     private LxPlayer player;
     private LxStore store;
@@ -76,7 +72,7 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
     private String coverUrl;
     private String coverLoadingUrl;
 
-    // 蓝牙歌词：当前曲歌词行 + 原始 LRC + 当前行，每秒轮询播放位置推进
+    // 蓝牙歌词：当前曲歌词行 + 当前行，每秒轮询播放位置推进
     private final ExecutorService lyricIo = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "lx-bt-lyric");
         t.setDaemon(true);
@@ -84,7 +80,6 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
     });
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private List<LxPlayActivity.LyricLine> lyricLines = new ArrayList<>();
-    private String lyricRawText = "";
     private String lyricSongKey = "";
     private String lyricLoadingKey = "";
     private String currentLyricLine = "";
@@ -232,8 +227,7 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
     }
 
     private boolean showBluetoothLyric() {
-        return settingBoolean("player.isShowBluetoothLyric", false)
-                || settingBoolean("player.isShowBluetoothFullLyric", false);
+        return settingBoolean("player.isShowBluetoothLyric", false);
     }
 
     // ---------- 通知 ----------
@@ -316,7 +310,6 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
         String name = song == null || song.name == null ? "落雪音乐" : song.name;
         String singer = song == null || song.singer == null ? "" : song.singer;
         boolean bluetoothLyric = showBluetoothLyric();
-        boolean bluetoothFullLyric = settingBoolean("player.isShowBluetoothFullLyric", false);
         // 蓝牙歌词：标题推当前歌词行（无当前行时回退歌名），歌手位拼「歌名 - 歌手」防丢歌曲信息
         String title = bluetoothLyric && currentLyricLine != null && !currentLyricLine.isEmpty()
                 ? currentLyricLine : name;
@@ -329,12 +322,6 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
                 .putString(MediaMetadataCompat.METADATA_KEY_ALBUM,
                         song == null || song.albumName == null ? "" : song.albumName)
                 .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, player.getDuration());
-        if (bluetoothFullLyric && lyricRawText != null && !lyricRawText.isEmpty()
-                && song != null && LxStore.songId(song).equals(lyricSongKey)) {
-            // 完整蓝牙歌词：整段 LRC 交给 metadata（设备支持才显示，官方同理）
-            metadata.putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION, lyricRawText);
-            metadata.putText(METADATA_KEY_LYRIC, lyricRawText);
-        }
         if (cover != null && showNotificationImage()) {
             metadata.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, cover);
         }
@@ -400,13 +387,12 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
     // ---------- 蓝牙歌词 ----------
 
     /**
-     * 切歌/服务启动时按需拉当前曲歌词（蓝牙歌词任一开关开时才拉，关时不产生请求）。
+     * 切歌/服务启动时按需拉当前曲歌词（蓝牙歌词开关开时才拉，关时不产生请求）。
      * 异步守卫：结果回来时已切歌/服务已销毁则丢弃。
      */
     private void loadBluetoothLyric(LxSong song) {
         if (song == null) {
             lyricLines = new ArrayList<>();
-            lyricRawText = "";
             lyricSongKey = "";
             currentLyricLine = "";
             return;
@@ -414,7 +400,6 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
         String key = LxStore.songId(song);
         if (!key.equals(lyricSongKey)) {
             lyricLines = new ArrayList<>();
-            lyricRawText = "";
             lyricSongKey = key;
             currentLyricLine = "";
         }
@@ -431,7 +416,6 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
             mainHandler.post(() -> {
                 if (key.equals(lyricLoadingKey)) lyricLoadingKey = "";
                 if (destroyed || !key.equals(lyricSongKey)) return; // 已切歌/已销毁，丢弃迟到歌词
-                lyricRawText = result;
                 lyricLines = LxPlayActivity.parseLrc(result);
                 currentLyricLine = lyricLineAt(player == null ? 0 : player.getPosition());
                 updateSession();

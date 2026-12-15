@@ -44,8 +44,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * player.isHandleAudioFocus 关则不请求/不响应音频焦点；
  * player.togglePlayMethod 播放模式持久化；player.timeoutExit 定时关闭分钟数持久化；
  * player.startupAutoPlay 配合 restoreLastQueue() 恢复上次队列（player.lastQueue/lastIndex/lastSong）；
- * dislike.rules 不喜欢规则文本与 dislike id 列表并存，切歌一并跳过；
- * player.cacheSize / player.isEnableAudioOffload 仅存键读取（MediaPlayer 无对应能力，见 startUrl 注释）。
+ * changes27：已删设置 player.cacheSize / player.isEnableAudioOffload 与
+ * 不喜欢（dislike id/rules）不再读取旧存值，切歌不再跳过任何歌曲
+ * （存键保留、备份兼容，数据不删）。
  */
 public class LxPlayer {
 
@@ -95,11 +96,8 @@ public class LxPlayer {
     public static final String KEY_LAST_QUEUE = "player.lastQueue";
     public static final String KEY_LAST_INDEX = "player.lastIndex";
     public static final String KEY_LAST_SONG = "player.lastSong";
-    public static final String KEY_CACHE_SIZE = "player.cacheSize";
-    public static final String KEY_AUDIO_OFFLOAD = "player.isEnableAudioOffload";
     /** 播放速度（官方同键，0.6~2.0，默认 1）。 */
     public static final String KEY_PLAYBACK_RATE = "player.playbackRate";
-    public static final String KEY_DISLIKE_RULES = "dislike.rules";
     /** lastQueue 最多持久化的歌曲数，防超大歌单把 settings.json 撑爆。 */
     private static final int MAX_PERSIST_QUEUE = 1000;
     private static volatile LxPlayer instance;
@@ -558,60 +556,17 @@ public class LxPlayer {
         this.sleepTimerListener = listener;
     }
 
-    // ---------- 不喜欢 ----------
-
     private LxStore store() {
         if (store == null) store = new LxStore(context);
         return store;
     }
 
-    public boolean isDisliked(LxSong song) {
-        return store().isDisliked(song);
-    }
-
-    /**
-     * 切换不喜欢状态，返回切换后是否已不喜欢。
-     * 若当前正在播的正是这首且刚被标记不喜欢，立即切到下一首（同样跳过不喜欢）；
-     * 队列全被不喜欢时停止播放。
-     */
-    public boolean toggleDislike(LxSong song) {
-        boolean now = store().toggleDislike(song);
-        if (now && song != null) {
-            String id = LxStore.songId(song);
-            runOnMain(() -> {
-                LxSong current = currentSong();
-                if (current != null && id.equals(LxStore.songId(current))) step(true, false);
-            });
-        }
-        return now;
-    }
-
-    /** 设置/取消不喜欢（不自动切歌，需要切歌时界面自己调 next()）。 */
-    public boolean setDisliked(LxSong song, boolean disliked) {
-        return store().setDisliked(song, disliked);
-    }
-
-    /**
-     * 是否命中 dislike.rules 不喜欢规则（文本，一行一条：歌名@歌手 / 歌名 / @歌手；
-     * 歌名或歌手名中本身含 @ 时规则里写 #，匹配时歌曲名里的 @ 也先换成 # 再比，
-     * 大小写不敏感、忽略首尾空白，与官方 dislikeManage 一致）。
-     */
-    public boolean isDislikeRuleMatched(LxSong song) {
-        return song != null && DislikeFilter.load(store()).matchesRule(song);
-    }
-
-    /** 切歌时是否会跳过这首：dislike id 列表或 dislike.rules 任一命中。 */
-    public boolean isSkippedByDislike(LxSong song) {
-        return song != null && DislikeFilter.load(store()).isSkipped(song);
-    }
-
     // ---------- 内部 ----------
 
     /**
-     * 切歌核心：按模式算目标下标，同时跳过不喜欢列表里的歌。
-     * 防死循环：所有扫描最多绕队列一圈；全队列都不喜欢则停播并报错，
-     * 只有当前曲没被不喜欢时目标就是当前曲（重播）。
-     * 显式点歌 playSong/playCurrent 不走这里，用户点哪首播哪首，不受不喜欢影响。
+     * 切歌核心：按模式算目标下标（changes27 起不再跳过不喜欢列表，
+     * 该功能 UI 已删、旧存值不再读取）。显式点歌 playSong/playCurrent
+     * 不走这里，用户点哪首播哪首。
      */
     private void step(boolean forward, boolean auto) {
         if (queue.isEmpty()) return;
@@ -619,67 +574,34 @@ public class LxPlayer {
         int fromIndex = index;
         // 切歌前存当前曲进度；自动播完切歌时 completed=true，save 内部会跳过（不存队尾位置）
         savePlayProgressInternal();
-        DislikeFilter disliked = DislikeFilter.load(store());
         int target;
-        if (mode == MODE_SINGLE_LOOP && auto && !isDislikedAt(index, disliked)) {
+        if (mode == MODE_SINGLE_LOOP && auto) {
             target = index;
         } else if (mode == MODE_RANDOM && forward) {
-            target = randomIndex(disliked);
-            if (target < 0) {
-                stopAllDisliked();
-                return;
-            }
+            target = randomIndex();
         } else if (mode == MODE_RANDOM) {
-            // 随机上一首：沿历史回退，跳过已被不喜欢的历史曲目
-            target = -1;
+            // 随机上一首：沿历史回退一首；无历史则重播当前曲
+            target = index;
             while (history.size() > 1) {
                 history.remove(history.size() - 1);
-                int candidate = history.get(history.size() - 1);
-                if (!isDislikedAt(candidate, disliked)) {
-                    target = candidate;
-                    break;
-                }
-            }
-            if (target < 0) {
-                if (!isDislikedAt(index, disliked)) {
-                    target = index;
-                } else {
-                    target = scanBackward(disliked);
-                    if (target < 0) {
-                        stopAllDisliked();
-                        return;
-                    }
-                }
+                target = history.get(history.size() - 1);
+                break;
             }
         } else if (forward) {
             if (mode == MODE_ORDER && auto) {
-                // 顺序模式自动下一首：只向后找，队尾之后（含全是不喜欢）就停止，不回绕
-                target = -1;
-                for (int i = index + 1; i < queue.size(); i++) {
-                    if (!isDislikedAt(i, disliked)) {
-                        target = i;
-                        break;
-                    }
-                }
-                if (target < 0) {
+                // 顺序模式自动下一首：队尾之后就停止，不回绕
+                if (index + 1 >= queue.size()) {
                     playing = false;
                     completed = true;
                     notifyPlayState();
                     return;
                 }
+                target = index + 1;
             } else {
-                target = scanForward(disliked);
-                if (target < 0) {
-                    stopAllDisliked();
-                    return;
-                }
+                target = scanForward();
             }
         } else {
-            target = scanBackward(disliked);
-            if (target < 0) {
-                stopAllDisliked();
-                return;
-            }
+            target = scanBackward();
         }
         index = target;
         if (mode != MODE_RANDOM || forward) {
@@ -689,10 +611,9 @@ public class LxPlayer {
         LxSong song = currentSong();
         notifySongChanged();
         if (song == null) return;
-        // 目标就是当前曲（队列只剩它可播/随机历史回退到它）：从头播，不 seek 回刚存的进度
+        // 目标就是当前曲（队列只剩它/随机历史回退到它）：从头播，不 seek 回刚存的进度
         if (target == fromIndex) suppressRestoreOnce = true;
-        if (mode == MODE_SINGLE_LOOP && auto && target == index && currentUrl != null
-                && !isDislikedAt(index, disliked)) {
+        if (mode == MODE_SINGLE_LOOP && auto && target == index && currentUrl != null) {
             suppressRestoreOnce = true; // 单曲循环从头重播，不 seek 回记住的进度
             startUrl(song, currentUrl);
         } else {
@@ -700,37 +621,25 @@ public class LxPlayer {
         }
     }
 
-    private boolean isDislikedAt(int at, DislikeFilter disliked) {
-        return at >= 0 && at < queue.size() && disliked.isSkipped(queue.get(at));
+    /** 下一首（绕回队首）。 */
+    private int scanForward() {
+        return (index + 1) % queue.size();
     }
 
-    /** 从当前曲之后向前绕一圈找第一首没被不喜欢的（含当前曲本身最后兜底），全不喜欢返回 -1。 */
-    private int scanForward(DislikeFilter disliked) {
-        for (int step = 1; step <= queue.size(); step++) {
-            int candidate = (index + step) % queue.size();
-            if (!isDislikedAt(candidate, disliked)) return candidate;
-        }
-        return -1;
-    }
-
-    /** 从当前曲之前向后绕一圈找第一首没被不喜欢的（含当前曲本身最后兜底），全不喜欢返回 -1。 */
-    private int scanBackward(DislikeFilter disliked) {
-        for (int step = 1; step <= queue.size(); step++) {
-            int candidate = (index - step + queue.size() * step) % queue.size();
-            if (!isDislikedAt(candidate, disliked)) return candidate;
-        }
-        return -1;
+    /** 上一首（绕回队尾）。 */
+    private int scanBackward() {
+        return (index - 1 + queue.size()) % queue.size();
     }
 
     /**
-     * 随机抽一首没被不喜欢、不同于当前曲、且本轮还没播过的（playedIds）；
+     * 随机抽一首不同于当前曲、且本轮还没播过的（playedIds）；
      * 全部播过一轮则清空已播集合重新抽（当前曲仍排除）；
-     * 只剩当前曲可播返回当前曲，全不喜欢返回 -1。
+     * 只剩当前曲返回当前曲。
      */
-    private int randomIndex(DislikeFilter disliked) {
-        List<Integer> candidates = randomCandidates(disliked, true);
+    private int randomIndex() {
+        List<Integer> candidates = randomCandidates(true);
         if (candidates.isEmpty()) {
-            candidates = randomCandidates(disliked, false);
+            candidates = randomCandidates(false);
             if (!candidates.isEmpty()) {
                 playedIds.clear();
                 LxSong current = currentSong();
@@ -738,13 +647,13 @@ public class LxPlayer {
             }
         }
         if (!candidates.isEmpty()) return candidates.get(random.nextInt(candidates.size()));
-        return isDislikedAt(index, disliked) ? -1 : index;
+        return index;
     }
 
-    private List<Integer> randomCandidates(DislikeFilter disliked, boolean excludePlayed) {
+    private List<Integer> randomCandidates(boolean excludePlayed) {
         List<Integer> candidates = new ArrayList<>();
         for (int i = 0; i < queue.size(); i++) {
-            if (i == index || isDislikedAt(i, disliked)) continue;
+            if (i == index) continue;
             if (excludePlayed && playedIds.contains(playedKey(queue.get(i), i))) continue;
             candidates.add(i);
         }
@@ -754,17 +663,6 @@ public class LxPlayer {
     private static String playedKey(LxSong song, int at) {
         String id = LxStore.songId(song);
         return id.isEmpty() ? "idx:" + at : id;
-    }
-
-    /** 队列全被不喜欢：停播（保留队列与当前下标，取消不喜欢后可继续播）。 */
-    private void stopAllDisliked() {
-        generation++;
-        releasePlayer();
-        playing = false;
-        prepared = false;
-        completed = false;
-        notifyPlayState();
-        notifyError("队列中的歌曲都在不喜欢列表中，已停止播放");
     }
 
     private void fetchAndPlay(LxSong song) {
@@ -803,11 +701,6 @@ public class LxPlayer {
         sleepPausePending = false;
         currentUrl = url;
         playedIds.add(playedKey(song, index));
-        // player.cacheSize / player.isEnableAudioOffload：现读存键，但 MediaPlayer 没有
-        // 磁盘缓存（ExoPlayer SimpleCache）与音频卸载（ExoPlayer AudioOffload）对应 API，
-        // 直链流式播放无法应用；仅记录日志，换 Exo 内核时再接。读取入口见 cacheSizeMb()/isAudioOffloadEnabled()。
-        Log.d(TAG, "cacheSize=" + cacheSizeMb() + "MiB audioOffload=" + isAudioOffloadEnabled()
-                + " (MediaPlayer 不支持，仅存键)");
         // 记住播放进度：同歌且有存档位置则 prepared 后 seek（单曲循环/重播已由 suppressRestoreOnce 排除）
         final int restoreMs = suppressRestoreOnce ? 0 : savedPositionFor(song);
         suppressRestoreOnce = false;
@@ -1141,92 +1034,6 @@ public class LxPlayer {
 
     private static String safe(String value) {
         return value == null ? "" : value;
-    }
-
-    /**
-     * player.cacheSize 最大缓存 MiB（官方字符串键，默认 '1024'；空/0/负数/非数字=0 禁用缓存）。
-     * MediaPlayer 无磁盘缓存 API，此值目前仅存键读取、不实际限缓存，见 startUrl 注释。
-     */
-    public int cacheSizeMb() {
-        try {
-            String value = store().getSettingString(KEY_CACHE_SIZE, "1024");
-            if (value == null || value.trim().isEmpty()) return 0;
-            long mb = Long.parseLong(value.trim());
-            if (mb <= 0) return 0;
-            return (int) Math.min(mb, Integer.MAX_VALUE);
-        } catch (Exception e) {
-            return 0;
-        }
-    }
-
-    /**
-     * player.isEnableAudioOffload 是否启用音频卸载（默认 false）。
-     * MediaPlayer 无音频卸载 API，此值目前仅存键读取，见 startUrl 注释。
-     */
-    public boolean isAudioOffloadEnabled() {
-        return settingBoolean(KEY_AUDIO_OFFLOAD, false);
-    }
-
-    /**
-     * 不喜欢过滤器：dislike id 集合 + dislike.rules 规则（歌名@歌手/歌名/@歌手）合并判断。
-     * 规则解析与官方 dislikeManage 一致：按行拆、首个 @ 分歌名/歌手、名字中 @ 写 #、
-     * 归一化为小写去首尾空白后精确匹配（非模糊/子串）。
-     */
-    private static class DislikeFilter {
-        private final Set<String> ids;
-        private final Set<String> nameAndSinger = new HashSet<>(); // "歌名@歌手"
-        private final Set<String> musicNames = new HashSet<>();    // 仅歌名
-        private final Set<String> singerNames = new HashSet<>();   // 仅歌手
-
-        private DislikeFilter(Set<String> ids) {
-            this.ids = ids;
-        }
-
-        static DislikeFilter load(LxStore store) {
-            DislikeFilter filter = new DislikeFilter(store.loadDislikeIds());
-            try {
-                String rules = store.getSettingString(KEY_DISLIKE_RULES, "");
-                if (rules != null) {
-                    for (String line : rules.split("\r?\n")) {
-                        if (line == null || line.trim().isEmpty()) continue;
-                        int at = line.indexOf('@');
-                        String name = at < 0 ? line : line.substring(0, at);
-                        String singer = at < 0 ? "" : line.substring(at + 1);
-                        name = normalize(name);
-                        singer = normalize(singer);
-                        if (!name.isEmpty() && !singer.isEmpty()) {
-                            filter.nameAndSinger.add(name + "@" + singer);
-                        } else if (!name.isEmpty()) {
-                            filter.musicNames.add(name);
-                        } else if (!singer.isEmpty()) {
-                            filter.singerNames.add(singer);
-                        }
-                    }
-                }
-            } catch (Exception ignored) {
-            }
-            return filter;
-        }
-
-        boolean matchesRule(LxSong song) {
-            if (musicNames.isEmpty() && singerNames.isEmpty() && nameAndSinger.isEmpty()) return false;
-            String name = normalize(song.name);
-            String singer = normalize(song.singer);
-            return musicNames.contains(name)
-                    || singerNames.contains(singer)
-                    || nameAndSinger.contains(name + "@" + singer);
-        }
-
-        boolean isSkipped(LxSong song) {
-            String id = LxStore.songId(song);
-            if (!id.isEmpty() && ids.contains(id)) return true;
-            return matchesRule(song);
-        }
-
-        /** 归一化：名字中的 @ 换成 #（与规则写法对齐）、小写、去首尾空白。 */
-        private static String normalize(String value) {
-            return value == null ? "" : value.replace('@', '#').trim().toLowerCase(Locale.ROOT);
-        }
     }
 
     // ---------- 通知监听 ----------

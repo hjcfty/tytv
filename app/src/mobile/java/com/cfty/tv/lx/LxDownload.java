@@ -49,11 +49,13 @@ import okhttp3.ResponseBody;
  * 可见、卸载不随 app 删除），索引 downloads.json 与音频文件同目录。
  *
  * 目录选择（dir/dirPath 返回实际生效目录）：
- * 1. 自定义目录（setCustomDir 持久化）可用时优先；
+ * 1. SAF 选择目录（下载/备份走 SAF 分支）；
  * 2. 否则默认根目录 /sdcard/天扬影视音乐；
  * 3. 无存储权限或目录不可写时回退旧目录 getExternalFilesDir/lx_downloads。
- * 「可用」= 有所有文件访问权限（见 hasAllFilesAccess）且目录可创建、可写；
- * 自定义目录若落在 app 私有目录内则免权限。权限判定与壳子
+ * changes27：「修改目录」已删，旧自定义路径不再决定生效目录，
+ * 只在 knownDirs 里保留扫描旧下载索引，歌曲不丢。
+ * 「可用」= 有所有文件访问权限（见 hasAllFilesAccess）且目录可创建、可写。
+ * 权限判定与壳子
  * Setting.hasFileAccess 对齐：API30+ 认 Environment.isExternalStorageManager()，
  * 另因壳子 targetSdk=28，API30+ 上 READ+WRITE_EXTERNAL_STORAGE 已授权的
  * legacy 路径同样可写根目录（壳子 PermissionUtil 正是走这条、从不跳 MANAGE
@@ -155,7 +157,7 @@ public class LxDownload {
     /** 默认下载目录名（存储根目录下）：/sdcard/天扬影视音乐。 */
     private static final String ROOT_DIR_NAME = "天扬影视音乐";
     private static final String INDEX_NAME = "downloads.json";
-    /** 自定义目录持久化（独立 SharedPreferences，不进 LxStore settings，避免随 WebDAV 同步到别的设备）。 */
+    /** 旧自定义目录持久化键（只读扫描旧索引用，独立 SharedPreferences，不随 WebDAV 同步）。 */
     private static final String PREFS_NAME = "lx_download";
     private static final String KEY_CUSTOM_DIR = "custom_dir";
     /** SAF 选择目录的 tree uri（独立 SharedPreferences，不随 WebDAV 同步）。 */
@@ -182,13 +184,12 @@ public class LxDownload {
     // ================= 目录 / 权限 =================
 
     /**
-     * 实际生效的下载目录：自定义目录（可用时）&gt; 默认根目录 /sdcard/天扬影视音乐
+     * 实际生效的下载目录：默认根目录 /sdcard/天扬影视音乐
      * （有所有文件访问权限且可写时）&gt; 回退旧目录 getExternalFilesDir/lx_downloads。
+     * SAF 选择目录生效时下载与备份导出走 SAF 分支，不经此目录。
      */
     public static File dir(Context context) {
         cacheContext(context);
-        File custom = customDirFile(context);
-        if (custom != null && isUsableDir(context, custom)) return custom;
         File root = defaultRootDir();
         if (isUsableDir(context, root)) return root;
         return legacyDir(context);
@@ -199,14 +200,14 @@ public class LxDownload {
         return dir(context).getAbsolutePath();
     }
 
-    /** 生效目录是否为非回退目录（SAF/自定义/默认根目录）；false 表示正回退旧 app 目录。 */
+    /** 生效目录是否为非回退目录（SAF/默认根目录）；false 表示正回退旧 app 目录。 */
     public static boolean isRootDirActive(Context context) {
         if (isSafActive(context)) return true;
         return !dir(context).getAbsolutePath().equals(legacyDir(context).getAbsolutePath());
     }
 
     // ================= SAF 选择目录 =================
-    // 生效顺序：SAF 选择目录 > 自定义路径 > 默认根目录 > 应用目录回退。
+    // 生效顺序：SAF 选择目录 > 默认根目录 > 应用目录回退。
     // dir()/dirPath() 仍返回文件目录（临时文件/索引兜底），SAF 生效时
     // 下载与备份导出走 writeTextToDownloadDir/doDownload 的 SAF 分支。
 
@@ -413,24 +414,7 @@ public class LxDownload {
         }
     }
 
-    /**
-     * 设置自定义下载目录（绝对路径，持久化到 SharedPreferences）。
-     * 传 null/空串清除自定义、恢复默认根目录。设置后优先于默认根目录，
-     * 但仍需权限/可写判断：不可用时 dirPath 返回实际生效的回退路径。
-     * 非绝对路径不生效（customDir 原样返回，dir 解析时忽略）。
-     */
-    public static void setCustomDir(Context context, String path) {
-        if (context == null) return;
-        cacheContext(context);
-        SharedPreferences.Editor editor = prefs(context).edit();
-        String value = path == null ? "" : path.trim();
-        while (value.length() > 1 && value.endsWith("/")) value = value.substring(0, value.length() - 1);
-        if (value.isEmpty()) editor.remove(KEY_CUSTOM_DIR);
-        else editor.putString(KEY_CUSTOM_DIR, value);
-        editor.apply();
-    }
-
-    /** 已设置的自定义下载目录，未设置返回空串（不代表当前生效，生效看 dirPath）。 */
+    /** 旧「修改目录」的自定义路径（只读）：仅供 knownDirs 扫描旧下载索引，不再决定生效目录。 */
     public static String customDir(Context context) {
         if (context == null) return "";
         cacheContext(context);

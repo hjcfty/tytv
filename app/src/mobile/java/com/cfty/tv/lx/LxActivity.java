@@ -188,9 +188,7 @@ public class LxActivity extends AppCompatActivity {
     private boolean searchOpen = false;
     /** 当前详情是否从搜索结果打开（关详情时确保搜索页仍在最上层）。 */
     private boolean detailFromSearch = false;
-    /** 字体阴影已下线（changes25）：恒 false、不再读 theme.fontShadow，
-     *  旧存值开着也关不掉的问题由此根除。主页动态背景同理已去掉。 */
-    private final boolean fontShadow = false;
+    // 字体阴影已下线（changes25/27）：恒关、不再读 theme.fontShadow 旧存值。
     private FrameLayout rootFrame;
 
     // 封面补查（歌曲行 img 为空时 pic() 逐首补、榜单无图时 boardPic() 补）：
@@ -361,7 +359,7 @@ public class LxActivity extends AppCompatActivity {
     private boolean detailLoadFailed = false;
     private int detailSeq = 0;
     private long detailRetryAfter = 0L;
-    private String detailKind = ""; // playlist / board / favorite / album / singer / download / local / dislike / userlist
+    private String detailKind = ""; // playlist / board / favorite / album / singer / download / local / userlist
     private String detailSource = "";
     private String detailId = "";
     private int detailPageNo = 1;
@@ -388,10 +386,8 @@ public class LxActivity extends AppCompatActivity {
     private LinearLayout myListsBox;
     private TextView favoriteCount;
     private TextView downloadCount;
-    private TextView dislikeCount;
     private ViewGroup themeGrid;
     private LinearLayout apiSourceList;
-    private EditText cacheSizeInput;
     private TextView sleepStatus;
     private EditText davUrlInput;
     private EditText davUserInput;
@@ -403,7 +399,6 @@ public class LxActivity extends AppCompatActivity {
     private Button downloadSafClearBtn;
     private TextView downloadAuthHint;
     private Button downloadAuthBtn;
-    private TextView dislikeRuleCountText;
     private TextView versionText;
     private final List<Runnable> settingRefreshers = new ArrayList<>();
     private final Runnable sleepTick = new Runnable() {
@@ -926,8 +921,7 @@ public class LxActivity extends AppCompatActivity {
         if (view == null) return;
         if (view instanceof TextView) {
             TextView text = (TextView) view;
-            if (fontShadow) text.setShadowLayer(dp(2), 0, dp(1), Color.argb(110, 0, 0, 0));
-            else text.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
+            text.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
         }
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup) view;
@@ -981,10 +975,16 @@ public class LxActivity extends AppCompatActivity {
         card.setBackground(glassCardBackground(16));
         clipRounded(card, 16);
         card.setElevation(dp(4));
+        // 高度锁死 64dp（行内边距 8+封面 44+下边距 12）：卡片若 WRAP_CONTENT，
+        // MATCH_PARENT 的毛玻璃封面 ImageView 会按位图宽高比把卡片撑满
+        // 可用高度、整屏遮挡内容（changes26 真机 bug 根源）。模糊层/玻璃罩
+        // 只在锁死高度的卡内铺满，内容行同高。
+        card.setMinimumHeight(dp(64));
 
         // 毛玻璃底：封面模糊层 + 半透明玻璃罩（内容行/进度条叠在其上）
         miniGlassBg = new ImageView(this);
         miniGlassBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        miniGlassBg.setAdjustViewBounds(false);
         miniGlassBg.setAlpha(isDarkBg() ? 0.55f : 0.5f);
         if (Build.VERSION.SDK_INT >= 31) {
             miniGlassBg.setRenderEffect(RenderEffect.createBlurEffect(
@@ -1044,7 +1044,7 @@ public class LxActivity extends AppCompatActivity {
         ImageView nextBtn = miniControlButton(NavIconDrawable.NEXT, v -> miniNext());
         row.addView(nextBtn);
         card.addView(row, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // 进度细条：内嵌卡片底部、左右内缩与圆角对齐，填充主题色
         miniProgressTrack = new FrameLayout(this);
@@ -1128,7 +1128,7 @@ public class LxActivity extends AppCompatActivity {
             }
         });
         wrap.addView(card, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
         return wrap;
     }
 
@@ -2902,7 +2902,7 @@ public class LxActivity extends AppCompatActivity {
 
     private void loadDetail(boolean firstPage) {
         if ("favorite".equals(detailKind) || "download".equals(detailKind)
-                || "dislike".equals(detailKind) || "userlist".equals(detailKind)) {
+                || "userlist".equals(detailKind)) {
             detailSeq++;
             detailLoading = false;
             detailHasMore = false;
@@ -2931,12 +2931,6 @@ public class LxActivity extends AppCompatActivity {
                 detailSongs.addAll(loadUserListSongs(detailSource, detailId));
                 detailStatus.setText(detailSongs.isEmpty()
                         ? "歌单里还没有歌曲（播放页收藏时可加进歌单）"
-                        : "共 " + detailSongs.size() + " 首");
-            } else {
-                detailSongs.clear();
-                detailSongs.addAll(loadDislikeSongs());
-                detailStatus.setText(detailSongs.isEmpty()
-                        ? "暂无不喜欢的歌曲（歌曲长按菜单里添加）"
                         : "共 " + detailSongs.size() + " 首");
             }
             detailAdapter.notifyDataSetChanged();
@@ -3048,53 +3042,6 @@ public class LxActivity extends AppCompatActivity {
                 });
             }
         }).start();
-    }
-
-    // ------------------------------------------------------------------ 不喜欢（元数据自存，id 走 LxStore）
-
-    /** 不喜欢歌曲列表：优先本页自存的元数据（settings 的 dislike.songs），缺失的 id 解析占位。 */
-    private List<LxSong> loadDislikeSongs() {
-        Set<String> ids = store.loadDislikeIds();
-        List<LxSong> result = new ArrayList<>();
-        Set<String> seen = new java.util.HashSet<>();
-        try {
-            String json = store.getSettingString("dislike.songs", "[]");
-            JsonArray arr = JsonParser.parseString(json).getAsJsonArray();
-            for (int i = 0; i < arr.size(); i++) {
-                LxSong song = songFromJson(arr.get(i).getAsJsonObject());
-                String id = LxStore.songId(song);
-                if (ids.contains(id) && seen.add(id)) result.add(song);
-            }
-        } catch (Exception ignored) {
-        }
-        for (String id : ids) {
-            if (seen.contains(id)) continue;
-            String[] parts = id.split("\\|", 3);
-            LxSong song = new LxSong();
-            song.source = parts.length > 0 ? parts[0] : "";
-            song.songmid = parts.length > 1 ? parts[1] : "";
-            song.hash = parts.length > 2 ? parts[2] : "";
-            song.name = song.songmid.isEmpty() ? id : song.songmid;
-            song.singer = song.source;
-            result.add(song);
-        }
-        return result;
-    }
-
-    private void saveDislikeMeta(LxSong song, boolean disliked) {
-        try {
-            List<LxSong> songs = loadDislikeSongs();
-            String id = LxStore.songId(song);
-            List<LxSong> next = new ArrayList<>();
-            for (LxSong item : songs) {
-                if (!id.equals(LxStore.songId(item))) next.add(item);
-            }
-            if (disliked) next.add(0, song);
-            JsonArray arr = new JsonArray();
-            for (LxSong item : next) arr.add(songToJson(item));
-            store.putSetting("dislike.songs", arr.toString());
-        } catch (Exception ignored) {
-        }
     }
 
     /**
@@ -4460,31 +4407,6 @@ public class LxActivity extends AppCompatActivity {
         refreshSleepStatus();
     }
 
-    /** 官方最大缓存：空/0/负数/非数字 = 禁用缓存（存空串），上限截断。 */
-    private void saveCacheSize(String value) {
-        String text = value == null ? "" : value.trim();
-        long size;
-        try {
-            size = Long.parseLong(text);
-        } catch (Exception e) {
-            size = 0;
-        }
-        if (size <= 0) {
-            store.putSetting("player.cacheSize", "");
-            if (cacheSizeInput != null && !cacheSizeInput.hasFocus()) {
-                cacheSizeInput.setText("");
-            }
-        } else {
-            long capped = Math.min(size, 1024L * 1024 * 1024);
-            store.putSetting("player.cacheSize", String.valueOf(capped));
-            if (cacheSizeInput != null && !cacheSizeInput.hasFocus()
-                    && !String.valueOf(capped).equals(cacheSizeInput.getText().toString())) {
-                cacheSizeInput.setText(String.valueOf(capped));
-            }
-        }
-        toast("缓存设置完毕，重启应用后生效");
-    }
-
     // ---------- 字号（changes25：字体大小设置已删，恒标准倍率） ----------
 
     private float sp(float base) {
@@ -4703,46 +4625,6 @@ public class LxActivity extends AppCompatActivity {
         }).start();
     }
 
-    private void refreshDislikeRuleCount() {
-        if (dislikeRuleCountText != null) {
-            dislikeRuleCountText.setText("规则数量："
-                    + LxSettingsUi.dislikeRuleCount(LxSettingsUi.dislikeRules(store)));
-        }
-    }
-
-    private void showDislikeRulesDialog() {
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(8), dp(20), 0);
-        EditText input = new EditText(this);
-        input.setHint("歌曲名@艺术家\n歌曲名\n@艺术家");
-        input.setMinLines(6);
-        input.setGravity(Gravity.TOP);
-        input.setTextSize(sp(14));
-        String existing = LxSettingsUi.dislikeRules(store);
-        input.setText(existing.isEmpty() ? "" : existing + "\n");
-        input.setSelection(input.getText().length());
-        content.addView(input);
-        TextView tips = smallText("1. 每条一行，若歌曲或者艺术家名字中存在「@」符号，需要将其替换成「#」\n"
-                + "2. 指定某艺术家的某首歌：歌曲名@艺术家\n"
-                + "3. 指定某首歌：歌曲名\n"
-                + "4. 指定某艺术家：@艺术家");
-        content.addView(tips);
-        new RoundedDialogBuilder()
-                .setTitle("「不喜欢的歌曲」规则")
-                .setView(content)
-                .setPositiveButton("确认", (dialog, which) -> {
-                    String text = input.getText().toString().trim();
-                    if (!text.equals(existing.trim())) {
-                        store.putSetting(LxSettingsUi.KEY_DISLIKE_RULES, text);
-                        toast("已保存");
-                        refreshDislikeRuleCount();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
     private void showLogDialog() {
         String log = LxSettingsUi.logText();
         TextView text = new TextView(this);
@@ -4810,17 +4692,17 @@ public class LxActivity extends AppCompatActivity {
         }
     }
 
-    /** 刷新下载目录分区：实际生效目录（SAF 选择 > 自定义 > 根目录 > 应用目录）+ 授权按钮显隐。 */
+    /** 刷新下载目录分区：实际生效目录（SAF 选择 > 根目录 > 应用目录）+ 授权按钮显隐。 */
     private void refreshDownloadDirUi() {
         if (downloadDirText == null) return;
         try {
             boolean saf = LxDownload.isSafActive(this);
             String dir = LxDownload.effectiveDirDisplay(this);
-            String custom = LxDownload.customDir(this);
             boolean root = LxDownload.isRootDirActive(this);
             boolean access = LxDownload.hasAllFilesAccess();
+            // 「修改目录」已删（changes24/27）：旧自定义路径不再决定生效目录，
+            // 只在 LxDownload.knownDirs 里保留扫描旧下载索引，歌曲不丢。
             String kind = saf ? "（选择目录）"
-                    : custom != null && !custom.isEmpty() && dir.equals(custom) ? "（自定义）"
                     : root ? "（根目录）" : "（应用目录）";
             downloadDirText.setText("当前下载目录：" + dir + kind);
             if (downloadSafClearBtn != null) {
@@ -4849,60 +4731,6 @@ public class LxActivity extends AppCompatActivity {
         } catch (Exception e) {
             toast("没有可用的文件选择器");
         }
-    }
-
-    /** 修改下载目录弹窗：输入绝对路径保存，清空或「恢复默认」回默认目录。 */
-    private void showDownloadDirDialog() {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(20), dp(8), dp(20), 0);
-        EditText input = new EditText(this);
-        input.setHint("目录绝对路径，如 /sdcard/天扬影视音乐（清空恢复默认）");
-        input.setSingleLine(true);
-        String custom = "";
-        try {
-            custom = LxDownload.customDir(this);
-            input.setText(custom == null || custom.isEmpty()
-                    ? LxDownload.dirPath(this) : custom);
-        } catch (Exception ignored) {
-        }
-        input.setSelection(input.getText().length());
-        layout.addView(input);
-        layout.addView(smallText("新下载的歌曲与导出的备份将写入该目录；已下载歌曲不迁移。"
-                + "目录不可写时自动回退默认目录。"
-                + (LxDownload.isSafActive(this)
-                        ? "当前已用「选择目录」，其优先于手动路径，清除选择后手动路径才生效。" : "")));
-        new RoundedDialogBuilder()
-                .setTitle("修改下载目录")
-                .setView(layout)
-                .setPositiveButton("保存", (dialog, which) -> {
-                    String path = input.getText().toString().trim();
-                    try {
-                        LxDownload.setCustomDir(this, path);
-                        String effective = LxDownload.effectiveDirDisplay(this);
-                        if (!path.isEmpty() && !path.equals(effective)) {
-                            toastLong("该目录不可用，实际使用：" + effective);
-                        } else {
-                            toast(path.isEmpty() ? "已恢复默认下载目录" : "下载目录已修改");
-                        }
-                    } catch (Exception e) {
-                        toast("修改失败：" + msg(e));
-                    }
-                    refreshDownloadDirUi();
-                    refreshMyCounts();
-                })
-                .setNeutralButton("恢复默认", (dialog, which) -> {
-                    try {
-                        LxDownload.setCustomDir(this, "");
-                        toast("已恢复默认下载目录");
-                    } catch (Exception e) {
-                        toast("修改失败：" + msg(e));
-                    }
-                    refreshDownloadDirUi();
-                    refreshMyCounts();
-                })
-                .setNegativeButton("取消", null)
-                .show();
     }
 
     /**
@@ -4971,7 +4799,6 @@ public class LxActivity extends AppCompatActivity {
         if (downloadCount != null) {
             downloadCount.setText(LxDownload.list(this).size() + " 首 ›");
         }
-        if (dislikeCount != null) dislikeCount.setText(store.loadDislikeIds().size() + " 首 ›");
     }
 
     private void refreshSleepStatus() {
@@ -5048,7 +4875,6 @@ public class LxActivity extends AppCompatActivity {
         rebuildThemeGrid();
         rebuildApiSourceList();
         updateDavStatus();
-        refreshDislikeRuleCount();
         refreshCacheSize();
         refreshDownloadDirUi();
         if (versionText != null) versionText.setText("当前版本：" + appVersionName());

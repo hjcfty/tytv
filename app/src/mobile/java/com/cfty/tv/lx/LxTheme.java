@@ -40,9 +40,9 @@ import java.util.List;
  * 归一化（theme.id 写回具体主题 + isAutoTheme 写布尔），旧数据读到即生效、
  * 下次写主题时自动迁移，不需要单独迁移步骤。
  *
- * 另有官方三个主题开关只提供读写供 UI 用（本类不绘制）：
- * "theme.hideBgDark"（仅暗色主题隐藏背景图）、"theme.dynamicBg"（动态背景）、
- * "theme.fontShadow"（字体阴影，桌面歌词阴影强弱也读它）。
+ *
+ * changes27：已删设置 theme.hideBgDark / theme.dynamicBg / theme.fontShadow
+ * 的读写入口整套移除，旧存值不再被读取（存键保留、备份兼容）。
  *
  * 沉浸式系统栏：applySystemBars(activity, 页面背景色) 让内容延伸到状态栏/
  * 导航栏之下、系统栏透明，并按背景明暗自动切深/浅图标（浅底深图标、
@@ -63,12 +63,6 @@ public class LxTheme {
     public static final String KEY_THEME_ID = "theme.id";
     /** 官方「跟随系统亮、暗模式切换主题」开关 key。 */
     public static final String KEY_AUTO_THEME = "common.isAutoTheme";
-    /** 官方「隐藏黑色主题背景」开关 key。 */
-    public static final String KEY_HIDE_BG_DARK = "theme.hideBgDark";
-    /** 官方「使用动态背景」开关 key。 */
-    public static final String KEY_DYNAMIC_BG = "theme.dynamicBg";
-    /** 官方「启用字体阴影」开关 key。 */
-    public static final String KEY_FONT_SHADOW = "theme.fontShadow";
     /** 默认主题：天扬红（老楚定版，网易云式正红；用户已选主题不覆盖，
      *  仅未设置/非法/auto 亮色回退时生效）。 */
     public static final String DEFAULT_ID = "red";
@@ -342,43 +336,6 @@ public class LxTheme {
         boolean a = store.putSetting(KEY_THEME_ID, selectedId());
         boolean b = store.putSetting(KEY_AUTO_THEME, auto);
         return a && b;
-    }
-
-    // ---------- 官方主题开关（只读写，绘制由 UI 决定） ----------
-
-    /** 隐藏黑色主题背景（theme.hideBgDark，默认 false）。 */
-    public boolean isHideBgDark() {
-        return store.getSettingBoolean(KEY_HIDE_BG_DARK, false);
-    }
-
-    public boolean setHideBgDark(boolean hide) {
-        return store.putSetting(KEY_HIDE_BG_DARK, hide);
-    }
-
-    /**
-     * 当前是否应隐藏主题背景图：开关开且当前生效主题是暗色主题。
-     * UI 画背景图前判这个即可（亮色主题下开关不生效，与官方一致）。
-     */
-    public boolean shouldHideBackground() {
-        return isHideBgDark() && current().dark;
-    }
-
-    /** 使用动态背景（theme.dynamicBg，默认 false）。 */
-    public boolean isDynamicBg() {
-        return store.getSettingBoolean(KEY_DYNAMIC_BG, false);
-    }
-
-    public boolean setDynamicBg(boolean dynamic) {
-        return store.putSetting(KEY_DYNAMIC_BG, dynamic);
-    }
-
-    /** 启用字体阴影（theme.fontShadow，默认 false）；桌面歌词阴影强弱也读它。 */
-    public boolean isFontShadow() {
-        return store.getSettingBoolean(KEY_FONT_SHADOW, false);
-    }
-
-    public boolean setFontShadow(boolean shadow) {
-        return store.putSetting(KEY_FONT_SHADOW, shadow);
     }
 
     private boolean isSystemDark() {

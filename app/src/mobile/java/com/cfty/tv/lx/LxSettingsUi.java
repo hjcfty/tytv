@@ -4,9 +4,6 @@ import android.content.Context;
 import android.view.View;
 import android.view.ViewGroup;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-
 import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -15,8 +12,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 落雪设置页辅助：官方设置键的默认值读取、字体倍率、来源名称（原名/别名）、
- * 桌面歌词配色组合、不喜欢规则、资源缓存统计/清理、错误日志内存缓冲，
+ * 落雪设置页辅助：来源名称（原名/别名）、桌面歌词配色组合、
+ * 资源缓存统计/清理、错误日志内存缓冲，
  * 以及设置页单选/色块用的自动换行布局。
  *
  * 设置统一存 LxStore settings.json，键名照官方扁平键（见 settings_official.md）。
@@ -24,43 +21,6 @@ import java.util.Locale;
 public final class LxSettingsUi {
 
     private LxSettingsUi() {
-    }
-
-    // ---------- 字体大小（官方 @font_size，本壳存 settings 键 fontSize） ----------
-
-    public static final String KEY_FONT_SIZE = "fontSize";
-    /** 官方六档：更小/小/标准/大/更大/非常大。 */
-    public static final String[] FONT_SIZE_VALUES = {"0.8", "0.9", "1", "1.1", "1.2", "1.3"};
-    public static final String[] FONT_SIZE_NAMES = {"更小", "小", "标准", "大", "更大", "非常大"};
-
-    /** 读字体倍率，兼容字符串/数字两种存法，非法回退 1。 */
-    public static float fontScale(LxStore store) {
-        try {
-            JsonObject settings = store.loadSettings();
-            if (settings.has(KEY_FONT_SIZE) && !settings.get(KEY_FONT_SIZE).isJsonNull()) {
-                JsonElement el = settings.get(KEY_FONT_SIZE);
-                float value = Float.parseFloat(el.isJsonPrimitive()
-                        ? el.getAsString() : el.toString());
-                if (value >= 0.5f && value <= 2f) return value;
-            }
-        } catch (Exception ignored) {
-        }
-        return 1f;
-    }
-
-    /** 当前倍率对应的官方档位值字符串（取最接近的一档）。 */
-    public static String fontSizeValue(LxStore store) {
-        float scale = fontScale(store);
-        String best = "1";
-        float bestDiff = Float.MAX_VALUE;
-        for (String value : FONT_SIZE_VALUES) {
-            float diff = Math.abs(Float.parseFloat(value) - scale);
-            if (diff < bestDiff) {
-                bestDiff = diff;
-                best = value;
-            }
-        }
-        return best;
     }
 
     // ---------- 歌曲来源名称（common.sourceNameType：real 原名 / alias 别名） ----------
@@ -133,51 +93,6 @@ public final class LxSettingsUi {
 
     private static int clamp255(int value) {
         return Math.max(0, Math.min(255, value));
-    }
-
-    // ---------- 「不喜欢的歌曲」规则（dislike.rules，一行一条 歌名@歌手） ----------
-
-    public static final String KEY_DISLIKE_RULES = "dislike.rules";
-
-    public static String dislikeRules(LxStore store) {
-        String rules = store.getSettingString(KEY_DISLIKE_RULES, "");
-        return rules == null ? "" : rules;
-    }
-
-    public static int dislikeRuleCount(String rules) {
-        if (rules == null) return 0;
-        int count = 0;
-        for (String line : rules.split("\n")) {
-            if (!line.trim().isEmpty()) count++;
-        }
-        return count;
-    }
-
-    /**
-     * 规则匹配（官方语义）：「歌名@歌手」指定某歌手的某首歌、「歌名」指定某首歌、
-     * 「@歌手」指定某歌手；名字里的 @ 在规则里写成 #。
-     */
-    public static boolean matchesDislikeRule(String rules, String name, String singer) {
-        if (rules == null || rules.trim().isEmpty()) return false;
-        String songName = name == null ? "" : name.trim().replace('@', '#');
-        String artist = singer == null ? "" : singer.trim().replace('@', '#');
-        for (String raw : rules.split("\n")) {
-            String line = raw.trim();
-            if (line.isEmpty()) continue;
-            int at = line.indexOf('@');
-            if (at < 0) {
-                if (line.equals(songName)) return true;
-            } else {
-                String ruleName = line.substring(0, at).trim();
-                String ruleSinger = line.substring(at + 1).trim();
-                boolean nameOk = ruleName.isEmpty() || ruleName.equals(songName);
-                boolean singerOk = ruleSinger.isEmpty() || ruleSinger.equals(artist);
-                if (nameOk && singerOk && (!ruleName.isEmpty() || !ruleSinger.isEmpty())) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     // ---------- 资源缓存统计 / 清理 ----------

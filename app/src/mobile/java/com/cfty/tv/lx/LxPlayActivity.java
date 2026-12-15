@@ -111,8 +111,7 @@ import java.util.regex.Pattern;
  * 系统栏透明且图标随背景明暗自动深浅，内容加 insets 安全区 padding）；
  * 黑胶唱片封面（旋转唱片+中心封面圆图+唱针，播放转/暂停停）与黑胶风
  * 三键；当前播放列表移入播放页（功能行队列键，底部弹层，当前行高亮、
- * 点选切歌、定位按钮滚到当前行）；动态背景（theme.dynamicBg）开时封面
- * 模糊+深色遮罩铺底并切浅色文字/图标，字体阴影（theme.fontShadow）开时
+ * 点选切歌、定位按钮滚到当前行）；封面取色渐变铺底，字体阴影已下线恒关
  * 标题/歌词加 shadowLayer，均在 onResume 现读 store 即时渲染。
  *
  * 设置生效（settings.json 现读）：player.isShowLyricTranslation / isShowLyricRoma / isS2t（歌词三路，见下）、
@@ -141,10 +140,6 @@ public class LxPlayActivity extends AppCompatActivity {
     // 沉浸式/动态背景/字体阴影（onResume 现读 store 刷新，见 refreshAppearance）
     private FrameLayout rootFrame;
     private LinearLayout contentRoot;
-    private ImageView dynamicBgView;
-    private View dynamicBgScrim;
-    private boolean dynamicBgOn = false;
-    private boolean fontShadowOn = false;
     /** 页面实际底色是否深色（动态背景遮罩或深色主题）：决定文字/图标/系统栏图标深浅。 */
     private boolean pageDark = false;
     private String lastCoverUrl = "";
@@ -295,8 +290,6 @@ public class LxPlayActivity extends AppCompatActivity {
         player = LxPlayer.get(this);
         lxTheme = new LxTheme(this);
         theme = lxTheme.current();
-        dynamicBgOn = lxTheme.isDynamicBg();
-        fontShadowOn = lxTheme.isFontShadow();
         pageDark = computePageDark();
         if (pageDark) {
             // 暗黑主题首帧就深黑底，不闪一帧浅色再切（取色回来再晕染）
@@ -385,7 +378,6 @@ public class LxPlayActivity extends AppCompatActivity {
         lastQueueSig = "";
         try {
             if (cover != null) Glide.with(getApplicationContext()).clear(cover);
-            if (dynamicBgView != null) Glide.with(getApplicationContext()).clear(dynamicBgView);
         } catch (Exception ignored) {
         }
         if (commentDialog != null) {
@@ -445,18 +437,10 @@ public class LxPlayActivity extends AppCompatActivity {
         return pageDark ? 0x66FFFFFF : LxActivity.DIVIDER;
     }
 
-    /** 字体阴影开关（theme.fontShadow）：开加 shadowLayer，关清掉。 */
+    /** 字体阴影已下线（changes25/27）：恒关、不再读 theme.fontShadow 旧存值，只清 shadowLayer。 */
     private void applyFontShadow(TextView view) {
         if (view == null) return;
-        if (fontShadowOn) {
-            // 浅色沉浸背景上重阴影就是一层灰色重影：半径/偏移/浓度大幅收小，
-            // 只留一点立体感，切歌时不再糊成双影
-            float density = getResources().getDisplayMetrics().density;
-            view.setShadowLayer(1.2f * density, 0, 0.5f * density,
-                    pageDark ? 0x80000000 : 0x2E000000);
-        } else {
-            view.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
-        }
+        view.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
     }
 
     private int systemBarHeight(String name) {
@@ -465,7 +449,7 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     /**
-     * 沉浸式根布局：动态背景图+深色遮罩全屏铺底（延伸到系统栏下），
+     * 沉浸式根布局：封面取色渐变全屏铺底（延伸到系统栏下），
      * 内容层按 WindowInsets 加安全区 padding（顶避状态栏、底避导航栏、
      * 左右避刘海），系统栏透明且图标深浅由 applySystemBars 按底色定。
      */
@@ -476,19 +460,8 @@ public class LxPlayActivity extends AppCompatActivity {
                 new int[]{bgTopColor, bgBottomColor});
         rootFrame.setBackground(bgGradient);
 
-        dynamicBgView = new ImageView(this);
-        dynamicBgView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        dynamicBgView.setVisibility(View.GONE);
-        rootFrame.addView(dynamicBgView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        GradientDrawable scrim = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x99000000, 0x66000000, 0xB3000000});
-        dynamicBgScrim = new View(this);
-        dynamicBgScrim.setBackground(scrim);
-        dynamicBgScrim.setVisibility(View.GONE);
-        rootFrame.addView(dynamicBgScrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // 动态背景图层已删（changes16/27）：播放页背景恒为封面取色渐变，
+        // 不再读 theme.dynamicBg 旧存值，也不再垫 MATCH_PARENT 图层。
 
         contentRoot = new LinearLayout(this);
         contentRoot.setOrientation(LinearLayout.VERTICAL);
@@ -515,18 +488,14 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     /**
-     * onResume 现读主题/动态背景/字体阴影并即时重渲染：底色、系统栏图标深浅、
-     * 文字/图标颜色、动态背景图显隐、字体阴影、歌词行色。
+     * onResume 现读主题并即时重渲染：底色、系统栏图标深浅、
+     * 文字/图标颜色、歌词行色。
      */
     private void refreshAppearance() {
         if (store == null) return;
         lxTheme = new LxTheme(this);
         theme = lxTheme.current();
-        dynamicBgOn = lxTheme.isDynamicBg();
-        fontShadowOn = lxTheme.isFontShadow();
         pageDark = computePageDark();
-        if (dynamicBgView != null) dynamicBgView.setVisibility(View.GONE);
-        if (dynamicBgScrim != null) dynamicBgScrim.setVisibility(View.GONE);
         if (pageDark != lastBgAppliedDark) {
             // 明暗刚切换（设置里改主题回来）：旧取色是另一套明暗的，
             // 清掉已应用标记强制按新明暗重取色/占位渐变
@@ -1933,7 +1902,7 @@ public class LxPlayActivity extends AppCompatActivity {
                     toggleDesktopLyric();
                 }));
         list.addView(menuRow("slider", "播放页设置", "›", false, v -> showSettingSheet()));
-        // 不喜欢已按老楚要求移出播放页菜单（底层 toggleDislike/列表长按入口保留）
+        // 不喜欢已按老楚要求移出播放页菜单（changes27 起底层跳过逻辑一并根除）
         list.addView(menuRow("share", "分享", "", false, v -> {
             dismissSheet();
             shareSong(song);
