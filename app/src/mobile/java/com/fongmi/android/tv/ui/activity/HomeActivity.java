@@ -257,6 +257,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         mBinding.navigation.getMenu().findItem(R.id.lab).setVisible(LabConfig.get().getNavEntry());
         mBinding.navigation.getMenu().findItem(R.id.live).setVisible(LiveConfig.hasUrl());
         mBinding.navigation.getMenu().findItem(R.id.music).setVisible(true);
+        mBinding.navigation.getMenu().findItem(R.id.app).setVisible(true);
         mBinding.navigation.getMenu().findItem(R.id.following).setVisible(FollowingSettings.isEnabled());
         updateFollowingBadge();
         syncNavigationSelection();
@@ -329,6 +330,10 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         if (item.getItemId() == R.id.live) return openLive();
         if (item.getItemId() == R.id.music) {
             LxActivity.start(this);
+            return false;
+        }
+        if (item.getItemId() == R.id.app) {
+            com.cfty.tv.app.TyAppActivity.start(this);
             return false;
         }
         if (item.getItemId() == R.id.following) {
