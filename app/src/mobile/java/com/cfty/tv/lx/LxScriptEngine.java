@@ -224,30 +224,23 @@ public class LxScriptEngine {
     }
 
     /**
-     * 上下调音源顺序（delta -1 上移/+1 下移）：存储顺序即多源轮询尝试顺序，
-     * 排前面的先试、失败自动试下一个（dispatch 本就按启用顺序轮询）。
-     * 到边返回 false 不动。
+     * 按给定名称顺序整体重排音源（changes33 长按拖动调序落盘）：
+     * 顺序即轮询尝试顺序；名单外的源（拖动期间新导入的）保持原相对序附在尾部。
      */
-    public boolean moveScript(String name, int delta) {
+    public boolean reorderScripts(java.util.List<String> namesInOrder) {
+        if (namesInOrder == null || namesInOrder.isEmpty()) return false;
         JsonArray arr = store.loadSources();
-        int index = -1;
-        for (int i = 0; i < arr.size(); i++) {
-            JsonElement el = arr.get(i);
-            if (el.isJsonObject() && name != null
-                    && name.equals(str(el.getAsJsonObject(), "name"))) {
-                index = i;
-                break;
-            }
+        java.util.Map<String, JsonElement> byName = new java.util.LinkedHashMap<>();
+        for (JsonElement el : arr) {
+            if (el.isJsonObject()) byName.put(str(el.getAsJsonObject(), "name"), el);
         }
-        int target = index + delta;
-        if (index < 0 || target < 0 || target >= arr.size()) return false;
-        JsonElement item = arr.get(index);
         JsonArray next = new JsonArray();
-        for (int i = 0; i < arr.size(); i++) {
-            if (i == index) next.add(arr.get(target));
-            else if (i == target) next.add(item);
-            else next.add(arr.get(i));
+        for (String name : namesInOrder) {
+            JsonElement el = byName.remove(name);
+            if (el != null) next.add(el);
         }
+        for (JsonElement el : byName.values()) next.add(el);
+        if (next.size() != arr.size()) return false;
         return store.saveSources(next);
     }
 

@@ -48,6 +48,11 @@ import okhttp3.ResponseBody;
  * 首次同步无基线时，云端比本地新→onConflict，本地不旧于云端→上传，
  * 云端无文件→直接上传。upload()/download() 为强制方向，不做比对。
  *
+ * 自动同步（changes33）：启动时 syncIfAuto 拉取比对；本地数据（歌单/收藏/
+ * 音源/设置全量）一有变更，经 LxStore 变更监听延时合并后自动 sync()
+ * 上传（冲突静默等手动处理）。同步内容即 exportBackup 全量，不含下载的
+ * 歌曲文件本身，也不含本机 WebDAV 配置/密码。
+ *
  * 全部网络操作在单线程后台队列串行执行（多次调用排队，不并发打架），
  * Callback 统一切回主线程回调，回调里可直接更新 UI；本类自身不碰任何 UI。
  * 错误信息均为中文，可直接 Toast/弹窗展示。
@@ -93,7 +98,17 @@ public class LxWebDav {
             "<[^>]*getlastmodified[^>]*>([^<]+)</[^>]*getlastmodified\\s*>",
             Pattern.CASE_INSENSITIVE);
 
+    /** 本地变更后延时多久自动上传：合并连续操作（连点收藏/改设置只传一次）。 */
+    private static final long AUTO_UPLOAD_DELAY_MS = 8000;
+    /** 连续变更最长等待：再怎么连改，60 秒内必传一次，不无限推迟。 */
+    private static final long AUTO_UPLOAD_MAX_WAIT_MS = 60000;
+
     private final LxStore store;
+    private final Runnable autoUploadTask = () -> {
+        autoUploadFirstAt = 0;
+        syncIfAuto(null);
+    };
+    private long autoUploadFirstAt;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final OkHttpClient http = new OkHttpClient.Builder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -107,6 +122,28 @@ public class LxWebDav {
 
     public LxWebDav(LxStore store) {
         this.store = store;
+        // 本地全量数据一变就排延时自动上传（开关关/未配置时排了也白排，
+        // 到点 syncIfAuto 自行返回；瞬态落盘已在 LxStore 侧过滤）。
+        LxStore.setDataChangeListener(this::scheduleAutoUpload);
+    }
+
+    /**
+     * 本地变更延时合并上传：每次变更把计时推到 8 秒后，连续操作只传一次；
+     * 但从第一次变更起最长等 60 秒，防一直改一直不传。静默执行，
+     * 冲突/失败不打扰（下次启动或手动同步再处理）。
+     */
+    private void scheduleAutoUpload() {
+        mainHandler.post(() -> {
+            long now = System.currentTimeMillis();
+            if (autoUploadFirstAt == 0) autoUploadFirstAt = now;
+            mainHandler.removeCallbacks(autoUploadTask);
+            long delay = AUTO_UPLOAD_DELAY_MS;
+            long waited = now - autoUploadFirstAt;
+            if (waited + delay > AUTO_UPLOAD_MAX_WAIT_MS) {
+                delay = Math.max(0, AUTO_UPLOAD_MAX_WAIT_MS - waited);
+            }
+            mainHandler.postDelayed(autoUploadTask, delay);
+        });
     }
 
     // ---------- 配置 ----------
@@ -394,7 +431,15 @@ public class LxWebDav {
             cloudModified = parseHttpDate(resp.header("Last-Modified"));
         }
         if (backup.trim().isEmpty()) throw new DavException("云端备份文件为空，未覆盖本地数据");
-        if (!store.importBackup(backup)) {
+        // 云端下载导入不算本地变更：抑制变更通知，免得刚下载完又触发自动上传
+        boolean imported;
+        LxStore.beginSuppressDataChange();
+        try {
+            imported = store.importBackup(backup);
+        } finally {
+            LxStore.endSuppressDataChange();
+        }
+        if (!imported) {
             throw new DavException("云端备份格式不正确，未覆盖本地数据");
         }
         if (cloudModified <= 0) {

@@ -33,6 +33,44 @@ public class LxStore {
 
     private final File dir;
 
+    // changes33：全量备份数据（歌单/收藏/音源/设置）变更监听，供坚果云
+    // 自动同步「本地一变、延时上传」。静态单监听：LxWebDav 构造时注册，
+    // 多个 LxStore 实例（界面/播放器/引擎）写盘都汇到同一处。
+    private static volatile Runnable dataChangeListener;
+    private static int suppressDataChangeDepth;
+
+    public static void setDataChangeListener(Runnable listener) {
+        dataChangeListener = listener;
+    }
+
+    /** 抑制变更通知（云端下载导入、播放进度等瞬态落盘用），须成对调用。 */
+    public static synchronized void beginSuppressDataChange() {
+        suppressDataChangeDepth++;
+    }
+
+    public static synchronized void endSuppressDataChange() {
+        if (suppressDataChangeDepth > 0) suppressDataChangeDepth--;
+    }
+
+    private static void notifyDataChanged(String name) {
+        if (!PLAYLISTS.equals(name) && !FAVORITES.equals(name)
+                && !SOURCES.equals(name) && !SETTINGS.equals(name)) return;
+        synchronized (LxStore.class) {
+            if (suppressDataChangeDepth > 0) return;
+        }
+        Runnable listener = dataChangeListener;
+        if (listener != null) {
+            try { listener.run(); } catch (Exception ignored) { }
+        }
+    }
+
+    /** 瞬态设置键（播放进度/上次队列）：落盘不算数据变更，不触发云同步上传。 */
+    private static boolean isTransientSetting(String key) {
+        return "player.savedSong".equals(key) || "player.savedPosition".equals(key)
+                || "player.lastQueue".equals(key) || "player.lastIndex".equals(key)
+                || "player.lastSong".equals(key);
+    }
+
     public LxStore(Context context) {
         dir = new File(context.getFilesDir(), "lx");
         if (!dir.exists()) dir.mkdirs();
@@ -69,16 +107,22 @@ public class LxStore {
         } catch (Exception e) {
             return false;
         }
-        if (tmp.renameTo(file)) return true;
+        if (tmp.renameTo(file)) {
+            notifyDataChanged(name);
+            return true;
+        }
         // 个别文件系统 rename 覆盖已存在文件会失败，退回直写。
+        boolean ok;
         try (FileOutputStream out = new FileOutputStream(file)) {
             out.write((content == null ? "" : content).getBytes(StandardCharsets.UTF_8));
-            return true;
+            ok = true;
         } catch (Exception e) {
-            return false;
+            ok = false;
         } finally {
             tmp.delete();
         }
+        if (ok) notifyDataChanged(name);
+        return ok;
     }
 
     // ---------- 歌单 / 收藏 ----------
@@ -183,7 +227,13 @@ public class LxStore {
             JsonObject settings = loadSettings();
             if (value == null) settings.remove(key);
             else settings.addProperty(key, value);
-            return saveSettings(settings);
+            if (!isTransientSetting(key)) return saveSettings(settings);
+            beginSuppressDataChange();
+            try {
+                return saveSettings(settings);
+            } finally {
+                endSuppressDataChange();
+            }
         }
     }
 
@@ -192,7 +242,13 @@ public class LxStore {
         synchronized (SETTINGS_LOCK) {
             JsonObject settings = loadSettings();
             settings.addProperty(key, value);
-            return saveSettings(settings);
+            if (!isTransientSetting(key)) return saveSettings(settings);
+            beginSuppressDataChange();
+            try {
+                return saveSettings(settings);
+            } finally {
+                endSuppressDataChange();
+            }
         }
     }
 
@@ -202,7 +258,13 @@ public class LxStore {
         synchronized (SETTINGS_LOCK) {
             JsonObject settings = loadSettings();
             settings.addProperty(key, value);
-            return saveSettings(settings);
+            if (!isTransientSetting(key)) return saveSettings(settings);
+            beginSuppressDataChange();
+            try {
+                return saveSettings(settings);
+            } finally {
+                endSuppressDataChange();
+            }
         }
     }
 
@@ -212,7 +274,13 @@ public class LxStore {
         synchronized (SETTINGS_LOCK) {
             JsonObject settings = loadSettings();
             settings.addProperty(key, value);
-            return saveSettings(settings);
+            if (!isTransientSetting(key)) return saveSettings(settings);
+            beginSuppressDataChange();
+            try {
+                return saveSettings(settings);
+            } finally {
+                endSuppressDataChange();
+            }
         }
     }
 
@@ -238,7 +306,13 @@ public class LxStore {
             if (value1 == null) settings.remove(key1);
             else settings.addProperty(key1, value1);
             settings.addProperty(key2, value2);
-            return saveSettings(settings);
+            if (!isTransientSetting(key1)) return saveSettings(settings);
+            beginSuppressDataChange();
+            try {
+                return saveSettings(settings);
+            } finally {
+                endSuppressDataChange();
+            }
         }
     }
 
@@ -247,7 +321,13 @@ public class LxStore {
         synchronized (SETTINGS_LOCK) {
             JsonObject settings = loadSettings();
             settings.remove(key);
-            return saveSettings(settings);
+            if (!isTransientSetting(key)) return saveSettings(settings);
+            beginSuppressDataChange();
+            try {
+                return saveSettings(settings);
+            } finally {
+                endSuppressDataChange();
+            }
         }
     }
 

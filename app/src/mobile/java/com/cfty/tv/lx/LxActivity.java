@@ -3390,11 +3390,15 @@ public class LxActivity extends AppCompatActivity {
         brandTitle.setTypeface(Typeface.DEFAULT_BOLD);
         brandTitle.setTextColor(primary());
         brandTitle.setIncludeFontPadding(false);
+        brandTitle.setGravity(Gravity.CENTER);
         brandTitle.setPadding(0, dp(14), 0, dp(4));
-        page.addView(brandTitle);
+        page.addView(brandTitle, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView brandSub = smallText("天扬影视音乐独立模块，UI灵感设计方案归天扬所有");
+        brandSub.setGravity(Gravity.CENTER);
         brandSub.setPadding(0, 0, 0, dp(6));
-        page.addView(brandSub);
+        page.addView(brandSub, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // ---- 音源导入（changes22 移到设置顶部，第一眼可达） ----
         // 「我的歌单」已移出设置、成底栏独立页（buildMyListsPage）。
@@ -3550,8 +3554,10 @@ public class LxActivity extends AppCompatActivity {
 
         // ---- 6. 数据同步（官方形态 + 坚果云 WebDAV 多加功能并入） ----
         page.addView(sectionTitle("数据同步"));
-        page.addView(smallText("通过坚果云 WebDAV 同步音源、歌单与设置（请用坚果云第三方应用密码）。"
-                + "官方 LX Music 的局域网同步服务在此以 WebDAV 同步实现。"));
+        page.addView(smallText("通过坚果云 WebDAV 同步全量数据：歌单、收藏、音源脚本与全部设置偏好"
+                + "（不含下载的歌曲文件，请用坚果云第三方应用密码）。开启后自动同步："
+                + "打开落雪时拉取云端比对，本地有变化时延时合并自动上传；"
+                + "两边都有变化时不擅自覆盖，等你点「立即同步」选择方向。"));
         page.addView(settingCheckCustom("启用同步", null,
                 () -> webDav.isAutoSync(),
                 checked -> {
@@ -3562,8 +3568,8 @@ public class LxActivity extends AppCompatActivity {
                         return;
                     }
                     webDav.setAutoSync(checked);
-                    LxSettingsUi.logSync(checked ? "启用同步（启动时自动同步）" : "关闭同步");
-                    toast(checked ? "已开启启动自动同步" : "已关闭启动自动同步");
+                    LxSettingsUi.logSync(checked ? "启用同步（启动拉取+变更自动上传）" : "关闭同步");
+                    toast(checked ? "已开启自动同步" : "已关闭自动同步");
                     updateDavStatus();
                 }));
         syncAddressText = smallText("");
@@ -4110,9 +4116,10 @@ public class LxActivity extends AppCompatActivity {
     }
 
     /**
-     * 音源列表区（changes32）：可同时勾选多个音源，播放取链按列表顺序
-     * 轮询（第一个失败自动试下一个，引擎 dispatch 本就如此）；↑↓ 调
-     * 尝试顺序，× 删除，允许显示更新弹窗也在此勾。无管理中间页。
+     * 音源列表区（changes33）：每源一张浅框卡片，可同时勾选多个音源，
+     * 播放取链按卡片顺序轮询（第一个失败自动试下一个）；长按卡片上下
+     * 拖动调顺序（松手落盘），× 删除，允许显示更新弹窗也在卡内勾。
+     * 无管理中间页、无源编写说明。
      */
     private void rebuildApiSourceList() {
         if (apiSourceList == null) return;
@@ -4130,18 +4137,24 @@ public class LxActivity extends AppCompatActivity {
             return;
         }
         apiSourceList.addView(smallText(
-                "可同时勾选多个音源：按顺序轮询取链，第一个失败自动试下一个；↑↓ 调顺序"));
-        for (int i = 0; i < names.size(); i++) {
-            final String name = names.get(i);
-            final int index = i;
+                "可同时勾选多个音源：按顺序轮询取链，第一个失败自动试下一个；长按卡片上下拖动调顺序"));
+        for (String name : names) {
             boolean enabled = false;
             try {
                 enabled = engine.isEnabled(name);
             } catch (Exception ignored) {
             }
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(0, dp(5), 0, dp(5));
+            // 浅框卡片：圆角 + 极淡描边 + 比设置卡略深一档的底，层级分明
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setTag(name);
+            GradientDrawable cardBg = rounded(cardBgPressed(), dp(12));
+            cardBg.setStroke(1, DIVIDER);
+            card.setBackground(cardBg);
+            card.setPadding(dp(10), dp(8), dp(6), dp(8));
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardLp.topMargin = dp(8);
             LinearLayout line1 = new LinearLayout(this);
             line1.setOrientation(LinearLayout.HORIZONTAL);
             line1.setGravity(Gravity.CENTER_VERTICAL);
@@ -4155,16 +4168,20 @@ public class LxActivity extends AppCompatActivity {
             text.setTextColor(enabled ? primary() : TEXT_MAIN);
             text.setSingleLine(true);
             text.setEllipsize(TextUtils.TruncateAt.END);
-            text.setPadding(dp(4), 0, 0, 0);
+            text.setPadding(dp(4), dp(6), 0, dp(6));
             text.setOnClickListener(v -> toggleApiSource(name, !checkBox.isChecked()));
             line1.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            line1.addView(sourceRowButton("↑", index > 0, v -> moveApiSource(name, -1)));
-            line1.addView(sourceRowButton("↓", index < names.size() - 1,
-                    v -> moveApiSource(name, 1)));
+            TextView handle = new TextView(this);
+            handle.setText("≡");
+            handle.setTextSize(sp(18));
+            handle.setTextColor(TEXT_SUB);
+            handle.setGravity(Gravity.CENTER);
+            handle.setPadding(dp(10), dp(4), dp(2), dp(4));
+            line1.addView(handle);
             TextView delete = sourceRowButton("×", true, v -> confirmDeleteApiSource(name));
             delete.setTextColor(Color.rgb(220, 53, 69));
             line1.addView(delete);
-            row.addView(line1);
+            card.addView(line1);
             LinearLayout line2 = new LinearLayout(this);
             line2.setOrientation(LinearLayout.HORIZONTAL);
             line2.setGravity(Gravity.CENTER_VERTICAL);
@@ -4180,21 +4197,141 @@ public class LxActivity extends AppCompatActivity {
             allowText.setTextSize(sp(13));
             allowText.setTextColor(TEXT_SUB);
             line2.addView(allowText);
-            row.addView(line2);
-            apiSourceList.addView(row);
-            if (i < names.size() - 1) apiSourceList.addView(divider());
+            card.addView(line2);
+            // 长按拖动：卡片本体、名称、≡ 把手都可起手（勾选框/× 不抢）
+            // 名称有点击监听、天然收到完整手势流，DOWN 不消费保短按切换；
+            // 卡片/把手无点击监听，DOWN 必须消费否则收不到后续 MOVE/UP
+            card.setOnTouchListener(new SourceCardDragTouch(card, true));
+            text.setOnTouchListener(new SourceCardDragTouch(card, false));
+            handle.setOnTouchListener(new SourceCardDragTouch(card, true));
+            apiSourceList.addView(card, cardLp);
         }
-        // FAQ + 风险提示（原管理弹窗内容随中间页删除移来列表区尾）
-        TextView faq = new TextView(this);
-        faq.setText("源编写说明：FAQ");
-        faq.setTextSize(sp(14));
-        faq.setTextColor(primary());
-        faq.setPadding(0, dp(10), 0, dp(4));
-        faq.setOnClickListener(v -> openUrl(
-                "https://lyswhut.github.io/lx-music-doc/mobile/custom-source"));
-        apiSourceList.addView(faq);
-        apiSourceList.addView(smallText("提示：虽然我们已经尽可能地隔离了脚本的运行环境，"
-                + "但导入包含恶意行为的脚本仍可能会影响你的系统，请谨慎导入。"));
+    }
+
+    /**
+     * 音源卡片长按拖动调序：按住约 0.35 秒进入拖动（卡片浮起跟手），
+     * 上下移动越过邻卡中线即与邻卡换位，松手按当前卡片顺序落盘。
+     * 短按不拦截，原点击（名称切换勾选）照常；拖动中禁止外层滚动抢手势。
+     */
+    private class SourceCardDragTouch implements View.OnTouchListener {
+        private final View card;
+        private final boolean consumeDown;
+        private float downRawY;
+        private float lastRawY;
+        private boolean dragging;
+        private boolean moved;
+        private final Runnable startDrag;
+
+        SourceCardDragTouch(View card, boolean consumeDown) {
+            this.card = card;
+            this.consumeDown = consumeDown;
+            // lambda 捕获 card，须在赋值后初始化（字段初始化器里 card 尚未赋值）
+            this.startDrag = () -> {
+                if (moved) return;
+                dragging = true;
+                card.setElevation(dp(8));
+                card.setAlpha(0.92f);
+                card.bringToFront();
+                if (card.getParent() != null) {
+                    card.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                try {
+                    card.performHapticFeedback(
+                            android.view.HapticFeedbackConstants.LONG_PRESS);
+                } catch (Exception ignored) {
+                }
+            };
+        }
+
+        @Override
+        public boolean onTouch(View v, MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downRawY = lastRawY = event.getRawY();
+                    moved = false;
+                    dragging = false;
+                    mainHandler.postDelayed(startDrag, 350);
+                    return consumeDown;
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging) {
+                        if (Math.abs(event.getRawY() - downRawY) > dp(10)) {
+                            moved = true;
+                            mainHandler.removeCallbacks(startDrag);
+                        }
+                        return consumeDown;
+                    }
+                    float dy = event.getRawY() - lastRawY;
+                    lastRawY = event.getRawY();
+                    card.setTranslationY(card.getTranslationY() + dy);
+                    swapWithNeighborIfCrossed();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    mainHandler.removeCallbacks(startDrag);
+                    if (!dragging) return consumeDown;
+                    dragging = false;
+                    card.setTranslationY(0);
+                    card.setElevation(0);
+                    card.setAlpha(1f);
+                    if (card.getParent() != null) {
+                        card.getParent().requestDisallowInterceptTouchEvent(false);
+                    }
+                    persistApiSourceOrder();
+                    return true;
+                default:
+                    return dragging;
+            }
+        }
+
+        /** 拖动卡中心越过上/下邻卡中心时换位，并修正 translationY 防跳动。 */
+        private void swapWithNeighborIfCrossed() {
+            if (apiSourceList == null) return;
+            int index = apiSourceList.indexOfChild(card);
+            if (index < 0) return;
+            float center = card.getTop() + card.getTranslationY() + card.getHeight() / 2f;
+            // 上邻（跳过首行说明文字，它没有 tag）
+            if (index > 0) {
+                View prev = apiSourceList.getChildAt(index - 1);
+                if (prev.getTag() instanceof String
+                        && center < prev.getTop() + prev.getHeight() / 2f) {
+                    swapChildren(index, index - 1);
+                    return;
+                }
+            }
+            if (index < apiSourceList.getChildCount() - 1) {
+                View next = apiSourceList.getChildAt(index + 1);
+                if (next.getTag() instanceof String
+                        && center > next.getTop() + next.getHeight() / 2f) {
+                    swapChildren(index, index + 1);
+                }
+            }
+        }
+
+        private void swapChildren(int from, int to) {
+            float beforeTop = card.getTop() + card.getTranslationY();
+            ViewGroup.LayoutParams lp = card.getLayoutParams();
+            apiSourceList.removeViewAt(from);
+            apiSourceList.addView(card, to, lp);
+            // 换位后布局位置变了，按拖动前视觉位置反推 translationY，卡片不跳
+            apiSourceList.post(() -> card.setTranslationY(beforeTop - card.getTop()));
+        }
+    }
+
+    /** 拖动松手：按卡片当前顺序落盘（顺序即轮询尝试顺序），并刷新列表。 */
+    private void persistApiSourceOrder() {
+        if (apiSourceList == null || engine == null) return;
+        List<String> order = new ArrayList<>();
+        for (int i = 0; i < apiSourceList.getChildCount(); i++) {
+            Object tag = apiSourceList.getChildAt(i).getTag();
+            if (tag instanceof String) order.add((String) tag);
+        }
+        try {
+            engine.reorderScripts(order);
+        } catch (Exception e) {
+            toast("调序失败：" + msg(e));
+        }
+        store.putSetting("common.apiSource", currentApiSource());
+        rebuildApiSourceList();
     }
 
     private TextView sourceRowButton(String label, boolean enabled,
@@ -4216,17 +4353,6 @@ public class LxActivity extends AppCompatActivity {
             engine.setEnabled(name, enabled);
         } catch (Exception e) {
             toast("设置失败：" + msg(e));
-        }
-        store.putSetting("common.apiSource", currentApiSource());
-        rebuildApiSourceList();
-    }
-
-    private void moveApiSource(String name, int delta) {
-        try {
-            if (!engine.moveScript(name, delta)) return;
-        } catch (Exception e) {
-            toast("调序失败：" + msg(e));
-            return;
         }
         store.putSetting("common.apiSource", currentApiSource());
         rebuildApiSourceList();
@@ -4544,14 +4670,6 @@ public class LxActivity extends AppCompatActivity {
             });
         }
         builder.show();
-    }
-
-    private void openUrl(String url) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (Exception e) {
-            toast("打不开链接");
-        }
     }
 
     /** 刷新下载目录分区：实际生效目录（SAF 选择 > 根目录 > 应用目录）+ 授权按钮显隐。 */
