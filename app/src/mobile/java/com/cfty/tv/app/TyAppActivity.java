@@ -7,14 +7,19 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -26,32 +31,149 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.setting.CustomCspSetting;
+import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.github.catvod.utils.Path;
-import com.github.catvod.utils.Util;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
-/** 应用页：以后新功能都往这里加。首项本地源导入（py 分享/打开/粘贴）。 */
+/**
+ * 应用页：以后新功能都往这里加。首项本地源导入（py 文件/目录/粘贴/分享）。
+ * 本地源独立存储在 TV/TyLocalPy/，不写 CustomCspSetting 站点注入、不与接口站源混排；
+ * 点列表行直接构造 Site 设为当前站并回点播。旧版 ty_py_ 注入项首次进入自动迁移过来。
+ */
 public class TyAppActivity extends Activity {
 
-    private static final int REQ_PICK = 4201;
-    private static final String PREFIX = "ty_py_";
+    private static final int REQ_PICK_FILE = 4201;
+    private static final int REQ_PICK_TREE = 4202;
+    private static final String OLD_PREFIX = "ty_py_";
+    private static final String DIR = "TV/TyLocalPy";
+    private static final int BG = 0xFF23232E;
+    private static final int CARD = 0xFF33333F;
+    private static final int RED = 0xFFEC4141;
+    private static final int MAX_TREE_FILES = 2000;
+    private static final int MAX_TREE_DEPTH = 8;
+    /** registry.json 读写/迁移/导入/删除串行化，避免并发写坏清单。 */
+    private static final Object LOCK = new Object();
+
     private LinearLayout listBox;
+    private TextView countText;
+    private EditText searchInput;
+    private List<LocalItem> items = new ArrayList<>();
 
     public static void start(Context context) {
         context.startActivity(new Intent(context, TyAppActivity.class));
     }
 
+    // ---------- 本地清单模型 ----------
+
+    private static class LocalItem {
+        String key;
+        String name;
+        String file;
+
+        LocalItem(String key, String name, String file) {
+            this.key = key;
+            this.name = name;
+            this.file = file;
+        }
+    }
+
+    private static class Pending {
+        String name;
+        String code;
+        String source;
+
+        Pending(String name, String code, String source) {
+            this.name = name;
+            this.code = code;
+            this.source = source;
+        }
+    }
+
+    private static File localDir() {
+        File dir = Path.root(DIR);
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private static File registryFile() {
+        return new File(localDir(), "registry.json");
+    }
+
+    private static List<LocalItem> loadLocal() {
+        List<LocalItem> out = new ArrayList<>();
+        try {
+            String text = Path.read(registryFile());
+            if (TextUtils.isEmpty(text)) return out;
+            JSONArray array = new JSONArray(text);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.optJSONObject(i);
+                if (obj == null) continue;
+                String key = obj.optString("key");
+                String name = obj.optString("name");
+                String file = obj.optString("file");
+                if (TextUtils.isEmpty(key) || TextUtils.isEmpty(file)) continue;
+                out.add(new LocalItem(key, TextUtils.isEmpty(name) ? key : name, file));
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private static void saveLocal(List<LocalItem> list) throws Exception {
+        JSONArray array = new JSONArray();
+        for (LocalItem item : list) {
+            JSONObject obj = new JSONObject();
+            obj.put("key", item.key);
+            obj.put("name", item.name);
+            obj.put("file", item.file);
+            array.put(obj);
+        }
+        Path.write(registryFile(), array.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String sanitize(String name) {
+        String s = name == null ? "" : name.trim().replaceAll("[^\\p{L}\\p{N}_\\-]", "_");
+        s = s.replaceAll("^_+|_+$", "");
+        return s.isEmpty() ? "source" : s;
+    }
+
+    /** 重名 key 自动加 _2/_3 后缀，绝不覆盖已有源。 */
+    private static String uniqueKey(String base, Set<String> used) {
+        String key = sanitize(base);
+        if (!used.contains(key)) return key;
+        for (int i = 2; ; i++) {
+            String candidate = key + "_" + i;
+            if (!used.contains(candidate)) return candidate;
+        }
+    }
+
+    private static Set<String> usedKeys(List<LocalItem> list) {
+        Set<String> used = new HashSet<>();
+        for (LocalItem item : list) used.add(item.key);
+        return used;
+    }
+
+    // ---------- 生命周期 ----------
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyBarColors();
         buildUi();
-        handleIncoming(getIntent());
+        migrateOldInjected();
+        if (savedInstanceState == null) handleIncoming(getIntent());
     }
 
     @Override
@@ -67,14 +189,101 @@ public class TyAppActivity extends Activity {
         refreshList();
     }
 
+    /** 状态栏/导航栏与页面同色，清 LIGHT 标志保证白图标在深色底上看得清。 */
+    private void applyBarColors() {
+        Window window = getWindow();
+        window.setStatusBarColor(BG);
+        window.setNavigationBarColor(BG);
+        View decor = window.getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        decor.setSystemUiVisibility(flags);
+    }
+
+    // ---------- 旧版 ty_py_ 注入迁移 ----------
+
+    private void migrateOldInjected() {
+        new Thread(() -> {
+            boolean removedAny = false;
+            synchronized (LOCK) {
+                try {
+                    CustomCspSetting.Registry registry = CustomCspSetting.load();
+                    List<CustomCspSetting.Item> all = new ArrayList<>(registry.getItems());
+                    List<CustomCspSetting.Item> old = new ArrayList<>();
+                    for (CustomCspSetting.Item item : all) {
+                        if (item != null && item.getId() != null && item.getId().startsWith(OLD_PREFIX)) old.add(item);
+                    }
+                    if (old.isEmpty()) return;
+                    List<LocalItem> local = loadLocal();
+                    Set<String> used = usedKeys(local);
+                    List<CustomCspSetting.Item> migrated = new ArrayList<>();
+                    for (CustomCspSetting.Item item : old) {
+                        try {
+                            String name = TextUtils.isEmpty(item.getName()) ? item.getId() : item.getName();
+                            File source = oldSourceFile(item);
+                            if (source == null || !source.isFile()) continue;
+                            String fileName = sanitize(stripExt(source.getName())) + ".py";
+                            String baseKey = TextUtils.isEmpty(item.getKey()) ? "local_" + sanitize(name) : item.getKey();
+                            if (used.contains(sanitize(baseKey))) {
+                                // 本地已有同 key（多半上次已迁过）：只清注入，不重复加清单。
+                                migrated.add(item);
+                                continue;
+                            }
+                            String key = uniqueKey(baseKey, used);
+                            File target = new File(new File(localDir(), key), fileName);
+                            Path.copy(source, target);
+                            if (!target.isFile()) continue;
+                            used.add(key);
+                            local.add(0, new LocalItem(key, name, fileName));
+                            migrated.add(item);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (migrated.isEmpty()) return;
+                    saveLocal(local);
+                    // 先复制完再删注入项：CustomCspSetting.save 会清理被删项的源文件。
+                    all.removeAll(migrated);
+                    registry.setItems(all);
+                    CustomCspSetting.save(registry);
+                    removedAny = true;
+                } catch (Exception ignored) {
+                }
+            }
+            if (removedAny) {
+                // 仅迁移时 reload 一次，使接口站源列表不再出现这些 py 站点。
+                try {
+                    VodConfig.get().clear("ty-py-migrate").config(VodConfig.get().getConfig()).load(new Callback() {
+                    });
+                } catch (Exception ignored) {
+                }
+            }
+            runOnUiThread(this::refreshList);
+        }).start();
+    }
+
+    private File oldSourceFile(CustomCspSetting.Item item) {
+        String api = item.getApi() == null ? "" : item.getApi();
+        int slash = api.lastIndexOf('/');
+        if (slash >= 0 && slash < api.length() - 1) {
+            File file = CustomCspSetting.file(item.getId(), Uri.decode(api.substring(slash + 1)));
+            if (file.isFile()) return file;
+        }
+        File dir = CustomCspSetting.file(item.getId(), "");
+        File[] files = dir.listFiles((d, n) -> n.toLowerCase(Locale.ROOT).endsWith(".py"));
+        return files != null && files.length > 0 ? files[0] : null;
+    }
+
+    // ---------- UI ----------
+
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private GradientDrawable cardBg() {
+    private GradientDrawable rounded(int color, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
-        d.setColor(0xFF33333F);
-        d.setCornerRadius(dp(14));
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
         return d;
     }
 
@@ -93,17 +302,25 @@ public class TyAppActivity extends Activity {
         b.setTextColor(Color.WHITE);
         b.setTextSize(15);
         b.setAllCaps(false);
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(0xFFEC4141);
-        d.setCornerRadius(dp(12));
-        b.setBackground(d);
+        b.setBackground(rounded(RED, 12));
         b.setOnClickListener(click);
         return b;
     }
 
+    private EditText input(String hint) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setHintTextColor(0xFF888888);
+        e.setTextColor(Color.WHITE);
+        e.setTextSize(15);
+        e.setBackground(rounded(BG, 10));
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        return e;
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF23232E);
+        scroll.setBackgroundColor(BG);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(36), dp(18), dp(28));
@@ -116,48 +333,53 @@ public class TyAppActivity extends Activity {
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(cardBg());
+        card.setBackground(rounded(CARD, 14));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         card.addView(text("本地源导入", 18, Color.WHITE, true));
-        TextView tip = text("导入 .py 源文件后自动生成站点，点播列表里就能用；也可以从文件管理器分享 .py 到天扬影视。", 13, 0xFFBBBBBB, false);
+        TextView tip = text("导入 .py 源后独立保存在 TV/TyLocalPy，不混入接口站源；点下方列表行直接使用。也可以从文件管理器分享 .py 到天扬影视。", 13, 0xFFBBBBBB, false);
         tip.setPadding(0, dp(6), 0, dp(14));
         card.addView(tip);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        Button pick = button("选择文件导入", v -> pickFile());
-        Button paste = button("粘贴导入", v -> pasteDialog());
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(48), 1);
-        half.rightMargin = dp(6);
-        row.addView(pick, half);
-        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(48), 1);
-        half2.leftMargin = dp(6);
-        row.addView(paste, half2);
+        String[] labels = {"文件导入", "目录导入", "粘贴导入"};
+        View.OnClickListener[] clicks = {v -> pickFile(), v -> pickTree(), v -> pasteDialog()};
+        for (int i = 0; i < labels.length; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            if (i > 0) lp.leftMargin = dp(8);
+            row.addView(button(labels[i], clicks[i]), lp);
+        }
         card.addView(row);
         root.addView(card);
 
-        TextView head = text("已导入本地源", 16, Color.WHITE, true);
-        head.setPadding(0, dp(22), 0, dp(10));
-        root.addView(head);
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        headLp.topMargin = dp(22);
+        headLp.bottomMargin = dp(10);
+        countText = text("已导入本地源", 16, Color.WHITE, true);
+        headRow.addView(countText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView clear = text("清空", 14, RED, true);
+        clear.setPadding(dp(10), dp(6), dp(2), dp(6));
+        clear.setOnClickListener(v -> confirmClearAll());
+        headRow.addView(clear);
+        root.addView(headRow, headLp);
+
+        searchInput = input("搜索本地源");
+        searchInput.setSingleLine(true);
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        searchLp.bottomMargin = dp(12);
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { renderList(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        root.addView(searchInput, searchLp);
+
         listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(listBox);
-
-        LinearLayout followCard = new LinearLayout(this);
-        followCard.setOrientation(LinearLayout.VERTICAL);
-        followCard.setBackground(cardBg());
-        followCard.setPadding(dp(16), dp(16), dp(16), dp(16));
-        LinearLayout.LayoutParams fcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fcp.topMargin = dp(18);
-        followCard.addView(text("追更", 18, Color.WHITE, true));
-        TextView ftip = text("底栏五格已满，追更入口移到应用页。", 13, 0xFFBBBBBB, false);
-        ftip.setPadding(0, dp(6), 0, dp(14));
-        followCard.addView(ftip);
-        followCard.addView(button("打开追更", v -> {
-            try { startActivity(new Intent().setClassName(this, "com.fongmi.android.tv.ui.activity.FollowingActivity")); }
-            catch (Exception e) { Toast.makeText(this, "追更未启用", Toast.LENGTH_SHORT).show(); }
-        }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-        root.addView(followCard, fcp);
 
         TextView more = text("更多功能以后往这里加", 13, 0xFF888888, false);
         more.setGravity(Gravity.CENTER);
@@ -169,88 +391,131 @@ public class TyAppActivity extends Activity {
 
     private void refreshList() {
         if (listBox == null) return;
+        synchronized (LOCK) {
+            items = loadLocal();
+        }
+        renderList();
+    }
+
+    private void renderList() {
+        if (listBox == null) return;
         listBox.removeAllViews();
-        List<CustomCspSetting.Item> items = importedItems();
-        if (items.isEmpty()) {
-            TextView empty = text("还没有导入本地源", 14, 0xFF999999, false);
+        String query = searchInput == null ? "" : searchInput.getText().toString().trim().toLowerCase(Locale.ROOT);
+        List<LocalItem> shown = new ArrayList<>();
+        for (LocalItem item : items) {
+            if (query.isEmpty() || item.name.toLowerCase(Locale.ROOT).contains(query) || item.key.toLowerCase(Locale.ROOT).contains(query)) shown.add(item);
+        }
+        countText.setText(query.isEmpty()
+                ? "已导入本地源（" + items.size() + "）"
+                : "已导入本地源（" + shown.size() + " / " + items.size() + "）");
+        if (shown.isEmpty()) {
+            TextView empty = text(items.isEmpty() ? "还没有导入本地源" : "没有匹配的本地源", 14, 0xFF999999, false);
             empty.setPadding(0, dp(8), 0, dp(8));
             listBox.addView(empty);
             return;
         }
-        for (CustomCspSetting.Item item : items) {
+        for (LocalItem item : shown) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(cardBg());
+            row.setBackground(rounded(CARD, 14));
             row.setPadding(dp(16), dp(12), dp(10), dp(12));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(10);
-            TextView name = text(item.getName(), 16, Color.WHITE, false);
-            row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView use = text("使用", 14, 0xFFEC4141, true);
-            use.setPadding(dp(10), dp(6), dp(10), dp(6));
-            use.setOnClickListener(v -> useSite(item));
-            row.addView(use);
+            LinearLayout nameBox = new LinearLayout(this);
+            nameBox.setOrientation(LinearLayout.VERTICAL);
+            nameBox.addView(text(item.name + " (PY)", 16, Color.WHITE, false));
+            TextView keyText = text(item.key, 12, 0xFF999999, false);
+            keyText.setPadding(0, dp(2), 0, 0);
+            nameBox.addView(keyText);
+            row.addView(nameBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             TextView del = text("删除", 14, 0xFFBBBBBB, false);
             del.setPadding(dp(10), dp(6), dp(10), dp(6));
             del.setOnClickListener(v -> confirmDelete(item));
             row.addView(del);
-            row.setOnClickListener(v -> useSite(item));
+            row.setOnClickListener(v -> useLocal(item));
             listBox.addView(row, lp);
         }
     }
 
-    private List<CustomCspSetting.Item> importedItems() {
-        List<CustomCspSetting.Item> out = new ArrayList<>();
-        try {
-            for (CustomCspSetting.Item item : CustomCspSetting.load().getItems()) {
-                if (item != null && item.getId() != null && item.getId().startsWith(PREFIX)) out.add(item);
-            }
-        } catch (Exception ignored) {
+    /** 点行直接使用：构造 type3 Site 设为当前站，回点播页。不写注入、不 reload。 */
+    private void useLocal(LocalItem item) {
+        File file = new File(new File(localDir(), item.key), item.file);
+        if (!file.isFile()) {
+            toast("源文件不存在了：" + item.file);
+            refreshList();
+            return;
         }
-        return out;
+        Site site = new Site();
+        site.setKey(item.key);
+        site.setName(item.name);
+        site.setType(3);
+        site.setApi("file://" + DIR + "/" + item.key + "/" + item.file);
+        site.setSearchable(1);
+        site.setQuickSearch(1);
+        site.setChangeable(1);
+        VodConfig.get().setHome(site);
+        Intent intent = new Intent(this, HomeActivity.class);
+        intent.putExtra(HomeActivity.EXTRA_NAV_POSITION, 0);
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(intent);
+        finish();
     }
 
-    private void useSite(CustomCspSetting.Item item) {
-        for (Site site : VodConfig.get().getSites()) {
-            if (site.getKey().equals(item.getKey())) {
-                VodConfig.get().setHome(site);
-                toast("已切换到「" + item.getName() + "」，回点播即可使用");
-                finish();
-                return;
-            }
-        }
-        toast("站点还没加载出来，稍等或重开点播再试");
-        reloadConfig();
-    }
+    // ---------- 删除 / 清空 ----------
 
-    private void confirmDelete(CustomCspSetting.Item item) {
-        new AlertDialog.Builder(this)
-                .setTitle("删除本地源")
-                .setMessage("删除「" + item.getName() + "」？站点和源文件一起删。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> deleteItem(item))
-                .show();
-    }
-
-    private void deleteItem(CustomCspSetting.Item item) {
-        new Thread(() -> {
-            try {
-                CustomCspSetting.Registry registry = CustomCspSetting.load();
-                List<CustomCspSetting.Item> items = new ArrayList<>(registry.getItems());
-                items.removeIf(i -> i != null && item.getId().equals(i.getId()));
-                registry.setItems(items);
-                CustomCspSetting.save(registry);
-                reloadConfig();
-                runOnUiThread(() -> {
-                    toast("已删除「" + item.getName() + "」");
-                    refreshList();
+    private void confirmDelete(LocalItem item) {
+        showRoundedDialog("删除本地源",
+                text("删除「" + item.name + "」？源文件一起删。", 15, 0xFFDDDDDD, false),
+                "删除", () -> {
+                    deleteItems(new ArrayList<>(java.util.Collections.singletonList(item)));
+                    return true;
                 });
-            } catch (Exception e) {
-                runOnUiThread(() -> toast("删除失败：" + e.getMessage()));
+    }
+
+    private void confirmClearAll() {
+        if (items.isEmpty()) {
+            toast("还没有导入本地源");
+            return;
+        }
+        showRoundedDialog("清空本地源",
+                text("清空全部 " + items.size() + " 个本地源？源文件一起删。", 15, 0xFFDDDDDD, false),
+                "清空", () -> {
+                    deleteItems(new ArrayList<>(items));
+                    return true;
+                });
+    }
+
+    private void deleteItems(List<LocalItem> targets) {
+        new Thread(() -> {
+            synchronized (LOCK) {
+                try {
+                    List<LocalItem> local = loadLocal();
+                    Set<String> keys = new HashSet<>();
+                    for (LocalItem t : targets) keys.add(t.key);
+                    local.removeIf(i -> keys.contains(i.key));
+                    saveLocal(local);
+                    for (String key : keys) deleteRecursive(new File(localDir(), key));
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("删除失败：" + e.getMessage()));
+                    return;
+                }
             }
+            runOnUiThread(() -> {
+                toast(targets.size() == 1 ? "已删除「" + targets.get(0).name + "」" : "已清空本地源");
+                refreshList();
+            });
         }).start();
     }
+
+    private void deleteRecursive(File file) {
+        if (file == null || !file.exists()) return;
+        File[] children = file.listFiles();
+        if (children != null) for (File child : children) deleteRecursive(child);
+        file.delete();
+    }
+
+    // ---------- 导入入口 ----------
 
     private void pickFile() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -258,23 +523,74 @@ public class TyAppActivity extends Activity {
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
-            startActivityForResult(intent, REQ_PICK);
+            startActivityForResult(intent, REQ_PICK_FILE);
         } catch (Exception e) {
             toast("没有可用的文件选择器");
+        }
+    }
+
+    private void pickTree() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQ_PICK_TREE);
+        } catch (Exception e) {
+            toast("没有可用的目录选择器");
         }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PICK || resultCode != RESULT_OK || data == null) return;
-        List<Uri> uris = new ArrayList<>();
-        if (data.getClipData() != null) {
-            for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
-        } else if (data.getData() != null) {
-            uris.add(data.getData());
+        if (resultCode != RESULT_OK || data == null) return;
+        if (requestCode == REQ_PICK_FILE) {
+            List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null) {
+                for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (!uris.isEmpty()) readAndConfirm(uris);
+        } else if (requestCode == REQ_PICK_TREE && data.getData() != null) {
+            Uri treeUri = data.getData();
+            toast("正在扫描目录…");
+            new Thread(() -> {
+                List<Uri> uris = new ArrayList<>();
+                try {
+                    String rootId = DocumentsContract.getTreeDocumentId(treeUri);
+                    scanTree(treeUri, rootId, 0, uris);
+                } catch (Exception ignored) {
+                }
+                runOnUiThread(() -> {
+                    if (uris.isEmpty()) toast("目录里没找到 .py 文件");
+                    else readAndConfirm(uris);
+                });
+            }).start();
         }
-        if (!uris.isEmpty()) readAndConfirm(uris);
+    }
+
+    /** 递归扫目录树全部 .py，上限 2000 个、深度 8。 */
+    private void scanTree(Uri treeUri, String parentId, int depth, List<Uri> out) {
+        if (depth > MAX_TREE_DEPTH || out.size() >= MAX_TREE_FILES) return;
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId);
+        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE};
+        try (Cursor cursor = getContentResolver().query(childrenUri, columns, null, null, null)) {
+            if (cursor == null) return;
+            while (cursor.moveToNext() && out.size() < MAX_TREE_FILES) {
+                String docId = cursor.getString(0);
+                String name = cursor.getString(1);
+                String mime = cursor.getString(2);
+                if (docId == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    scanTree(treeUri, docId, depth + 1, out);
+                } else if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".py")) {
+                    out.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, docId));
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void handleIncoming(Intent intent) {
@@ -286,29 +602,19 @@ public class TyAppActivity extends Activity {
         } else if (Intent.ACTION_SEND.equals(action)) {
             Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (stream != null) {
-                List<Uri> uris = new ArrayList<>();
-                uris.add(stream);
-                readAndConfirm(uris);
+                readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(stream)));
                 return;
             }
-            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
-            if (!TextUtils.isEmpty(text)) confirmImport(single("分享导入", text));
+            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (!TextUtils.isEmpty(shared)) confirmImport(single("分享导入", shared, "分享文本"));
         } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
-            List<Uri> uris = new ArrayList<>();
-            uris.add(intent.getData());
-            readAndConfirm(uris);
+            readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(intent.getData())));
         }
     }
 
-    private static class Pending {
-        String name;
-        String code;
-        Pending(String name, String code) { this.name = name; this.code = code; }
-    }
-
-    private List<Pending> single(String name, String code) {
+    private List<Pending> single(String name, String code, String source) {
         List<Pending> list = new ArrayList<>();
-        list.add(new Pending(name, code));
+        list.add(new Pending(name, code, source));
         return list;
     }
 
@@ -319,7 +625,7 @@ public class TyAppActivity extends Activity {
                 try {
                     String name = displayName(uri);
                     String code = readUri(uri);
-                    if (!TextUtils.isEmpty(code)) pendings.add(new Pending(stripExt(name), code));
+                    if (!TextUtils.isEmpty(code)) pendings.add(new Pending(stripExt(name), code, name));
                 } catch (Exception ignored) {
                 }
             }
@@ -340,6 +646,10 @@ public class TyAppActivity extends Activity {
         } catch (Exception ignored) {
         }
         if (TextUtils.isEmpty(name)) name = uri.getLastPathSegment();
+        if (!TextUtils.isEmpty(name)) {
+            int slash = name.lastIndexOf('/');
+            if (slash >= 0) name = name.substring(slash + 1);
+        }
         return TextUtils.isEmpty(name) ? "本地源" : name;
     }
 
@@ -350,7 +660,7 @@ public class TyAppActivity extends Activity {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return out.toString("UTF-8");
+            return out.toString(StandardCharsets.UTF_8.name());
         }
     }
 
@@ -358,101 +668,197 @@ public class TyAppActivity extends Activity {
         String n = name == null ? "本地源" : name.trim();
         int slash = Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\'));
         if (slash >= 0) n = n.substring(slash + 1);
-        if (n.toLowerCase().endsWith(".py")) n = n.substring(0, n.length() - 3);
+        if (n.toLowerCase(Locale.ROOT).endsWith(".py")) n = n.substring(0, n.length() - 3);
         return n.isEmpty() ? "本地源" : n;
     }
 
     private void pasteDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(10), dp(20), 0);
-        EditText nameInput = new EditText(this);
-        nameInput.setHint("源名称，如：我的源");
+        EditText nameInput = input("源名称，如：我的源");
+        nameInput.setSingleLine(true);
         box.addView(nameInput);
-        EditText codeInput = new EditText(this);
-        codeInput.setHint("把 .py 源代码粘贴到这里");
+        EditText codeInput = input("把 .py 源代码粘贴到这里");
         codeInput.setMinLines(8);
         codeInput.setGravity(Gravity.TOP);
-        box.addView(codeInput);
-        new AlertDialog.Builder(this)
-                .setTitle("粘贴导入")
-                .setView(box)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("导入", (d, w) -> {
-                    String code = codeInput.getText().toString();
-                    if (TextUtils.isEmpty(code.trim())) {
-                        toast("代码是空的");
-                        return;
-                    }
-                    String name = nameInput.getText().toString().trim();
-                    confirmImport(single(name.isEmpty() ? "粘贴源" : name, code));
-                })
-                .show();
+        LinearLayout.LayoutParams codeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        codeLp.topMargin = dp(12);
+        box.addView(codeInput, codeLp);
+        showRoundedDialog("粘贴导入", box, "下一步", () -> {
+            String code = codeInput.getText().toString();
+            if (TextUtils.isEmpty(code.trim())) {
+                toast("代码是空的");
+                return false;
+            }
+            String name = nameInput.getText().toString().trim();
+            confirmImport(single(name.isEmpty() ? "粘贴源" : name, code, "粘贴内容"));
+            return true;
+        });
     }
 
+    // ---------- 导入确认 ----------
+
     private void confirmImport(List<Pending> pendings) {
+        if (pendings.size() == 1) confirmSingle(pendings.get(0));
+        else confirmBatch(pendings);
+    }
+
+    /** 单个导入：名称/key 可改（默认 local_<名>），重名 key 保存时自动加后缀。 */
+    private void confirmSingle(Pending pending) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(label("类型"));
+        box.addView(value("本地py"));
+        box.addView(label("名称"));
+        EditText nameInput = input("源名称");
+        nameInput.setSingleLine(true);
+        nameInput.setText(pending.name);
+        box.addView(nameInput);
+        box.addView(label("key（重名自动加后缀，不覆盖已有源）"));
+        EditText keyInput = input("key");
+        keyInput.setSingleLine(true);
+        keyInput.setText("local_" + sanitize(pending.name));
+        box.addView(keyInput);
+        box.addView(label("脚本文件"));
+        box.addView(value(pending.source));
+        if (!pending.code.contains("class Spider")) {
+            TextView warn = text("警告：没发现 class Spider，可能不是影视源", 13, RED, false);
+            warn.setPadding(0, dp(12), 0, 0);
+            box.addView(warn);
+        }
+        showRoundedDialog("导入自定义站源", box, "保存", () -> {
+            String name = nameInput.getText().toString().trim();
+            String key = keyInput.getText().toString().trim();
+            if (name.isEmpty()) {
+                toast("名称不能为空");
+                return false;
+            }
+            if (key.isEmpty()) key = "local_" + sanitize(name);
+            pending.name = name;
+            doImport(single(pending.name, pending.code, pending.source), key);
+            return true;
+        });
+    }
+
+    /** 批量汇总确认：全部自动生成 key，重名加后缀不覆盖。 */
+    private void confirmBatch(List<Pending> pendings) {
+        int warnCount = 0;
         StringBuilder msg = new StringBuilder();
         for (Pending p : pendings) {
             msg.append("· ").append(p.name);
-            if (!p.code.contains("class Spider")) msg.append("（警告：没发现 class Spider，可能不是影视源）");
+            if (!p.code.contains("class Spider")) {
+                msg.append("（警告：没发现 class Spider）");
+                warnCount++;
+            }
             msg.append("\n");
         }
-        msg.append("\n导入后自动生成站点，同名源会覆盖旧的。");
-        new AlertDialog.Builder(this)
-                .setTitle("导入本地源")
-                .setMessage(msg.toString())
-                .setNegativeButton("取消", null)
-                .setPositiveButton("导入", (d, w) -> doImport(pendings))
-                .show();
+        msg.append("\n共 ").append(pendings.size()).append(" 个本地py源，重名 key 自动加后缀，不覆盖已有源。");
+        if (warnCount > 0) msg.append("\n其中 ").append(warnCount).append(" 个没发现 class Spider，可能不是影视源。");
+        TextView body = text(msg.toString(), 14, 0xFFDDDDDD, false);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+        showRoundedDialog("导入自定义站源", scroll, "导入", () -> {
+            doImport(pendings, null);
+            return true;
+        });
     }
 
-    private void doImport(List<Pending> pendings) {
+    private TextView label(String s) {
+        TextView t = text(s, 13, 0xFFAAAAAA, false);
+        t.setPadding(0, dp(14), 0, dp(6));
+        return t;
+    }
+
+    private TextView value(String s) {
+        return text(s, 15, Color.WHITE, false);
+    }
+
+    /**
+     * @param explicitKey 单个导入时用户填的 key；批量传 null 按 local_<名> 自动生成。
+     *                    两者重名都自动加后缀，不覆盖。
+     */
+    private void doImport(List<Pending> pendings, String explicitKey) {
         new Thread(() -> {
-            try {
-                CustomCspSetting.Registry registry = CustomCspSetting.load();
-                List<CustomCspSetting.Item> items = new ArrayList<>(registry.getItems());
-                for (Pending p : pendings) {
-                    String hash = Util.md5(p.name).substring(0, 12);
-                    String id = PREFIX + hash;
-                    String fileName = sanitize(p.name) + ".py";
-                    File file = CustomCspSetting.file(id, fileName);
-                    Path.write(file, p.code.getBytes(StandardCharsets.UTF_8));
-                    items.removeIf(i -> i != null && id.equals(i.getId()));
-                    CustomCspSetting.Item item = new CustomCspSetting.Item();
-                    item.setId(id);
-                    item.setName(p.name);
-                    item.setType(3);
-                    item.setApi(CustomCspSetting.localUrl(id, fileName));
-                    item.setSearchable(1);
-                    item.setQuickSearch(1);
-                    item.setChangeable(1);
-                    item.setKey(PREFIX + hash);
-                    items.add(0, item);
+            int count = 0;
+            synchronized (LOCK) {
+                try {
+                    List<LocalItem> local = loadLocal();
+                    Set<String> used = usedKeys(local);
+                    List<LocalItem> added = new ArrayList<>();
+                    for (Pending p : pendings) {
+                        String base = explicitKey != null ? explicitKey : "local_" + sanitize(p.name);
+                        String key = uniqueKey(base, used);
+                        String fileName = sanitize(p.name) + ".py";
+                        File file = new File(new File(localDir(), key), fileName);
+                        Path.write(file, p.code.getBytes(StandardCharsets.UTF_8));
+                        if (!file.isFile()) continue;
+                        used.add(key);
+                        added.add(new LocalItem(key, p.name, fileName));
+                        count++;
+                    }
+                    local.addAll(0, added);
+                    saveLocal(local);
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("导入失败：" + e.getMessage()));
+                    return;
                 }
-                registry.setEnabled(true);
-                registry.setItems(items);
-                CustomCspSetting.save(registry);
-                reloadConfig();
-                runOnUiThread(() -> {
-                    toast("导入成功，回点播就能看到站点");
-                    refreshList();
-                });
-            } catch (Exception e) {
-                runOnUiThread(() -> toast("导入失败：" + e.getMessage()));
             }
+            int done = count;
+            runOnUiThread(() -> {
+                toast(done == 1 ? "导入成功，点列表行即可使用" : "导入成功 " + done + " 个，点列表行即可使用");
+                refreshList();
+            });
         }).start();
     }
 
-    private String sanitize(String name) {
-        String s = name == null ? "source" : name.replaceAll("[^\\p{L}\\p{N}_\\-]", "_");
-        return s.isEmpty() ? "source" : s;
+    // ---------- 圆角 Dialog ----------
+
+    private interface DialogAction {
+        /** @return true 关闭弹窗，false 留在弹窗（如校验没过） */
+        boolean run();
     }
 
-    private void reloadConfig() {
-        try {
-            VodConfig.get().clear("ty-py-import").config(VodConfig.get().getConfig()).load(new Callback() {
-            });
-        } catch (Exception ignored) {
+    /** 透明窗底 + 圆角20深色盒 + 宽88%。 */
+    private void showRoundedDialog(String title, View content, String positiveText, DialogAction action) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(rounded(0xFF2E2E3A, 20));
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
+        box.addView(text(title, 18, Color.WHITE, true));
+        LinearLayout.LayoutParams contentLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        contentLp.topMargin = dp(6);
+        box.addView(content, contentLp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(18);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+        Button cancel = new Button(this);
+        cancel.setText("取消");
+        cancel.setTextColor(Color.WHITE);
+        cancel.setTextSize(15);
+        cancel.setAllCaps(false);
+        cancel.setBackground(rounded(CARD, 12));
+        cancel.setOnClickListener(v -> dialog.dismiss());
+        Button positive = button(positiveText, v -> {
+            if (action.run()) dialog.dismiss();
+        });
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(48), 1);
+        half.rightMargin = dp(6);
+        row.addView(cancel, half);
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(48), 1);
+        half2.leftMargin = dp(6);
+        row.addView(positive, half2);
+        box.addView(row, rowLp);
+
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
     }
 

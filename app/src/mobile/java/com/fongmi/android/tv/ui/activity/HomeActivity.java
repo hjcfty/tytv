@@ -159,7 +159,16 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     }
 
     private void checkType(Intent intent) {
-        if ("text/plain".equals(intent.getType()) || UrlUtil.path(intent.getData()).endsWith(".m3u")) {
+        String path = UrlUtil.path(intent.getData());
+        String fullPath = intent.getData().getPath();
+        if (path.toLowerCase().endsWith(".py") || (fullPath != null && fullPath.toLowerCase().endsWith(".py"))) {
+            // .py 是本地源脚本，转应用页走导入确认，不再当直播源写进直播栏。
+            Intent target = new Intent(Intent.ACTION_VIEW);
+            target.setClassName(this, "com.cfty.tv.app.TyAppActivity");
+            target.setDataAndType(intent.getData(), intent.getType());
+            target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(target);
+        } else if ("text/plain".equals(intent.getType()) || path.endsWith(".m3u")) {
             loadLive("file:/" + FileChooser.getPathFromUri(intent.getData()));
         } else {
             VideoActivity.push(this, intent.getData().toString());
@@ -326,10 +335,6 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         }
         if (item.getItemId() == R.id.app) {
             com.cfty.tv.app.TyAppActivity.start(this);
-            return false;
-        }
-        if (item.getItemId() == R.id.following) {
-            FollowingActivity.start(this, null);
             return false;
         }
         return false;

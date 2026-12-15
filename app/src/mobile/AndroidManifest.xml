@@ -237,11 +237,17 @@
 
         <activity
             android:name="com.cfty.tv.app.TyAppActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|uiMode|orientation"
             android:exported="true"
             android:label="应用"
-            android:parentActivityName=".ui.activity.HomeActivity"
-            android:screenOrientation="fullUser">
+            android:parentActivityName=".ui.activity.HomeActivity" />
+
+        <!-- 分享/打开 .py 的入口别名：与应用页分开，分享列表里只出现「导入py」 -->
+        <activity-alias
+            android:name="com.cfty.tv.app.TyPyImportActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="导入py"
+            android:targetActivity="com.cfty.tv.app.TyAppActivity">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -269,7 +275,7 @@
                 <data android:mimeType="application/x-python" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
-        </activity>
+        </activity-alias>
 
         <receiver
             android:name=".receiver.ShortcutReceiver"
