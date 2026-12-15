@@ -28,6 +28,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.impl.Callback;
@@ -51,7 +52,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 应用页：以后新功能都往这里加。首项本地源导入（py 文件/目录/粘贴/分享）。
+ * 应用页：以后新功能都往这里加。顶部横向标签切换功能区，首个标签本地源导入（py/js/html 文件/目录/粘贴/分享）。
  * 本地源独立存储在 TV/TyLocalPy/，不写 CustomCspSetting 站点注入、不与接口站源混排；
  * 点列表行直接构造 Site 设为当前站并回点播。旧版 ty_py_ 注入项首次进入自动迁移过来。
  */
@@ -84,11 +85,17 @@ public class TyAppActivity extends Activity {
         String key;
         String name;
         String file;
+        String type;
 
         LocalItem(String key, String name, String file) {
+            this(key, name, file, typeOfFile(file));
+        }
+
+        LocalItem(String key, String name, String file, String type) {
             this.key = key;
             this.name = name;
             this.file = file;
+            this.type = isSupportedType(type) ? type : typeOfFile(file);
         }
     }
 
@@ -96,12 +103,37 @@ public class TyAppActivity extends Activity {
         String name;
         String code;
         String source;
+        String type;
 
         Pending(String name, String code, String source) {
+            this(name, code, source, typeOfFile(source));
+        }
+
+        Pending(String name, String code, String source, String type) {
             this.name = name;
             this.code = code;
             this.source = source;
+            this.type = isSupportedType(type) ? type : "py";
         }
+    }
+
+    private static boolean isSupportedType(String type) {
+        return "py".equals(type) || "js".equals(type) || "html".equals(type);
+    }
+
+    private static String typeOfFile(String file) {
+        String n = file == null ? "" : file.toLowerCase(Locale.ROOT);
+        if (n.endsWith(".js")) return "js";
+        if (n.endsWith(".html") || n.endsWith(".htm")) return "html";
+        return "py";
+    }
+
+    private static String extOfType(String type) {
+        return "js".equals(type) ? ".js" : "html".equals(type) ? ".html" : ".py";
+    }
+
+    private static String typeLabel(String type) {
+        return "js".equals(type) ? "JS" : "html".equals(type) ? "HTML" : "PY";
     }
 
     private static File localDir() {
@@ -127,7 +159,7 @@ public class TyAppActivity extends Activity {
                 String name = obj.optString("name");
                 String file = obj.optString("file");
                 if (TextUtils.isEmpty(key) || TextUtils.isEmpty(file)) continue;
-                out.add(new LocalItem(key, TextUtils.isEmpty(name) ? key : name, file));
+                out.add(new LocalItem(key, TextUtils.isEmpty(name) ? key : name, file, obj.optString("type")));
             }
         } catch (Exception ignored) {
         }
@@ -141,6 +173,7 @@ public class TyAppActivity extends Activity {
             obj.put("key", item.key);
             obj.put("name", item.name);
             obj.put("file", item.file);
+            obj.put("type", item.type);
             array.put(obj);
         }
         Path.write(registryFile(), array.toString().getBytes(StandardCharsets.UTF_8));
@@ -331,15 +364,42 @@ public class TyAppActivity extends Activity {
 
         root.addView(text("应用", 26, Color.WHITE, true));
         TextView sub = text("本地源与后续功能都在这里", 13, 0xFFAAAAAA, false);
-        sub.setPadding(0, dp(4), 0, dp(18));
+        sub.setPadding(0, dp(4), 0, dp(14));
         root.addView(sub);
+
+        // 顶部横向标签：以后新功能各占一个标签页，不再往长页面里堆。
+        LinearLayout tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tabBarLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tabBarLp.bottomMargin = dp(16);
+        final LinearLayout localPage = new LinearLayout(this);
+        localPage.setOrientation(LinearLayout.VERTICAL);
+        final TextView tabLocal = tabButton("本地源", true);
+        final TextView tabMore = tabButton("更多功能", false);
+        tabLocal.setOnClickListener(v -> {
+            paintTab(tabLocal, true);
+            paintTab(tabMore, false);
+            localPage.setVisibility(View.VISIBLE);
+        });
+        tabMore.setOnClickListener(v -> {
+            paintTab(tabLocal, false);
+            paintTab(tabMore, true);
+            localPage.setVisibility(View.GONE);
+            toast("更多功能以后往这里加");
+        });
+        LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(0, dp(42), 1);
+        tabLp.rightMargin = dp(8);
+        tabBar.addView(tabLocal, tabLp);
+        tabBar.addView(tabMore, new LinearLayout.LayoutParams(0, dp(42), 1));
+        root.addView(tabBar, tabBarLp);
+        root.addView(localPage);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(rounded(CARD, 14));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         card.addView(text("本地源导入", 18, Color.WHITE, true));
-        TextView tip = text("导入 .py 源后独立保存在 TV/TyLocalPy，不混入接口站源；点下方列表行直接使用。也可以从文件管理器分享 .py 到天扬影视。", 13, 0xFFBBBBBB, false);
+        TextView tip = text("导入 .py/.js/.html 源后独立保存在 TV/TyLocalPy，不混入接口站源；点下方列表行直接使用。也可以从文件管理器分享源文件到天扬影视。", 13, 0xFFBBBBBB, false);
         tip.setPadding(0, dp(6), 0, dp(14));
         card.addView(tip);
 
@@ -353,7 +413,7 @@ public class TyAppActivity extends Activity {
             row.addView(button(labels[i], clicks[i]), lp);
         }
         card.addView(row);
-        root.addView(card);
+        localPage.addView(card);
 
         LinearLayout headRow = new LinearLayout(this);
         headRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -367,7 +427,7 @@ public class TyAppActivity extends Activity {
         clear.setPadding(dp(10), dp(6), dp(2), dp(6));
         clear.setOnClickListener(v -> confirmClearAll());
         headRow.addView(clear);
-        root.addView(headRow, headLp);
+        localPage.addView(headRow, headLp);
 
         searchInput = input("搜索本地源");
         searchInput.setSingleLine(true);
@@ -378,18 +438,30 @@ public class TyAppActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { renderList(); }
             @Override public void afterTextChanged(Editable s) { }
         });
-        root.addView(searchInput, searchLp);
+        localPage.addView(searchInput, searchLp);
 
         listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
-        root.addView(listBox);
+        localPage.addView(listBox);
 
         TextView more = text("更多功能以后往这里加", 13, 0xFF888888, false);
         more.setGravity(Gravity.CENTER);
         more.setPadding(0, dp(24), 0, 0);
-        root.addView(more);
+        localPage.addView(more);
 
         setContentView(scroll);
+    }
+
+    private TextView tabButton(String s, boolean selected) {
+        TextView t = text(s, 15, Color.WHITE, true);
+        t.setGravity(Gravity.CENTER);
+        paintTab(t, selected);
+        return t;
+    }
+
+    private void paintTab(TextView t, boolean selected) {
+        t.setBackground(rounded(selected ? RED : CARD, 12));
+        t.setTextColor(selected ? Color.WHITE : 0xFFBBBBBB);
     }
 
     private void refreshList() {
@@ -427,11 +499,15 @@ public class TyAppActivity extends Activity {
             lp.bottomMargin = dp(10);
             LinearLayout nameBox = new LinearLayout(this);
             nameBox.setOrientation(LinearLayout.VERTICAL);
-            nameBox.addView(text(item.name + " (PY)", 16, Color.WHITE, false));
+            nameBox.addView(text(item.name + " (" + typeLabel(item.type) + ")", 16, Color.WHITE, false));
             TextView keyText = text(item.key, 12, 0xFF999999, false);
             keyText.setPadding(0, dp(2), 0, 0);
             nameBox.addView(keyText);
             row.addView(nameBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView edit = text("修改", 14, 0xFFBBBBBB, false);
+            edit.setPadding(dp(10), dp(6), dp(2), dp(6));
+            edit.setOnClickListener(v -> editDialog(item));
+            row.addView(edit);
             TextView del = text("删除", 14, 0xFFBBBBBB, false);
             del.setPadding(dp(10), dp(6), dp(10), dp(6));
             del.setOnClickListener(v -> confirmDelete(item));
@@ -441,7 +517,13 @@ public class TyAppActivity extends Activity {
         }
     }
 
-    /** 点行直接使用：构造 type3 Site 设为当前站，回点播页。不写注入、不 reload。 */
+    /**
+     * 点行直接使用：构造 Site 设为当前站，回点播页。不写注入、不 reload。
+     * 外部分享/打开方式冷启动时接口配置还没加载：若直接 setHome，随后 HomeActivity
+     * 加载配置会按 config.home 在接口站源表里回查不到本地 key，覆盖回第一个接口站，
+     * 表现为刚导入的源点开切不过来、不马上生效。内部导入时配置已加载则无此问题。
+     * 故点源前先确保配置加载完（已加载则直达），再 setHome。
+     */
     private void useLocal(LocalItem item) {
         File file = new File(new File(localDir(), item.key), item.file);
         if (!file.isFile()) {
@@ -449,14 +531,37 @@ public class TyAppActivity extends Activity {
             refreshList();
             return;
         }
+        if (!VodConfig.get().getSites().isEmpty()) {
+            applyLocal(item);
+            return;
+        }
+        toast("正在加载…");
+        VodConfig.get().config(Config.vod()).load(new Callback() {
+            @Override public void success() { runOnUiThread(() -> applyLocal(item)); }
+            @Override public void error(String msg) { runOnUiThread(() -> applyLocal(item)); }
+            @Override public void noConfig() { runOnUiThread(() -> applyLocal(item)); }
+        });
+    }
+
+    private void applyLocal(LocalItem item) {
+        if (isFinishing() || isDestroyed()) return;
         Site site = new Site();
         site.setKey(item.key);
         site.setName(item.name);
         site.setType(3);
-        // 必须经 UrlUtil.convert 把 file:// 转成本地服务器 http://127.0.0.1:port/file/...，
-        // PyLoader 只下载 http 脚本；直塞 file:// 会把地址字符串当源码解析失败变空站（点开空白根源）。
+        // 必须经 UrlUtil.convert 把 file:// 转成本地服务器 http://127.0.0.1:port/file/...：
+        // PyLoader/JsLoader 只下载 http 脚本，直塞 file:// 会把地址当源码解析失败变空站；
+        // html 的 homePage 同理，WebView 要能打开的 http 地址。
         Server.get().start();
-        site.setApi(UrlUtil.convert("file://" + DIR + "/" + item.key + "/" + item.file));
+        String url = UrlUtil.convert("file://" + DIR + "/" + item.key + "/" + item.file);
+        if ("html".equals(item.type)) {
+            // 壳子 WebHome 定义：type3 + api csp_Builtin + homePage 网页地址。
+            site.setApi("csp_Builtin");
+            site.setHomePage(url);
+        } else {
+            // py/js 都是 type3，api 指向 .py/.js 脚本地址，BaseLoader 按后缀分发。
+            site.setApi(url);
+        }
         site.setStyle(Style.rect());
         site.setSearchable(1);
         site.setQuickSearch(1);
@@ -467,6 +572,78 @@ public class TyAppActivity extends Activity {
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(intent);
         finish();
+    }
+
+    // ---------- 修改名称/key ----------
+
+    private void editDialog(LocalItem item) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(label("类型"));
+        box.addView(value("本地" + item.type));
+        box.addView(label("名称"));
+        EditText nameInput = input("源名称");
+        nameInput.setSingleLine(true);
+        nameInput.setText(item.name);
+        box.addView(nameInput);
+        box.addView(label("key（不能与已有源重复）"));
+        EditText keyInput = input("key");
+        keyInput.setSingleLine(true);
+        keyInput.setText(item.key);
+        box.addView(keyInput);
+        showRoundedDialog("修改本地源", box, "保存", () -> {
+            String name = nameInput.getText().toString().trim();
+            String key = sanitize(keyInput.getText().toString().trim());
+            if (name.isEmpty()) {
+                toast("名称不能为空");
+                return false;
+            }
+            if (key.isEmpty()) {
+                toast("key 不能为空");
+                return false;
+            }
+            saveEdit(item, name, key);
+            return true;
+        });
+    }
+
+    private void saveEdit(LocalItem item, String name, String newKey) {
+        new Thread(() -> {
+            String error = null;
+            synchronized (LOCK) {
+                try {
+                    List<LocalItem> local = loadLocal();
+                    LocalItem target = null;
+                    for (LocalItem i : local) {
+                        if (i.key.equals(item.key)) target = i;
+                        else if (i.key.equals(newKey)) error = "key 已被「" + i.name + "」占用，换一个";
+                    }
+                    if (target == null) error = "这个源已经不在列表里了";
+                    if (error == null) {
+                        if (!newKey.equals(target.key)) {
+                            File from = new File(localDir(), target.key);
+                            File to = new File(localDir(), newKey);
+                            if (to.exists() || !from.renameTo(to)) {
+                                error = "改 key 失败，目录改名没成功";
+                            } else {
+                                target.key = newKey;
+                            }
+                        }
+                        if (error == null) {
+                            target.name = name;
+                            saveLocal(local);
+                        }
+                    }
+                } catch (Exception e) {
+                    error = "修改失败：" + e.getMessage();
+                }
+            }
+            String msg = error;
+            runOnUiThread(() -> {
+                toast(msg == null ? "已修改，点列表行即可使用" : msg);
+                refreshList();
+            });
+        }).start();
     }
 
     // ---------- 删除 / 清空 ----------
@@ -569,14 +746,19 @@ public class TyAppActivity extends Activity {
                 } catch (Exception ignored) {
                 }
                 runOnUiThread(() -> {
-                    if (uris.isEmpty()) toast("目录里没找到 .py 文件");
+                    if (uris.isEmpty()) toast("目录里没找到 .py/.js/.html 文件");
                     else readAndConfirm(uris);
                 });
             }).start();
         }
     }
 
-    /** 递归扫目录树全部 .py，上限 2000 个、深度 8。 */
+    private static boolean isSourceFile(String name) {
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".py") || n.endsWith(".js") || n.endsWith(".html") || n.endsWith(".htm");
+    }
+
+    /** 递归扫目录树全部 .py/.js/.html，上限 2000 个、深度 8。 */
     private void scanTree(Uri treeUri, String parentId, int depth, List<Uri> out) {
         if (depth > MAX_TREE_DEPTH || out.size() >= MAX_TREE_FILES) return;
         Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId);
@@ -592,7 +774,7 @@ public class TyAppActivity extends Activity {
                 if (docId == null) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     scanTree(treeUri, docId, depth + 1, out);
-                } else if (name != null && name.toLowerCase(Locale.ROOT).endsWith(".py")) {
+                } else if (name != null && isSourceFile(name)) {
                     out.add(DocumentsContract.buildDocumentUriUsingTree(treeUri, docId));
                 }
             }
@@ -631,6 +813,7 @@ public class TyAppActivity extends Activity {
             for (Uri uri : uris) {
                 try {
                     String name = displayName(uri);
+                    if (name.contains(".") && !isSourceFile(name)) continue;
                     String code = readUri(uri);
                     if (!TextUtils.isEmpty(code)) pendings.add(new Pending(stripExt(name), code, name));
                 } catch (Exception ignored) {
@@ -675,7 +858,10 @@ public class TyAppActivity extends Activity {
         String n = name == null ? "本地源" : name.trim();
         int slash = Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\'));
         if (slash >= 0) n = n.substring(slash + 1);
-        if (n.toLowerCase(Locale.ROOT).endsWith(".py")) n = n.substring(0, n.length() - 3);
+        String lower = n.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".py") || lower.endsWith(".js")) n = n.substring(0, n.length() - 3);
+        else if (lower.endsWith(".html")) n = n.substring(0, n.length() - 5);
+        else if (lower.endsWith(".htm")) n = n.substring(0, n.length() - 4);
         return n.isEmpty() ? "本地源" : n;
     }
 
@@ -685,8 +871,27 @@ public class TyAppActivity extends Activity {
         EditText nameInput = input("源名称，如：我的源");
         nameInput.setSingleLine(true);
         box.addView(nameInput);
-        EditText codeInput = input("把 .py 源代码粘贴到这里");
-        codeInput.setMinLines(8);
+        final String[] pasteType = {"py"};
+        LinearLayout typeRow = new LinearLayout(this);
+        typeRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] typeNames = {"py", "js", "html"};
+        TextView[] typeBtns = new TextView[typeNames.length];
+        for (int i = 0; i < typeNames.length; i++) {
+            String t = typeNames[i];
+            typeBtns[i] = tabButton(t, i == 0);
+            typeBtns[i].setOnClickListener(v -> {
+                pasteType[0] = t;
+                for (int j = 0; j < typeNames.length; j++) paintTab(typeBtns[j], typeNames[j].equals(t));
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
+            if (i > 0) lp.leftMargin = dp(8);
+            typeRow.addView(typeBtns[i], lp);
+        }
+        LinearLayout.LayoutParams typeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        typeLp.topMargin = dp(12);
+        box.addView(typeRow, typeLp);
+        EditText codeInput = input("把源代码粘贴到这里");
+        codeInput.setMinLines(6);
         codeInput.setGravity(Gravity.TOP);
         LinearLayout.LayoutParams codeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         codeLp.topMargin = dp(12);
@@ -698,7 +903,9 @@ public class TyAppActivity extends Activity {
                 return false;
             }
             String name = nameInput.getText().toString().trim();
-            confirmImport(single(name.isEmpty() ? "粘贴源" : name, code, "粘贴内容"));
+            List<Pending> list = new ArrayList<>();
+            list.add(new Pending(name.isEmpty() ? "粘贴源" : name, code, "粘贴内容." + pasteType[0], pasteType[0]));
+            confirmImport(list);
             return true;
         });
     }
@@ -715,7 +922,7 @@ public class TyAppActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
-        box.addView(value("本地py"));
+        box.addView(value("本地" + pending.type));
         box.addView(label("名称"));
         EditText nameInput = input("源名称");
         nameInput.setSingleLine(true);
@@ -728,7 +935,7 @@ public class TyAppActivity extends Activity {
         box.addView(keyInput);
         box.addView(label("脚本文件"));
         box.addView(value(pending.source));
-        if (!pending.code.contains("class Spider")) {
+        if ("py".equals(pending.type) && !pending.code.contains("class Spider")) {
             TextView warn = text("警告：没发现 class Spider，可能不是影视源", 13, RED, false);
             warn.setPadding(0, dp(12), 0, 0);
             box.addView(warn);
@@ -742,7 +949,9 @@ public class TyAppActivity extends Activity {
             }
             if (key.isEmpty()) key = "local_" + sanitize(name);
             pending.name = name;
-            doImport(single(pending.name, pending.code, pending.source), key);
+            List<Pending> list = new ArrayList<>();
+            list.add(pending);
+            doImport(list, key);
             return true;
         });
     }
@@ -753,19 +962,16 @@ public class TyAppActivity extends Activity {
         StringBuilder msg = new StringBuilder();
         for (Pending p : pendings) {
             msg.append("· ").append(p.name);
-            if (!p.code.contains("class Spider")) {
+            if ("py".equals(p.type) && !p.code.contains("class Spider")) {
                 msg.append("（警告：没发现 class Spider）");
                 warnCount++;
             }
             msg.append("\n");
         }
-        msg.append("\n共 ").append(pendings.size()).append(" 个本地py源，重名 key 自动加后缀，不覆盖已有源。");
+        msg.append("\n共 ").append(pendings.size()).append(" 个本地源，重名 key 自动加后缀，不覆盖已有源。");
         if (warnCount > 0) msg.append("\n其中 ").append(warnCount).append(" 个没发现 class Spider，可能不是影视源。");
         TextView body = text(msg.toString(), 14, 0xFFDDDDDD, false);
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(body);
-        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
-        showRoundedDialog("导入自定义站源", scroll, "导入", () -> {
+        showRoundedDialog("导入自定义站源", body, "导入", () -> {
             doImport(pendings, null);
             return true;
         });
@@ -796,12 +1002,12 @@ public class TyAppActivity extends Activity {
                     for (Pending p : pendings) {
                         String base = explicitKey != null ? explicitKey : "local_" + sanitize(p.name);
                         String key = uniqueKey(base, used);
-                        String fileName = sanitize(p.name) + ".py";
+                        String fileName = sanitize(p.name) + extOfType(p.type);
                         File file = new File(new File(localDir(), key), fileName);
                         Path.write(file, p.code.getBytes(StandardCharsets.UTF_8));
                         if (!file.isFile()) continue;
                         used.add(key);
-                        added.add(new LocalItem(key, p.name, fileName));
+                        added.add(new LocalItem(key, p.name, fileName, p.type));
                         count++;
                     }
                     local.addAll(0, added);
@@ -833,9 +1039,20 @@ public class TyAppActivity extends Activity {
         box.setBackground(rounded(0xFF2E2E3A, 20));
         box.setPadding(dp(20), dp(20), dp(20), dp(16));
         box.addView(text(title, 18, Color.WHITE, true));
+        // 小窗体：内容区限高滚动，标题与底部确定/取消固定，源再多也看得见按钮。
+        ScrollView contentScroll = new ScrollView(this);
+        contentScroll.addView(content);
+        int maxContent = (int) (getResources().getDisplayMetrics().heightPixels * 0.52f);
         LinearLayout.LayoutParams contentLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         contentLp.topMargin = dp(6);
-        box.addView(content, contentLp);
+        contentScroll.setLayoutParams(contentLp);
+        content.measure(View.MeasureSpec.makeMeasureSpec((int) (getResources().getDisplayMetrics().widthPixels * 0.88f) - dp(40), View.MeasureSpec.AT_MOST),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        if (content.getMeasuredHeight() > maxContent) {
+            contentLp.height = maxContent;
+            contentScroll.setLayoutParams(contentLp);
+        }
+        box.addView(contentScroll);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);

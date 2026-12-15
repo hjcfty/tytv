@@ -161,8 +161,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private void checkType(Intent intent) {
         String path = UrlUtil.path(intent.getData());
         String fullPath = intent.getData().getPath();
-        if (path.toLowerCase().endsWith(".py") || (fullPath != null && fullPath.toLowerCase().endsWith(".py"))) {
-            // .py 是本地源脚本，转应用页走导入确认，不再当直播源写进直播栏。
+        String lowerPath = path.toLowerCase();
+        String lowerFull = fullPath == null ? "" : fullPath.toLowerCase();
+        if (lowerPath.endsWith(".py") || lowerPath.endsWith(".js") || lowerPath.endsWith(".html") || lowerPath.endsWith(".htm")
+                || lowerFull.endsWith(".py") || lowerFull.endsWith(".js") || lowerFull.endsWith(".html") || lowerFull.endsWith(".htm")) {
+            // .py/.js/.html 是本地源，转应用页走导入确认，不再当直播源写进直播栏。
             Intent target = new Intent(Intent.ACTION_VIEW);
             target.setClassName(this, "com.cfty.tv.app.TyAppActivity");
             target.setDataAndType(intent.getData(), intent.getType());
