@@ -567,13 +567,13 @@ public class LxDownload {
         return song != null && "local".equals(song.source);
     }
 
-    /** 本地歌曲的文件路径：songmid 为绝对路径时返回它，content:// 时返回空（需 Uri 播放，见报告）。 */
+    /** 本地歌曲可直放地址：绝对路径或 SAF 目录的 content://（LxPlayer 走 Uri 重载播）。 */
     public static String localSongPath(LxSong song) {
         if (song == null) return "";
         String mid = safe(song.songmid);
-        if (mid.startsWith("/")) return mid;
+        if (mid.startsWith("/") || mid.startsWith("content://")) return mid;
         String hash = safe(song.hash);
-        if (hash.startsWith("/")) return hash;
+        if (hash.startsWith("/") || hash.startsWith("content://")) return hash;
         return "";
     }
 

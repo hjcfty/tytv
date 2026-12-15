@@ -5,6 +5,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.net.Uri;
 import android.media.PlaybackParams;
 import android.os.Build;
 import android.os.Handler;
@@ -821,7 +822,9 @@ public class LxPlayer {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
             player.setWakeMode(context, PowerManager.PARTIAL_WAKE_LOCK);
-            player.setDataSource(url);
+            // SAF 目录本地歌是 content://，setDataSource(String) 不支持该 scheme，走 Uri 重载
+            if (url.startsWith("content://")) player.setDataSource(context, Uri.parse(url));
+            else player.setDataSource(url);
             player.setOnPreparedListener(mp -> {
                 if (gen != generation) return;
                 prepared = true;

@@ -27,11 +27,17 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 落雪官方主题色（lyswhut/lx-music-mobile v1.9.4，src/theme/themes/createThemes.js）。
+ * 落雪主题色（源自 lyswhut/lx-music-mobile v1.9.4，src/theme/themes/createThemes.js）。
  *
- * 16 个内置主题的 id/名称/主色/字色/深浅与官方逐一对应；派生色按官方
- * colorUtils.js 的 RGB_Linear_Shade 线性明暗算法 + utils.js 的步进规则复刻：
- * 浅色主题 dark 档每步 -0.1、light 档每步 +0.2，深色主题（black）反之。
+ * changes25 老楚定版精简：内置主题只留 2 个——red「天扬红」（亮）与
+ * black「暗黑」（暗，id 沿用官方 black 以兼容旧存与跟随系统逻辑），
+ * 其余 14 个官方主题删除。旧存 theme.id 是已删主题时 isValidId 返回
+ * false，selectedId()/byId() 一律回退天扬红，不需要迁移步骤。
+ * 暗黑 primary 不用官方浅灰、改天扬红点缀：播放页当前行/指示点等
+ * 选中态直接取 primaryColor，暗色下仍是红系，与 accentColor 统一。
+ * 派生色按官方 colorUtils.js 的 RGB_Linear_Shade 线性明暗算法 +
+ * utils.js 的步进规则复刻：浅色主题 dark 档每步 -0.1、light 档
+ * 每步 +0.2，深色主题（black）反之。
  *
  * 当前主题存 LxStore settings 的 "theme.id"（官方同名 key，默认 red「天扬红」，
  * 随全量备份/WebDAV 同步）。跟随系统有两种等价写法、互通读取：
@@ -163,7 +169,7 @@ public class LxTheme {
             return fontShadeColor(450);
         }
 
-        /** 压在主色上的文字色：按主色亮度取白或黑，保证可读（black 主题主色为浅灰，取黑）。 */
+        /** 压在主色上的文字色：按主色亮度取白或黑，保证可读（两主题主色同为天扬红，取白）。 */
         // ---------- 设计系统变量（照网页播放器 Apple Music 式配色） ----------
         // 一套变量收敛全站：浅灰底/近白卡片/标志红点缀/三级文字灰度/极淡分割线，
         // 暗色整套切换。主题色块只决定明暗，点缀色统一标志红，不再涂满顶栏。
@@ -209,24 +215,12 @@ public class LxTheme {
         }
     }
 
-    /** 16 个内置主题：天扬红排第一且为默认，其余官方主题顺序不变。 */
+    /** 2 个内置主题（changes25 精简）：天扬红排第一且为默认，暗黑为唯一暗色。 */
     private static final List<Theme> THEMES = Collections.unmodifiableList(Arrays.asList(
             new Theme("red", "天扬红", false, rgb(236, 65, 65), rgb(33, 33, 33), ""),
-            new Theme("green", "绿意盎然", false, rgb(77, 175, 124), rgb(33, 33, 33), ""),
-            new Theme("blue", "蓝田生玉", false, rgb(52, 152, 219), rgb(33, 33, 33), ""),
-            new Theme("blue_plus", "蛋雅深蓝", false, rgb(77, 131, 175), rgb(33, 33, 33), ""),
-            new Theme("orange", "橙黄橘绿", false, rgb(245, 171, 53), rgb(33, 33, 33), ""),
-            new Theme("brown", "泥牛入海", false, rgb(188, 128, 68), rgb(33, 33, 33), ""),
-            new Theme("pink", "粉装玉琢", false, rgb(241, 130, 141), rgb(33, 33, 33), ""),
-            new Theme("purple", "重斤球紫", false, rgb(155, 89, 182), rgb(33, 33, 33), ""),
-            new Theme("grey", "灰常美丽", false, rgb(108, 122, 137), rgb(33, 33, 33), ""),
-            new Theme("ming", "青出于黑", false, rgb(51, 110, 123), rgb(33, 33, 33), ""),
-            new Theme("blue2", "清热板蓝", false, rgb(79, 98, 208), rgb(33, 33, 33), ""),
-            new Theme("black", "黑灯瞎火", true, rgb(190, 190, 190), rgb(255, 255, 255), "landingMoon.png"),
-            new Theme("mid_autumn", "月里嫦娥", false, rgb(74, 55, 82), rgb(33, 33, 33), "jqbg.jpg"),
-            new Theme("naruto", "木叶之村", false, rgb(87, 144, 167), rgb(33, 33, 33), "myzcbg.jpg"),
-            new Theme("china_ink", "近墨者黑", false, rgb(47, 47, 47), rgb(33, 33, 33), "china_ink.jpg"),
-            new Theme("happy_new_year", "新年快乐", false, rgb(192, 57, 43), rgb(33, 33, 33), "xnkl.png")
+            // 暗黑 primary 用天扬红点缀（非官方浅灰）：暗色下选中态仍红系，
+            // 与 accentColor 同色；明暗区分靠 dark 标志与整套设计变量。
+            new Theme("black", "暗黑", true, rgb(236, 65, 65), rgb(255, 255, 255), "landingMoon.png")
     ));
 
     /** 全部内置主题（不可变列表），供选主题 UI 直接遍历。 */
@@ -234,7 +228,7 @@ public class LxTheme {
         return THEMES;
     }
 
-    /** 按 id 查主题；未知 id / "auto" 返回默认天扬红（auto 的解析见实例 current()）。 */
+    /** 按 id 查主题；未知/已删 id / "auto" 返回默认天扬红（auto 的解析见实例 current()）。 */
     public static Theme byId(String id) {
         if (id != null) {
             for (Theme theme : THEMES) if (theme.id.equals(id)) return theme;
@@ -265,16 +259,16 @@ public class LxTheme {
         this.store = store;
     }
 
-    /** settings 里 theme.id 的原始值，未设置/非法返回 null（内部判旧写法用）。 */
+    /** settings 里 theme.id 的原始值，未设置/非法/已删主题返回 null（内部判旧写法用）。 */
     private String rawThemeId() {
         String id = store.getSettingString(KEY_THEME_ID, null);
         return isValidId(id) ? id : null;
     }
 
     /**
-     * 所选的具体主题 id（跟随系统时的亮色主题），永远是 16 个内置 id 之一：
-     * theme.id 为具体 id 时即它本身；theme.id 为旧写法 "auto"、未设置或非法时
-     * 回退默认天扬红。设置页画主题色块选中态用这个，不要用 currentId()。
+     * 所选的具体主题 id（跟随系统时的亮色主题），永远是 2 个内置 id 之一：
+     * theme.id 为具体 id 时即它本身；theme.id 为旧写法 "auto"、未设置、非法
+     * 或已删主题时回退默认天扬红。设置页画主题色块选中态用这个，不要用 currentId()。
      */
     public String selectedId() {
         String id = rawThemeId();
@@ -336,7 +330,7 @@ public class LxTheme {
     /**
      * 只改所选主题（官方主题色块点选语义）：写 theme.id，不动跟随系统开关。
      * 跟随系统开着时它就是亮色主题，系统深色仍用 black；关着时立即为当前主题。
-     * 只接受 16 个具体 id，传 "auto"/非法返回 false 且不改。
+     * 只接受 2 个具体 id，传 "auto"/非法/已删主题返回 false 且不改。
      */
     public boolean setSelectedTheme(String id) {
         if (id == null || AUTO_ID.equals(id) || !isValidId(id)) return false;

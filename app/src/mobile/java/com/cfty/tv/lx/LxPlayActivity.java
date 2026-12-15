@@ -118,9 +118,9 @@ import java.util.regex.Pattern;
  * 设置生效（settings.json 现读）：common.allowProgressBarSeek、
  * player.isShowLyricTranslation / isShowLyricRoma / isS2t（歌词三路，见下）、
  * playDetail.vertical.style.lrcFontSize（默认 210，字号=值/10 sp）、
- * playDetail.style.align（默认 left，官方默认）、
- * playDetail.isShowLyricProgressSetting（开：点歌词行跳到该行播放，
- * 官方为拖动进度线 PlayLine，此处为等价简化，见 notes）。
+ * playDetail.style.align（默认 left，官方默认）。
+ * 歌词点击定版（changes25 去歌词定位/进度线）：封面页点歌词行进全屏
+ * 歌词页，全屏歌词页点任意歌词行回黑胶封面页，左右滑切页保留。
  * 销毁守卫沿用 changes6：alive()/ui()、Glide applicationContext、监听注销。
  */
 public class LxPlayActivity extends AppCompatActivity {
@@ -226,10 +226,6 @@ public class LxPlayActivity extends AppCompatActivity {
     private View dotLyric;
     private boolean lyricPage = false;
     private LyricAdapter lyricAdapter;
-    // 歌词进度线（全屏歌词页中央横线+时间+跳转钮，开关 playDetail.isShowLyricProgressSetting）
-    private LinearLayout lyricProgressBar;
-    private TextView lyricProgressTime;
-    private int lyricProgressIndex = -1;
     private final List<LyricLine> lyricLines = new ArrayList<>();
     private int currentLyricIndex = -1;
     private boolean lyricScrollPaused = false;
@@ -754,17 +750,8 @@ public class LxPlayActivity extends AppCompatActivity {
         lyricLineViews.clear();
         for (int i = 0; i < 7; i++) {
             TextView line = lyricLineView();
-            final int offset = i - 3;
-            // 封面页点歌词行：进度线开=跳到该行播放；关=进全屏歌词页（原行为）
-            line.setOnClickListener(v -> {
-                if (!settingBoolean("playDetail.isShowLyricProgressSetting", false)) {
-                    setLyricPage(true);
-                    return;
-                }
-                int idx = currentLyricIndex + offset;
-                if (idx < 0 || idx >= lyricLines.size()) return;
-                seekToLyricLine(idx);
-            });
+            // 封面页点歌词行：进全屏歌词页（changes25 定版）
+            line.setOnClickListener(v -> setLyricPage(true));
             lyricLineViews.add(line);
             lyricBox.addView(line, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -790,67 +777,13 @@ public class LxPlayActivity extends AppCompatActivity {
         lyricList.setVisibility(View.GONE);
         lyricAdapter = new LyricAdapter();
         lyricList.setAdapter(lyricAdapter);
-        // 手动拖歌词暂停自动滚动的触摸处理在下方与横滑切页合并设置
-        lyricList.setOnItemClickListener((parent, view, position, id) -> {
-            // 官方 PlayLine：拖到目标行点播放跳过去；此处等价为开启后点行跳转
-            if (!settingBoolean("playDetail.isShowLyricProgressSetting", false)) return;
-            seekToLyricLine(position);
-        });
+        // 手动拖歌词暂停自动滚动的触摸处理在下方与横滑切页合并设置。
+        // 全屏歌词页点任意歌词行：回黑胶封面页（changes25 定版；滚动不触发
+        // item click，与手动滚动不冲突）
+        lyricList.setOnItemClickListener(
+                (parent, view, position, id) -> setLyricPage(false));
         pager.addView(lyricList, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        // 歌词进度线覆盖层：中央横线 + 左侧时间牌 + 右侧跳转钮。
-        // 滚动歌词时时间牌跟随中央行，点跳转钮跳到该行播放（官方 PlayLine 形态）。
-        lyricProgressBar = new LinearLayout(this);
-        lyricProgressBar.setOrientation(LinearLayout.HORIZONTAL);
-        lyricProgressBar.setGravity(Gravity.CENTER_VERTICAL);
-        lyricProgressBar.setPadding(dp(12), 0, dp(12), 0);
-        lyricProgressBar.setVisibility(View.GONE);
-        lyricProgressTime = new TextView(this);
-        lyricProgressTime.setText("0:00");
-        lyricProgressTime.setTextSize(12);
-        lyricProgressTime.setTextColor(Color.WHITE);
-        lyricProgressTime.setGravity(Gravity.CENTER);
-        lyricProgressTime.setIncludeFontPadding(false);
-        lyricProgressTime.setPadding(dp(8), dp(3), dp(8), dp(3));
-        lyricProgressTime.setBackground(rounded(ACCENT, dp(10)));
-        lyricProgressBar.addView(lyricProgressTime);
-        View progressLine = new View(this);
-        progressLine.setBackgroundColor(ACCENT);
-        progressLine.setAlpha(0.55f);
-        LinearLayout.LayoutParams lineLp = new LinearLayout.LayoutParams(0, Math.max(1, dp(1)), 1);
-        lineLp.leftMargin = dp(8);
-        lineLp.rightMargin = dp(8);
-        lyricProgressBar.addView(progressLine, lineLp);
-        TextView jumpBtn = new TextView(this);
-        jumpBtn.setText("▶");
-        jumpBtn.setTextSize(13);
-        jumpBtn.setTextColor(Color.WHITE);
-        jumpBtn.setGravity(Gravity.CENTER);
-        jumpBtn.setIncludeFontPadding(false);
-        jumpBtn.setBackground(rounded(ACCENT, dp(14)));
-        jumpBtn.setOnClickListener(v -> {
-            if (lyricProgressIndex >= 0 && lyricProgressIndex < lyricLines.size()) {
-                seekToLyricLine(lyricProgressIndex);
-            }
-        });
-        lyricProgressBar.addView(jumpBtn, new LinearLayout.LayoutParams(dp(28), dp(28)));
-        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_VERTICAL);
-        pager.addView(lyricProgressBar, barLp);
-        lyricList.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
-            @Override
-            public void onScrollStateChanged(android.widget.AbsListView view, int state) {
-                updateLyricProgressLine();
-            }
-
-            @Override
-            public void onScroll(android.widget.AbsListView view, int firstVisible,
-                                 int visibleCount, int totalCount) {
-                updateLyricProgressLine();
-            }
-        });
 
         // 页指示点（官方代码里被注释掉；保留小点提示可左右滑，商业 App 惯例）
         LinearLayout dots = new LinearLayout(this);
@@ -1038,53 +971,11 @@ public class LxPlayActivity extends AppCompatActivity {
         return dot;
     }
 
-    /** 跳到指定歌词行播放（进度线跳转钮/点行共用）。 */
-    private void seekToLyricLine(int index) {
-        if (index < 0 || index >= lyricLines.size()) return;
-        try {
-            player.seekTo((int) Math.min(lyricLines.get(index).timeMs, Integer.MAX_VALUE));
-            if (!player.isPlaying()) player.play();
-            toast("已跳到 " + formatMs(lyricLines.get(index).timeMs));
-        } catch (Exception ignored) {
-        }
-    }
-
-    /** 进度线显隐：仅全屏歌词页 + 开关开时显示，显示即刷新中央行时间。 */
-    private void refreshLyricProgressVisibility() {
-        if (lyricProgressBar == null) return;
-        boolean show = lyricPage
-                && settingBoolean("playDetail.isShowLyricProgressSetting", false);
-        lyricProgressBar.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show) lyricList.post(this::updateLyricProgressLine);
-    }
-
-    /** 按歌词列表中央位置找最近行，刷新进度线时间牌与待跳转行。 */
-    private void updateLyricProgressLine() {
-        if (lyricList == null || lyricProgressBar == null
-                || lyricProgressBar.getVisibility() != View.VISIBLE) return;
-        int centerY = lyricList.getHeight() / 2;
-        int bestPos = -1;
-        int bestDist = Integer.MAX_VALUE;
-        for (int i = 0; i < lyricList.getChildCount(); i++) {
-            View child = lyricList.getChildAt(i);
-            int childCenter = (child.getTop() + child.getBottom()) / 2;
-            int dist = Math.abs(childCenter - centerY);
-            if (dist < bestDist) {
-                bestDist = dist;
-                bestPos = lyricList.getFirstVisiblePosition() + i;
-            }
-        }
-        if (bestPos < 0 || bestPos >= lyricLines.size()) return;
-        lyricProgressIndex = bestPos;
-        setTextIfChanged(lyricProgressTime, formatMs(lyricLines.get(bestPos).timeMs));
-    }
-
     private void setLyricPage(boolean showLyric) {
         if (!alive()) return;
         lyricPage = showLyric;
         coverPage.setVisibility(showLyric ? View.GONE : View.VISIBLE);
         lyricList.setVisibility(showLyric ? View.VISIBLE : View.GONE);
-        refreshLyricProgressVisibility();
         if (dotCover != null) dotCover.setBackground(rounded(showLyric ? dividerColor() : theme.primaryColor, dp(3)));
         if (dotLyric != null) dotLyric.setBackground(rounded(showLyric ? theme.primaryColor : dividerColor(), dp(3)));
         // 官方：歌词页 screenkeepAwake，封面页解除
@@ -2601,7 +2492,7 @@ public class LxPlayActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ 设置弹层（官方 SettingPopup）
 
     /**
-     * 官方 SettingPopup 五项：歌词进度线开关 / 音量 / 播放速度 / 歌词字号 / 歌词对齐。
+     * 播放页设置弹层：音量 / 播放速度 / 歌词字号 / 歌词对齐 / 播放页歌词行数。
      * 音量走系统媒体音量、播放速度走 LxPlayer.setPlaybackRate，均真生效。
      */
     private void showSettingSheet() {
@@ -2609,12 +2500,6 @@ public class LxPlayActivity extends AppCompatActivity {
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         list.setPadding(dp(20), 0, dp(20), 0);
-
-        boolean showProgress = settingBoolean("playDetail.isShowLyricProgressSetting", false);
-        list.addView(settingSwitchRow("显示歌词进度线（点歌词行跳转）", showProgress, checked -> {
-            store.putSetting("playDetail.isShowLyricProgressSetting", checked);
-            refreshLyricProgressVisibility();
-        }));
 
         // 音量（官方 player.volume 0-100；此处映射系统媒体音量）
         final AudioManager audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -2708,40 +2593,6 @@ public class LxPlayActivity extends AppCompatActivity {
         }
         list.addView(lyricLinesRow);
         showSheet("播放页设置", list);
-    }
-
-    private interface SwitchAction {
-        void onChange(boolean checked);
-    }
-
-    private View settingSwitchRow(String label, boolean checked, SwitchAction action) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(52));
-        TextView labelView = new TextView(this);
-        labelView.setText(label);
-        labelView.setTextSize(15);
-        labelView.setTextColor(LxActivity.TEXT_MAIN);
-        row.addView(labelView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        final boolean[] state = {checked};
-        TextView toggle = new TextView(this);
-        toggle.setTextSize(14);
-        toggle.setGravity(Gravity.CENTER);
-        toggle.setPadding(dp(14), dp(6), dp(14), dp(6));
-        Runnable render = () -> {
-            toggle.setText(state[0] ? "开" : "关");
-            toggle.setTextColor(state[0] ? Color.WHITE : LxActivity.TEXT_SUB);
-            toggle.setBackground(rounded(state[0] ? LxActivity.PRIMARY : LxActivity.CHIP_BG, dp(14)));
-        };
-        render.run();
-        toggle.setOnClickListener(v -> {
-            state[0] = !state[0];
-            render.run();
-            action.onChange(state[0]);
-        });
-        row.addView(toggle);
-        return row;
     }
 
     private interface SliderFormat {
