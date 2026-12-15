@@ -9,6 +9,7 @@ import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -29,6 +30,7 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -915,6 +917,7 @@ public class LxActivity extends AppCompatActivity {
 
         FrameLayout card = new FrameLayout(this);
         card.setBackground(cardBackground(16));
+        clipRounded(card, 16);
         card.setElevation(dp(10));
 
         LinearLayout row = new LinearLayout(this);
@@ -924,6 +927,7 @@ public class LxActivity extends AppCompatActivity {
         miniCover = new ImageView(this);
         miniCover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         miniCover.setBackground(rounded(coverPlaceholderBg(), dp(8)));
+        clipRounded(miniCover, 8);
         row.addView(miniCover, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
         LinearLayout texts = new LinearLayout(this);
@@ -4826,6 +4830,7 @@ public class LxActivity extends AppCompatActivity {
         holder.cover = new ImageView(this);
         holder.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         holder.cover.setBackground(rounded(coverPlaceholderBg(), dp(6)));
+        clipRounded(holder.cover, 6);
         row.addView(holder.cover, new LinearLayout.LayoutParams(dp(44), dp(44)));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
@@ -5100,14 +5105,16 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBackground(12));
+        clipRounded(card, 12);
         card.setElevation(dp(1));
-        card.setPadding(dp(6), dp(6), dp(6), dp(8));
+        card.setPadding(dp(8), dp(8), dp(8), dp(10));
         holder.card = card;
 
         SquareFrameLayout coverWrap = new SquareFrameLayout(this);
         holder.cover = new ImageView(this);
         holder.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         holder.cover.setBackground(rounded(coverPlaceholderBg(), dp(8)));
+        clipRounded(coverWrap, 8);
         coverWrap.addView(holder.cover, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         holder.sourceLabel = coverSourceLabel();
@@ -5166,6 +5173,7 @@ public class LxActivity extends AppCompatActivity {
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(cardBackground(12));
+        clipRounded(card, 12);
         card.setElevation(dp(1));
         card.setPadding(dp(12), dp(10), dp(8), dp(10));
         holder.card = card;
@@ -5174,6 +5182,7 @@ public class LxActivity extends AppCompatActivity {
         holder.cover = new ImageView(this);
         holder.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         holder.cover.setBackground(rounded(coverPlaceholderBg(), dp(8)));
+        clipRounded(coverWrap, 8);
         coverWrap.addView(holder.cover, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         holder.sourceLabel = coverSourceLabel();
@@ -5238,6 +5247,7 @@ public class LxActivity extends AppCompatActivity {
         holder.cover = new ImageView(this);
         holder.cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         holder.cover.setBackground(rounded(coverPlaceholderBg(), dp(8)));
+        clipRounded(coverWrap, 8);
         coverWrap.addView(holder.cover, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         holder.sourceLabel = coverSourceLabel();
@@ -5683,8 +5693,9 @@ public class LxActivity extends AppCompatActivity {
                 card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setBackground(rounded(cardBg(), dp(16)));
+                clipRounded(card, 16);
                 card.setElevation(dp(2));
-                card.setPadding(dp(16), dp(6), dp(16), dp(10));
+                card.setPadding(dp(16), dp(8), dp(16), dp(12));
                 page.addView(card, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -5865,6 +5876,7 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(rounded(cardBg(), dp(16)));
+        clipRounded(card, 16);
         card.setElevation(dp(8));
         card.setPadding(0, dp(8), 0, dp(8));
 
@@ -6216,6 +6228,23 @@ public class LxActivity extends AppCompatActivity {
             }
             return dialog;
         }
+    }
+
+    /**
+     * 卡片圆角裁切（changes21 根治边角不圆滑）：只给背景设圆角不够——
+     * 子视图（封面位图/行按下底/角标）是方角，会盖住卡片四角露出方边，
+     * 底部行尤其明显。统一给卡片/封面容器设同半径 OutlineProvider +
+     * clipToOutline，子内容与投影都按圆角裁，底部方角不再露出。
+     */
+    private void clipRounded(View view, int radiusDp) {
+        final int radius = dp(radiusDp);
+        view.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline outline) {
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
+            }
+        });
+        view.setClipToOutline(true);
     }
 
     private GradientDrawable rounded(int color, int radius) {

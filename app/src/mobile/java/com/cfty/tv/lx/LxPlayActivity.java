@@ -128,9 +128,9 @@ public class LxPlayActivity extends AppCompatActivity {
     // 与 LxPlayer.MODE_ORDER/RANDOM/SINGLE_LOOP/LIST_LOOP 一一对应
     private static final String[] MODE_NAMES = {"顺序播放", "随机播放", "单曲循环", "列表循环"};
     private static final String[] MODE_ICONS = {"mode-order", "mode-random", "mode-single", "mode-list"};
-    private static final String[] MODE_SHORT = {"顺序", "随机", "单曲", "列表"};
-    /** 老楚黑胶播放页强调红：进度/当前歌词/播放键/模式文字。 */
-    private static final int ACCENT = Color.rgb(238, 42, 68);
+    /** 天扬红（网易云式正红 #EC4141）：进度/当前歌词/播放键/激活态点缀，
+     *  与 LxTheme accentColor 同色，全站只此一种红。 */
+    private static final int ACCENT = Color.rgb(236, 65, 65);
     private static final Pattern LRC_TAG = Pattern.compile("\\[(\\d+):(\\d+)(?:\\.(\\d+))\\]");
 
     private LxPlayer player;
@@ -168,8 +168,7 @@ public class LxPlayActivity extends AppCompatActivity {
     private LinearLayout lyricBoxView;
     private final List<TextView> lyricLineViews = new ArrayList<>();
     private int lyricLineCount = 3;
-    private TextView modeTextView;
-    // 播放三键下面的五格功能行（定时/音质/收藏/队列/更多）：
+    // 播放三键下面的四格功能行（定时/音质/收藏/更多；队列已移控制行右端）：
     // 图标+小字标签竖排，状态刷新见 refreshFuncRow()/refreshTimerIcon()
     private IconView timerIcon;
     private TextView timerLabelView;
@@ -177,7 +176,7 @@ public class LxPlayActivity extends AppCompatActivity {
     private TextView qualityLabelView;
     private IconView favoriteIcon;
     private TextView favoriteLabelView;
-    private IconView funcQueueIcon;
+    private IconView queueIcon;
     private IconView funcMoreIcon;
     /** 功能行全部小字标签（主题刷新时统一刷次要色，激活态再由刷新函数覆红）。 */
     private final List<TextView> funcLabelViews = new ArrayList<>();
@@ -529,12 +528,12 @@ public class LxPlayActivity extends AppCompatActivity {
         // 功能行图标/标签先刷基础色，定时/收藏激活红由下方
         // refreshTimerIcon()/refreshFuncRow() 再覆上
         if (qualityIcon != null) qualityIcon.setIconColor(fgMain());
-        if (funcQueueIcon != null) funcQueueIcon.setIconColor(fgMain());
+        if (queueIcon != null) queueIcon.setIconColor(fgMain());
         if (funcMoreIcon != null) funcMoreIcon.setIconColor(fgMain());
         for (TextView label : funcLabelViews) label.setTextColor(fgSub());
         if (addIcon != null) addIcon.setIconColor(fgSub());
         if (commentIcon != null) commentIcon.setIconColor(fgSub());
-        if (modeIcon != null) modeIcon.setIconColor(fgSub());
+        if (modeIcon != null) modeIcon.setIconColor(fgMain());
         refreshTimerIcon();
         refreshDesktopIcon();
         if (positionView != null) {
@@ -1143,8 +1142,8 @@ public class LxPlayActivity extends AppCompatActivity {
         info.addView(durationView);
         playerBox.addView(info);
 
-        // 控制行（老楚图）：左模式文字 / 上一曲灰圆 / 大红圆播放 / 下一曲灰圆 /
-        // 右等宽空格（队列已移下面功能行，此处留空保播放键真居中）。
+        // 控制行（老楚图）：左播放模式循环图标 / 上一曲灰圆 / 大红圆播放 /
+        // 下一曲灰圆 / 右队列图标，模式与队列左右对称、播放键真居中。
         // 五等分权重格子，窄屏也不挤压（changes14 修队列图标被挤出屏幕）。
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
@@ -1153,16 +1152,9 @@ public class LxPlayActivity extends AppCompatActivity {
         controls.setClipChildren(false);
         controls.setClipToPadding(false);
         modeIndex = player.mode();
-        modeTextView = new TextView(this);
-        modeTextView.setText(MODE_SHORT[modeIndex]);
-        modeTextView.setTextSize(16);
-        modeTextView.setTypeface(Typeface.DEFAULT_BOLD);
-        modeTextView.setTextColor(ACCENT);
-        modeTextView.setGravity(Gravity.CENTER);
-        modeTextView.setClickable(true);
-        modeTextView.setContentDescription("播放模式");
-        modeTextView.setOnClickListener(v -> cycleMode());
-        controls.addView(controlCell(modeTextView, 52, 52),
+        modeIcon = iconButton(MODE_ICONS[modeIndex], fgMain(), 24,
+                MODE_NAMES[modeIndex], v -> cycleMode());
+        controls.addView(controlCell(modeIcon, 52, 52),
                 new LinearLayout.LayoutParams(0, dp(76), 1));
         IconView prev = iconButton("prev", Color.rgb(38, 38, 38), 24, "上一首", v -> {
             try {
@@ -1193,13 +1185,15 @@ public class LxPlayActivity extends AppCompatActivity {
         });
         controls.addView(controlCell(greyControl(next, 52), 52, 52),
                 new LinearLayout.LayoutParams(0, dp(76), 1));
-        controls.addView(controlCell(new View(this), 52, 52),
+        queueIcon = iconButton("queue", fgMain(), 24, "播放列表",
+                v -> showQueueSheet());
+        controls.addView(controlCell(queueIcon, 52, 52),
                 new LinearLayout.LayoutParams(0, dp(76), 1));
         playerBox.addView(controls);
 
-        // 功能行（新版式）：播放三键下面一行五等分小图标格子（图标+小字
-        // 标签竖排、整格可点），替代原底行音质/睡眠/收藏三个大按钮；
-        // 顺序定时/音质/收藏/队列/更多，桌面歌词/加歌单/评论/设置在 ⋯ 菜单
+        // 功能行：播放三键下面一行四等分小图标格子（图标+小字标签竖排、
+        // 整格可点），顺序定时/音质/收藏/更多（队列在控制行右端），
+        // 桌面歌词/加歌单/评论/设置在 ⋯ 菜单
         LinearLayout funcRow = new LinearLayout(this);
         funcRow.setOrientation(LinearLayout.HORIZONTAL);
         funcRow.setPadding(0, dp(2), 0, 0);
@@ -1219,10 +1213,6 @@ public class LxPlayActivity extends AppCompatActivity {
         favoriteLabelView = funcLabel("收藏");
         funcRow.addView(funcCell(favoriteIcon, favoriteLabelView, "收藏",
                 v -> showFavoriteSheet()),
-                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        funcQueueIcon = new IconView(this, "queue", fgMain(), dp(22));
-        funcRow.addView(funcCell(funcQueueIcon, funcLabel("队列"), "播放列表",
-                v -> showQueueSheet()),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         funcMoreIcon = new IconView(this, "more", fgMain(), dp(22));
         funcRow.addView(funcCell(funcMoreIcon, funcLabel("更多"), "更多",
@@ -1315,7 +1305,7 @@ public class LxPlayActivity extends AppCompatActivity {
         bg.setShape(GradientDrawable.OVAL);
         bg.setGradientType(GradientDrawable.RADIAL_GRADIENT);
         bg.setGradientRadius(dp(sizeDp) * 0.72f);
-        bg.setColors(new int[]{Color.rgb(244, 63, 88), ACCENT, Color.rgb(214, 24, 52)});
+        bg.setColors(new int[]{Color.rgb(242, 92, 92), ACCENT, Color.rgb(204, 42, 42)});
         bg.setStroke(Math.max(1, dp(1)), 0x33FFFFFF);
         wrap.setBackground(bg);
         wrap.setElevation(dp(5));
@@ -1568,10 +1558,13 @@ public class LxPlayActivity extends AppCompatActivity {
         toast(MODE_NAMES[modeIndex]);
     }
 
+    /** 模式图标随当前模式变（顺序/随机/单曲/列表四种循环图标），无障碍文案同步。 */
     private void refreshModeIcon() {
         if (player != null) modeIndex = player.mode();
-        if (modeIcon != null) modeIcon.setIcon(MODE_ICONS[modeIndex]);
-        if (modeTextView != null) modeTextView.setText(MODE_SHORT[modeIndex]);
+        if (modeIcon != null) {
+            modeIcon.setIcon(MODE_ICONS[modeIndex]);
+            modeIcon.setContentDescription(MODE_NAMES[modeIndex]);
+        }
     }
 
     private void refreshDesktopIcon() {
