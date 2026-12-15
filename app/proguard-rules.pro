@@ -152,3 +152,11 @@
 
 # sherpa-onnx JNI resolves Java class and method names directly.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# 天扬：jar/音源/反射入口保留类名
+-keep class com.cfty.** { *; }
+-keep class com.github.catvod.** { *; }
+-keep class * extends com.github.catvod.crawler.Spider { *; }
+-keep class com.fongmi.quickjs.** { *; }
+-keep class com.fongmi.chaquo.** { *; }
+-keepattributes Signature,*Annotation*,EnclosingMethod,InnerClasses
