@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
@@ -18,7 +19,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -59,6 +63,8 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
+import com.bumptech.glide.request.target.CustomTarget;
+import com.bumptech.glide.request.transition.Transition;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -237,6 +243,7 @@ public class LxActivity extends AppCompatActivity {
 
     // 迷你播放栏（官方 PlayerBar：封面 46 + 歌名/歌手 + 播放/下一首 + 细进度条）
     private View miniPlayer;
+    private ImageView miniGlassBg;
     private ImageView miniCover;
     private TextView miniTitle;
     private TextView miniSub;
@@ -823,6 +830,22 @@ public class LxActivity extends AppCompatActivity {
         return states;
     }
 
+    /** 毛玻璃卡底：半透明玻璃色 + 极淡描边 + 按下态略深（迷你栏用）。 */
+    private StateListDrawable glassCardBackground(int radiusDp) {
+        int glass = theme == null ? Color.argb(199, 255, 255, 255)
+                : theme.current().glassColor();
+        GradientDrawable normal = rounded(glass, dp(radiusDp));
+        normal.setStroke(1, DIVIDER);
+        GradientDrawable pressed = rounded(
+                isDarkBg() ? Color.argb(220, 44, 44, 46)
+                        : Color.argb(220, 238, 238, 239), dp(radiusDp));
+        pressed.setStroke(1, DIVIDER);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{}, normal);
+        return states;
+    }
+
     private View buildUi() {
         rootFrame = new FrameLayout(this);
         rootFrame.setBackgroundColor(mainBg());
@@ -937,9 +960,11 @@ public class LxActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ 迷你播放栏
 
     /**
-     * 迷你播放栏：悬浮圆角卡片（左右 12 边距、圆角 14、极淡描边 + 轻投影），
-     * 封面 44 圆角 8 + 歌名/歌手 + 播放暂停/下一首，进度细条内嵌卡片底部，
-     * 点卡片进播放页（按钮自带点击不冒泡）。
+     * 迷你播放栏：悬浮毛玻璃卡片（changes26，照网页播放器那种）——
+     * 卡内垫一层当前封面的高斯模糊（API31+ RenderEffect 真模糊，
+     * 低版本小图放大近似），上覆半透明玻璃色，内容浮在上面；
+     * 封面 44 圆角 8 + 歌名/歌手 + 上一/播放/下一，进度细条内嵌
+     * 卡片底部，点卡片进播放页、左右滑切歌。
      */
     private View buildMiniPlayer() {
         LinearLayout wrap = new LinearLayout(this);
@@ -953,9 +978,25 @@ public class LxActivity extends AppCompatActivity {
         wrap.setVisibility(View.GONE);
 
         FrameLayout card = new FrameLayout(this);
-        card.setBackground(cardBackground(16));
+        card.setBackground(glassCardBackground(16));
         clipRounded(card, 16);
-        card.setElevation(dp(6));
+        card.setElevation(dp(4));
+
+        // 毛玻璃底：封面模糊层 + 半透明玻璃罩（内容行/进度条叠在其上）
+        miniGlassBg = new ImageView(this);
+        miniGlassBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        miniGlassBg.setAlpha(isDarkBg() ? 0.55f : 0.5f);
+        if (Build.VERSION.SDK_INT >= 31) {
+            miniGlassBg.setRenderEffect(RenderEffect.createBlurEffect(
+                    dp(28), dp(28), Shader.TileMode.CLAMP));
+        }
+        card.addView(miniGlassBg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        View glassTint = new View(this);
+        glassTint.setBackgroundColor(isDarkBg()
+                ? Color.argb(168, 18, 18, 20) : Color.argb(168, 255, 255, 255));
+        card.addView(glassTint, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1117,6 +1158,57 @@ public class LxActivity extends AppCompatActivity {
         return button;
     }
 
+    /**
+     * 迷你栏毛玻璃底图：取当前封面小图（48px）铺满卡片，API31+ 由
+     * RenderEffect 高斯模糊，低版本靠小图放大本身的柔化近似。
+     * 无封面/加载失败清掉底图，只剩半透明玻璃色，不留上一首残影。
+     */
+    private void loadMiniGlass(LxSong song) {
+        if (miniGlassBg == null || song == null) return;
+        String raw = safe(song.img).trim();
+        Object model = null;
+        if (raw.startsWith("/") || raw.startsWith("file://")) {
+            model = raw.startsWith("/") ? new File(raw) : raw;
+        } else {
+            String img = LxApi.normalizeImgUrl(raw);
+            if (!img.isEmpty()) model = img;
+        }
+        if (model == null) {
+            miniGlassBg.setImageDrawable(null);
+            return;
+        }
+        final String key = songKey(song);
+        try {
+            Glide.with(getApplicationContext()).asBitmap().load(model)
+                    .apply(new RequestOptions()
+                            .diskCacheStrategy(DiskCacheStrategy.ALL)
+                            .override(dp(48), dp(48)).centerCrop().dontAnimate())
+                    .into(new CustomTarget<Bitmap>() {
+                        @Override
+                        public void onResourceReady(Bitmap resource,
+                                                    Transition<? super Bitmap> transition) {
+                            if (alive() && miniGlassBg != null
+                                    && key.equals(miniSongKey)) {
+                                miniGlassBg.setImageBitmap(resource);
+                            }
+                        }
+
+                        @Override
+                        public void onLoadFailed(Drawable errorDrawable) {
+                            if (alive() && miniGlassBg != null
+                                    && key.equals(miniSongKey)) {
+                                miniGlassBg.setImageDrawable(null);
+                            }
+                        }
+
+                        @Override
+                        public void onLoadCleared(Drawable placeholder) {
+                        }
+                    });
+        } catch (Exception ignored) {
+        }
+    }
+
     /** 刷新迷你播放栏（销毁守卫：alive 才动 UI，封面只在切歌时重载）。 */
     private void refreshMiniPlayer() {
         if (!alive() || miniPlayer == null) return;
@@ -1136,6 +1228,7 @@ public class LxActivity extends AppCompatActivity {
             miniPlayer.setVisibility(View.GONE);
             miniSongKey = "";
             miniCoverUrl = null;
+            if (miniGlassBg != null) miniGlassBg.setImageDrawable(null);
             return;
         }
         miniPlayer.setVisibility(View.VISIBLE);
@@ -1148,6 +1241,7 @@ public class LxActivity extends AppCompatActivity {
             miniSongKey = key;
             miniCoverUrl = safe(current.img);
             loadSongCover(miniCover, current, 8);
+            loadMiniGlass(current);
         }
         if (!safe(current.name).contentEquals(miniTitle.getText())) {
             miniTitle.setText(safe(current.name));
@@ -3103,7 +3197,25 @@ public class LxActivity extends AppCompatActivity {
         page.addView(card, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        page.addView(sectionTitle("自建歌单"));
+        // 自建歌单标题行：左标题 + 右「＋ 新建歌单」（changes26，
+        // 本页可直接建歌单，不必绕播放页收藏新建）
+        LinearLayout listsHeader = new LinearLayout(this);
+        listsHeader.setOrientation(LinearLayout.HORIZONTAL);
+        listsHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView listsTitle = sectionTitle("自建歌单");
+        listsHeader.addView(listsTitle, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView createBtn = new TextView(this);
+        createBtn.setText("＋ 新建歌单");
+        createBtn.setTextSize(sp(14));
+        createBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        createBtn.setTextColor(primary());
+        createBtn.setGravity(Gravity.CENTER);
+        createBtn.setIncludeFontPadding(false);
+        createBtn.setPadding(dp(12), dp(18), dp(4), dp(6));
+        createBtn.setOnClickListener(v -> showCreateUserListDialog());
+        listsHeader.addView(createBtn);
+        page.addView(listsHeader);
         myListsBox = new LinearLayout(this);
         myListsBox.setOrientation(LinearLayout.VERTICAL);
         myListsBox.setClipChildren(false);
@@ -3118,7 +3230,7 @@ public class LxActivity extends AppCompatActivity {
         refreshMyCounts();
         if (myListsBox == null) return;
         myListsBox.removeAllViews();
-        List<String[]> rows = new ArrayList<>(); // {key, id, name, count}
+        List<String[]> rows = new ArrayList<>(); // {key, id, name, count, index}
         try {
             JsonObject root = JsonParser.parseString(
                     store.read(LxStore.PLAYLISTS, "{}")).getAsJsonObject();
@@ -3127,7 +3239,8 @@ public class LxActivity extends AppCompatActivity {
         } catch (Exception ignored) {
         }
         if (rows.isEmpty()) {
-            myListsBox.addView(smallText("暂无自建歌单，播放页点收藏可新建列表并把歌曲加进来"));
+            myListsBox.addView(smallText(
+                    "暂无自建歌单，点右上「新建歌单」创建，或播放页收藏时新建列表"));
             return;
         }
         LinearLayout card = new LinearLayout(this);
@@ -3143,8 +3256,16 @@ public class LxActivity extends AppCompatActivity {
             final String key = row[0];
             final String id = row[1];
             final String name = row[2];
-            card.addView(entryRow(name, count,
-                    v -> openDetail("userlist", key, id, name)));
+            final int index = Integer.parseInt(row[4]);
+            LinearLayout entry = entryRow(name, count,
+                    v -> openDetail("userlist", key, id, name));
+            // 长按删除自建歌单（changes26，有建有删）：确认后整单移除，
+            // 歌单内歌曲一并去掉（不删已下载文件、不动默认收藏）
+            entry.setOnLongClickListener(v -> {
+                confirmDeleteUserList(key, index, id, name);
+                return true;
+            });
+            card.addView(entry);
             if (i < rows.size() - 1) card.addView(divider());
         }
         myListsBox.addView(card, new LinearLayout.LayoutParams(
@@ -3154,7 +3275,9 @@ public class LxActivity extends AppCompatActivity {
     private void collectUserListRows(JsonObject root, String key, String songsKey,
                                      List<String[]> rows) {
         if (!root.has(key) || !root.get(key).isJsonArray()) return;
-        for (JsonElement el : root.getAsJsonArray(key)) {
+        JsonArray array = root.getAsJsonArray(key);
+        for (int i = 0; i < array.size(); i++) {
+            JsonElement el = array.get(i);
             if (!el.isJsonObject()) continue;
             JsonObject item = el.getAsJsonObject();
             String id = jsonStr(item, "id");
@@ -3163,7 +3286,138 @@ public class LxActivity extends AppCompatActivity {
             if (name.isEmpty()) name = "未命名歌单";
             int count = item.has(songsKey) && item.get(songsKey).isJsonArray()
                     ? item.getAsJsonArray(songsKey).size() : 0;
-            rows.add(new String[]{key, id, name, String.valueOf(count)});
+            rows.add(new String[]{key, id, name, String.valueOf(count),
+                    String.valueOf(i)});
+        }
+    }
+
+    /** 新建歌单（我的歌单页）：与播放页收藏新建同存 userLists 键同格式。 */
+    private void showCreateUserListDialog() {
+        if (!alive()) return;
+        EditText input = new EditText(this);
+        input.setHint("歌单名称");
+        input.setSingleLine(true);
+        new RoundedDialogBuilder()
+                .setTitle("新建歌单")
+                .setView(input)
+                .setPositiveButton("创建", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) {
+                        toast("歌单名不能为空");
+                        return;
+                    }
+                    if (userListNameExists(name)) {
+                        toast("已有同名歌单「" + name + "」");
+                        return;
+                    }
+                    if (createUserList(name)) {
+                        toast("已创建歌单「" + name + "」");
+                        refreshMyListsPage();
+                    } else {
+                        toast("创建失败");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private boolean userListNameExists(String name) {
+        try {
+            JsonObject root = JsonParser.parseString(
+                    store.read(LxStore.PLAYLISTS, "{}")).getAsJsonObject();
+            for (String key : new String[]{"userLists", "lists"}) {
+                if (!root.has(key) || !root.get(key).isJsonArray()) continue;
+                for (JsonElement el : root.getAsJsonArray(key)) {
+                    if (el.isJsonObject()
+                            && name.equals(jsonStr(el.getAsJsonObject(), "name"))) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private boolean createUserList(String name) {
+        try {
+            JsonElement parsed = JsonParser.parseString(
+                    store.read(LxStore.PLAYLISTS, "{}"));
+            JsonObject root = parsed.isJsonObject()
+                    ? parsed.getAsJsonObject() : new JsonObject();
+            JsonArray lists = root.has("userLists")
+                    && root.get("userLists").isJsonArray()
+                    ? root.getAsJsonArray("userLists") : new JsonArray();
+            String id = "user_" + System.currentTimeMillis();
+            for (JsonElement el : lists) {
+                if (el.isJsonObject() && id.equals(jsonStr(el.getAsJsonObject(), "id"))) {
+                    id = id + "_" + (int) (Math.random() * 100000);
+                    break;
+                }
+            }
+            JsonObject item = new JsonObject();
+            item.addProperty("id", id);
+            item.addProperty("name", name);
+            item.add("songs", new JsonArray());
+            lists.add(item);
+            root.add("userLists", lists);
+            return store.write(LxStore.PLAYLISTS, root.toString());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 长按删除自建歌单：先确认，删后刷新本页计数与行。 */
+    private void confirmDeleteUserList(String key, int index, String id, String name) {
+        if (!alive()) return;
+        new RoundedDialogBuilder()
+                .setTitle("删除歌单")
+                .setMessage("确定删除歌单「" + name + "」？歌单内的歌曲将一并移除"
+                        + "（已下载的文件不受影响）。")
+                .setPositiveButton("删除", (dialog, which) -> {
+                    if (deleteUserList(key, index, id, name)) {
+                        toast("已删除歌单「" + name + "」");
+                        refreshMyListsPage();
+                    } else {
+                        toast("删除失败");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private boolean deleteUserList(String key, int index, String id, String name) {
+        try {
+            JsonObject root = JsonParser.parseString(
+                    store.read(LxStore.PLAYLISTS, "{}")).getAsJsonObject();
+            if (!root.has(key) || !root.get(key).isJsonArray()) return false;
+            JsonArray array = root.getAsJsonArray(key);
+            int target = -1;
+            // 先按行下标核对 id/名（导入歌单可能无 id），对不上再按 id 找
+            if (index >= 0 && index < array.size()
+                    && array.get(index).isJsonObject()) {
+                JsonObject item = array.get(index).getAsJsonObject();
+                if (id.equals(jsonStr(item, "id"))
+                        && name.equals(jsonStr(item, "name"))) {
+                    target = index;
+                }
+            }
+            if (target < 0 && !id.isEmpty()) {
+                for (int i = 0; i < array.size(); i++) {
+                    if (array.get(i).isJsonObject()
+                            && id.equals(jsonStr(array.get(i).getAsJsonObject(), "id"))) {
+                        target = i;
+                        break;
+                    }
+                }
+            }
+            if (target < 0) return false;
+            if ("love".equals(id)) return false; // 默认收藏不走这里删
+            array.remove(target);
+            root.add(key, array);
+            return store.write(LxStore.PLAYLISTS, root.toString());
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -6738,8 +6992,13 @@ public class LxActivity extends AppCompatActivity {
 
         Dialog dialog = new Dialog(this);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(true); // 点卡片外空白关闭
 
-        LxTheme.DragSheetLayout card = new LxTheme.DragSheetLayout(this);
+        // changes26：边缘下滑收起已撤，普通容器 + 点空白关闭
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setClickable(true); // 卡内空白不穿透到 wrap 的关闭点击
         card.setBackground(rounded(cardBg(), dp(16)));
         clipRounded(card, 16);
         card.setElevation(dp(8));
@@ -6805,6 +7064,9 @@ public class LxActivity extends AppCompatActivity {
 
         FrameLayout wrap = new FrameLayout(this);
         wrap.setPadding(dp(12), dp(12), dp(12), dp(12));
+        // wrap 的留白区在 Dialog 窗口内，canceledOnTouchOutside 管不到，
+        // 点留白手动关闭；卡片本体 clickable 消费，不误关
+        wrap.setOnClickListener(v -> dialog.dismiss());
         wrap.addView(card, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         dialog.setContentView(wrap);
@@ -6818,7 +7080,6 @@ public class LxActivity extends AppCompatActivity {
             window.setDimAmount(0.35f);
             window.setWindowAnimations(android.R.style.Animation_InputMethod);
         }
-        card.bindDialog(dialog);
         dialog.show();
     }
 
