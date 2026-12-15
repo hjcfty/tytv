@@ -3423,9 +3423,6 @@ public class LxActivity extends AppCompatActivity {
         page.addView(settingLabel("自定义源"));
         apiSourceList = new LinearLayout(this);
         apiSourceList.setOrientation(LinearLayout.VERTICAL);
-        // changes36：拖动卡片 translation 可越出列表边界绘制，不被裁
-        apiSourceList.setClipChildren(false);
-        apiSourceList.setClipToPadding(false);
         page.addView(apiSourceList);
         // changes32：删管理中间页，点导入直接弹本地/在线/粘贴；
         // 勾选多源/上下调序/删除都在上方列表区完成。
@@ -4138,10 +4135,10 @@ public class LxActivity extends AppCompatActivity {
     }
 
     /**
-     * 音源列表区（changes33）：每源一张浅框卡片，可同时勾选多个音源，
-     * 播放取链按卡片顺序轮询（第一个失败自动试下一个）；长按卡片上下
-     * 拖动调顺序（松手落盘），× 删除，允许显示更新弹窗也在卡内勾。
-     * 无管理中间页、无源编写说明。
+     * 音源列表区：每源一张浅框卡片，可同时勾选多个音源，播放取链
+     * 按卡片顺序轮询（第一个失败自动试下一个）；点 ↑ ↓ 调顺序
+     * （changes37，长按拖动真机不听使唤，改点移保稳、拖动代码整套删），
+     * × 删除。无管理中间页、无源编写说明、无更新弹窗勾选。
      */
     private void rebuildApiSourceList() {
         if (apiSourceList == null) return;
@@ -4159,8 +4156,9 @@ public class LxActivity extends AppCompatActivity {
             return;
         }
         apiSourceList.addView(smallText(
-                "可同时勾选多个音源：按顺序轮询取链，第一个失败自动试下一个；长按卡片上下拖动调顺序"));
-        for (String name : names) {
+                "可同时勾选多个音源：按顺序轮询取链，第一个失败自动试下一个；点 ↑ ↓ 调顺序"));
+        for (int idx = 0; idx < names.size(); idx++) {
+            String name = names.get(idx);
             boolean enabled = false;
             try {
                 enabled = engine.isEnabled(name);
@@ -4193,212 +4191,26 @@ public class LxActivity extends AppCompatActivity {
             text.setPadding(dp(4), dp(6), 0, dp(6));
             text.setOnClickListener(v -> toggleApiSource(name, !checkBox.isChecked()));
             line1.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            line1.addView(sourceRowButton("↑", idx > 0, v -> moveApiSource(name, -1)));
+            line1.addView(sourceRowButton("↓", idx < names.size() - 1,
+                    v -> moveApiSource(name, 1)));
             TextView delete = sourceRowButton("×", true, v -> confirmDeleteApiSource(name));
             delete.setTextColor(Color.rgb(220, 53, 69));
             line1.addView(delete);
             card.addView(line1);
-            LinearLayout line2 = new LinearLayout(this);
-            line2.setOrientation(LinearLayout.HORIZONTAL);
-            line2.setGravity(Gravity.CENTER_VERTICAL);
-            line2.setPadding(dp(36), 0, 0, 0);
-            CheckBox allowUpdate = makeCheckBox();
-            String allowKey = "userApi.allowShowUpdateAlert." + name;
-            allowUpdate.setChecked(store.getSettingBoolean(allowKey, true));
-            allowUpdate.setOnCheckedChangeListener((b, isChecked) ->
-                    store.putSetting(allowKey, isChecked));
-            line2.addView(allowUpdate);
-            TextView allowText = new TextView(this);
-            allowText.setText("允许显示更新弹窗");
-            allowText.setTextSize(sp(13));
-            allowText.setTextColor(TEXT_SUB);
-            line2.addView(allowText);
-            card.addView(line2);
-            // 长按拖动：卡片本体、名称都可起手（勾选框/× 不抢；changes34 去把手标）
-            // 名称有点击监听、天然收到完整手势流，DOWN 不消费保短按切换；
-            // 卡片无点击监听，DOWN 必须消费否则收不到后续 MOVE/UP
-            card.setOnTouchListener(new SourceCardDragTouch(card, true));
-            text.setOnTouchListener(new SourceCardDragTouch(card, false));
             apiSourceList.addView(card, cardLp);
         }
     }
 
-    /**
-     * 音源卡片长按拖动调序（changes36 重修，真机反馈「不听使唤」）：
-     * 按住约 0.35 秒进入拖动（卡片浮起跟手），上下移动越过邻卡中线即
-     * 与邻卡换位，松手按当前卡片顺序落盘。短按不拦截，原点击（名称
-     * 切换勾选）照常。
-     *
-     * 旧版三处病根：① startDrag 调 bringToFront()——LinearLayout 子顺序
-     * 即布局顺序，卡片被挪到列表末尾瞬间跳位；改只靠 elevation 浮起。
-     * ② 换位后 translationY 靠 post 异步修正，期间 MOVE 继续累加、中心
-     * 判定用旧布局位置，来回误换位抖动；改绝对定位（位移=手指行程+
-     * 换位补偿量），换位时按邻卡高度同步补偿，不等布局回调。
-     * ③ 只对直接父级 requestDisallowIntercept，祖先 ScrollView 仍可能在
-     * 长按成立前抢走手势；改 DOWN 起全祖先链锁定，成立前滑动超阈值
-     * 则解锁交还页面滚动（快速滑动页面不受影响），拖动中全程锁定。
-     */
-    private class SourceCardDragTouch implements View.OnTouchListener {
-        private final View card;
-        private final boolean consumeDown;
-        private float downRawY;
-        private float lastRawY;
-        private float swapOffset;
-        private boolean dragging;
-        private boolean moved;
-        private final Runnable startDrag;
-
-        SourceCardDragTouch(View card, boolean consumeDown) {
-            this.card = card;
-            this.consumeDown = consumeDown;
-            // lambda 捕获 card，须在赋值后初始化（字段初始化器里 card 尚未赋值）
-            this.startDrag = () -> {
-                if (moved) return;
-                dragging = true;
-                // 以长按成立瞬间为位移原点，成立前的微小移动不算进跟手
-                downRawY = lastRawY;
-                swapOffset = 0;
-                card.setElevation(dp(8));
-                card.setAlpha(0.92f);
-                // 不调 bringToFront：会改 LinearLayout 子顺序使卡片跳到末尾；
-                // elevation 已让卡片绘制在邻卡之上
-                lockAncestors(true);
-                try {
-                    card.performHapticFeedback(
-                            android.view.HapticFeedbackConstants.LONG_PRESS);
-                } catch (Exception ignored) {
-                }
-            };
-        }
-
-        /** 全祖先链锁定/解锁触摸拦截：锁定时 ScrollView 抢不走拖动手势。 */
-        private void lockAncestors(boolean lock) {
-            android.view.ViewParent parent = card.getParent();
-            while (parent != null) {
-                parent.requestDisallowInterceptTouchEvent(lock);
-                if (parent instanceof ViewGroup) {
-                    // 拖动中父级不裁剪，卡片越界部分完整绘制
-                    ((ViewGroup) parent).setClipChildren(!lock);
-                }
-                parent = parent.getParent();
-            }
-        }
-
-        @Override
-        public boolean onTouch(View v, MotionEvent event) {
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downRawY = lastRawY = event.getRawY();
-                    moved = false;
-                    dragging = false;
-                    swapOffset = 0;
-                    // 先锁定祖先，等长按判定：成立前滑超阈值再解锁交还滚动
-                    lockAncestors(true);
-                    mainHandler.postDelayed(startDrag, 350);
-                    return consumeDown;
-                case MotionEvent.ACTION_MOVE:
-                    lastRawY = event.getRawY();
-                    if (!dragging) {
-                        if (!moved && Math.abs(event.getRawY() - downRawY) > dp(10)) {
-                            // 长按未成立就滑动：判定为滚页面，解锁交还 ScrollView
-                            moved = true;
-                            mainHandler.removeCallbacks(startDrag);
-                            lockAncestors(false);
-                        }
-                        return consumeDown;
-                    }
-                    applyDragTranslation(event.getRawY());
-                    swapWithNeighborIfCrossed();
-                    return true;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    mainHandler.removeCallbacks(startDrag);
-                    lockAncestors(false);
-                    if (!dragging) return consumeDown;
-                    dragging = false;
-                    card.setTranslationY(0);
-                    card.setElevation(0);
-                    card.setAlpha(1f);
-                    persistApiSourceOrder();
-                    return true;
-                default:
-                    return dragging;
-            }
-        }
-
-        /** 绝对定位跟手：位移 = 手指行程 + 换位补偿，钳在列表范围附近。 */
-        private void applyDragTranslation(float rawY) {
-            float translation = rawY - downRawY + swapOffset;
-            if (apiSourceList != null && apiSourceList.getChildCount() > 0) {
-                View first = null;
-                View last = null;
-                for (int i = 0; i < apiSourceList.getChildCount(); i++) {
-                    View child = apiSourceList.getChildAt(i);
-                    if (child.getTag() instanceof String) {
-                        if (first == null) first = child;
-                        last = child;
-                    }
-                }
-                if (first != null) {
-                    float min = first.getTop() - dp(8) - card.getTop();
-                    float max = last.getTop() + last.getHeight() + dp(8)
-                            - card.getHeight() - card.getTop();
-                    translation = Math.max(min, Math.min(max, translation));
-                }
-            }
-            card.setTranslationY(translation);
-        }
-
-        /** 拖动卡中心越过上/下邻卡中心（加迟滞防边界抖动）时换位。 */
-        private void swapWithNeighborIfCrossed() {
-            if (apiSourceList == null) return;
-            // 快速拖动可能一次越过多个邻卡，循环换到跟手位置为止
-            for (int guard = 0; guard < apiSourceList.getChildCount(); guard++) {
-                int index = apiSourceList.indexOfChild(card);
-                if (index < 0) return;
-                float center = card.getTop() + card.getTranslationY()
-                        + card.getHeight() / 2f;
-                boolean swapped = false;
-                if (index > 0) {
-                    View prev = apiSourceList.getChildAt(index - 1);
-                    if (prev.getTag() instanceof String
-                            && center < prev.getTop() + prev.getHeight() / 2f - dp(4)) {
-                        swapChildren(index, index - 1, prev);
-                        swapped = true;
-                    }
-                }
-                if (!swapped && index < apiSourceList.getChildCount() - 1) {
-                    View next = apiSourceList.getChildAt(index + 1);
-                    if (next.getTag() instanceof String
-                            && center > next.getTop() + next.getHeight() / 2f + dp(4)) {
-                        swapChildren(index, index + 1, next);
-                        swapped = true;
-                    }
-                }
-                if (!swapped) return;
-            }
-        }
-
-        private void swapChildren(int from, int to, View neighbor) {
-            ViewGroup.LayoutParams lp = card.getLayoutParams();
-            apiSourceList.removeViewAt(from);
-            apiSourceList.addView(card, to, lp);
-            // 换位后卡片布局位置移动了邻卡高度+卡间距（topMargin dp8，
-            // 各卡一致）：同步反向补偿 translation，视觉位置纹丝不动，
-            // 不等异步布局回调（旧版 post 修正是抖动来源）
-            float layoutDelta = neighbor.getHeight() + dp(8);
-            swapOffset += to > from ? -layoutDelta : layoutDelta;
-            applyDragTranslation(lastRawY);
-        }
-    }
-
-    /** 拖动松手：按卡片当前顺序落盘（顺序即轮询尝试顺序），并刷新列表。 */
-    private void persistApiSourceOrder() {
-        if (apiSourceList == null || engine == null) return;
-        List<String> order = new ArrayList<>();
-        for (int i = 0; i < apiSourceList.getChildCount(); i++) {
-            Object tag = apiSourceList.getChildAt(i).getTag();
-            if (tag instanceof String) order.add((String) tag);
-        }
+    /** 点 ↑ ↓ 调序：与相邻音源交换位置并落盘（顺序即轮询尝试顺序）。 */
+    private void moveApiSource(String name, int delta) {
+        if (engine == null) return;
+        List<String> order = new ArrayList<>(engine.scriptNames());
+        int from = order.indexOf(name);
+        int to = from + delta;
+        if (from < 0 || to < 0 || to >= order.size()) return;
+        order.set(from, order.get(to));
+        order.set(to, name);
         try {
             engine.reorderScripts(order);
         } catch (Exception e) {

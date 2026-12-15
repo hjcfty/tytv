@@ -892,12 +892,6 @@ public class LxScriptEngine {
                         if (call != null) call.cancel();
                         break;
                     }
-                    case "showUpdateAlert": {
-                        JsonObject data = JsonParser.parseString(dataJson).getAsJsonObject();
-                        Log.i(TAG, "[" + name + "] updateAlert: " + str(data, "log")
-                                + " " + str(data, "updateUrl"));
-                        break;
-                    }
                     default:
                         Log.w(TAG, "[" + name + "] unknown native action: " + action);
                 }
