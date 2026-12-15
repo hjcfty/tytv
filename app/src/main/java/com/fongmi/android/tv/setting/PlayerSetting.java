@@ -538,7 +538,7 @@ public class PlayerSetting {
 
     public static boolean isDisplaySize() {
         migrateLegacyOsd();
-        return Prefers.getBoolean(KEY_DISPLAY_SIZE, true);
+        return Prefers.getBoolean(KEY_DISPLAY_SIZE, false);
     }
 
     public static void putDisplaySize(boolean displaySize) {
@@ -547,7 +547,7 @@ public class PlayerSetting {
 
     public static boolean isDisplayProgress() {
         migrateLegacyOsd();
-        return Prefers.getBoolean(KEY_DISPLAY_PROGRESS, true);
+        return Prefers.getBoolean(KEY_DISPLAY_PROGRESS, false);
     }
 
     public static void putDisplayProgress(boolean displayProgress) {
@@ -565,7 +565,7 @@ public class PlayerSetting {
 
     public static boolean isDisplayTitle() {
         migrateLegacyOsd();
-        return Prefers.getBoolean(KEY_DISPLAY_TITLE, true);
+        return Prefers.getBoolean(KEY_DISPLAY_TITLE, false);
     }
 
     public static void putDisplayTitle(boolean displayTitle) {
@@ -1019,6 +1019,18 @@ public class PlayerSetting {
     private static void migrateLegacyOsd() {
         if (legacyOsdMigrated) return;
         legacyOsdMigrated = true;
+        if (!Prefers.getPrefers().contains("player_osd_default_off_v1")) {
+            Prefers.put("player_osd_default_off_v1", true);
+            putDisplayTime(false);
+            putDisplayTraffic(false);
+            putDisplaySize(false);
+            putDisplayProgress(false);
+            putDisplayMini(false);
+            putDisplayTitle(false);
+            putOsdDiagnostics(false);
+            putDisplayMediaBadgesPersistent(false);
+            return;
+        }
         if (hasAny(KEY_DISPLAY_TIME, KEY_DISPLAY_TRAFFIC, KEY_DISPLAY_SIZE, KEY_DISPLAY_PROGRESS, KEY_DISPLAY_MINI, KEY_DISPLAY_TITLE)) return;
         if (!hasAny(KEY_OSD_TITLE, KEY_OSD_RESOLUTION, KEY_OSD_TIME, KEY_OSD_PROGRESS, KEY_OSD_TRAFFIC, KEY_OSD_MINI)) return;
         putDisplayTime(Prefers.getBoolean(KEY_OSD_TIME));

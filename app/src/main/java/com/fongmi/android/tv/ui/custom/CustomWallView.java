@@ -184,6 +184,7 @@ public class CustomWallView extends FrameLayout implements DefaultLifecycleObser
 
     public static int getDesignResId(int wall) {
         return switch (wall) {
+            case Setting.WALL_TIANYANG_GRAY -> R.drawable.wallpaper_tianyang_gray;
             case Setting.WALL_AURORA_GLASS -> R.drawable.wallpaper_design_10_aurora_glass;
             case Setting.WALL_SUNSET_PRISM -> R.drawable.wallpaper_design_11_sunset_prism;
             case Setting.WALL_MINT_GLACIER -> R.drawable.wallpaper_design_12_mint_glacier;

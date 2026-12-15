@@ -148,9 +148,10 @@ public class Setting {
     public static final int WALL_CYAN_CRYSTAL = 35;
     public static final int WALL_LAVENDER_CRYSTAL = 36;
     public static final int WALL_GREEN = 1;
+    public static final int WALL_TIANYANG_GRAY = 37;
 
     private static final int[] DEFAULT_WALLS = {
-            WALL_DREAM_PURPLE, WALL_LAVENDER_CRYSTAL, WALL_PASTEL_PRISM, WALL_ROSE_VEIL, WALL_VIOLET_SMOKE,
+            WALL_TIANYANG_GRAY, WALL_DREAM_PURPLE, WALL_LAVENDER_CRYSTAL, WALL_PASTEL_PRISM, WALL_ROSE_VEIL, WALL_VIOLET_SMOKE,
             WALL_NEON_BERRY, WALL_MIDNIGHT_MOON, WALL_NEON_CYBER, WALL_DEEP_SPACE_GLASS, WALL_GRAPHITE_SMOKE,
             WALL_DAYLIGHT_MINIMAL, WALL_SKY_MINT, WALL_POLAR_LIGHT_GLASS, WALL_GLASS_GRADIENT, WALL_CRYSTAL_SKY,
             WALL_BLUE_SILK, WALL_CYAN_CRYSTAL, WALL_MINT_GLACIER, WALL_AURORA_GLASS, WALL_DEEP_SEA,
@@ -215,8 +216,13 @@ public class Setting {
     }
 
     public static int getWall() {
-        int wall = Prefers.getInt("wall", WALL_DREAM_PURPLE);
-        return wall == WALL_GREEN || isLegacyColorWall(wall) ? WALL_DREAM_PURPLE : wall;
+        if (!Prefers.getPrefers().contains("wall_tianyang_gray_v1")) {
+            Prefers.put("wall_tianyang_gray_v1", true);
+            Prefers.put("wall", WALL_TIANYANG_GRAY);
+            Prefers.put("wall_type", 0);
+        }
+        int wall = Prefers.getInt("wall", WALL_TIANYANG_GRAY);
+        return wall == WALL_GREEN || isLegacyColorWall(wall) ? WALL_TIANYANG_GRAY : wall;
     }
 
     public static void putWall(int wall) {
@@ -236,7 +242,7 @@ public class Setting {
         for (int i = 0; i < DEFAULT_WALLS.length; i++) {
             if (DEFAULT_WALLS[i] == wall) return DEFAULT_WALLS[(i + 1) % DEFAULT_WALLS.length];
         }
-        return WALL_DREAM_PURPLE;
+        return WALL_TIANYANG_GRAY;
     }
 
     public static int[] getDefaultWalls() {
@@ -267,6 +273,7 @@ public class Setting {
     }
 
     public static int getBuiltInWallColor(int wall) {
+        if (wall == WALL_TIANYANG_GRAY) return 0xFF3A3A4A;
         if (wall == WALL_AURORA_GLASS) return 0xFF2B8ECB;
         if (wall == WALL_SUNSET_PRISM) return 0xFFB65B88;
         if (wall == WALL_MINT_GLACIER) return 0xFF55BCA8;
@@ -298,6 +305,7 @@ public class Setting {
     }
 
     public static String getBuiltInWallName(int wall) {
+        if (wall == WALL_TIANYANG_GRAY) return "天扬高级灰";
         if (wall == WALL_AURORA_GLASS) return "蓝紫流光";
         if (wall == WALL_SUNSET_PRISM) return "珊瑚暮色";
         if (wall == WALL_MINT_GLACIER) return "薄荷星云";
@@ -554,7 +562,12 @@ public class Setting {
     }
 
     public static boolean isSiteHealthSort() {
-        return Prefers.getBoolean("site_health_sort", true);
+        if (!Prefers.getPrefers().contains("site_health_sort_default_off_v1")) {
+            Prefers.put("site_health_sort_default_off_v1", true);
+            Prefers.put("site_health_sort", false);
+            Prefers.put("site_health_dialog_sort", false);
+        }
+        return Prefers.getBoolean("site_health_sort", false);
     }
 
     public static void putSiteHealthSort(boolean sort) {
