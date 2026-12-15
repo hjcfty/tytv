@@ -318,10 +318,6 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         returnVodFromEnhance = false;
         setNavigationVisible(true);
         if (item.getItemId() == R.id.setting) return changeFragment(1);
-        if (item.getItemId() == R.id.lab) {
-            LabActivity.start(this);
-            return false;
-        }
         if (item.getItemId() == R.id.vod) return changeFragment(0);
         if (item.getItemId() == R.id.live) return openLive();
         if (item.getItemId() == R.id.music) {
