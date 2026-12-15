@@ -27,10 +27,10 @@ import java.util.List;
  * 落雪主题色（源自 lyswhut/lx-music-mobile v1.9.4，src/theme/themes/createThemes.js）。
  *
  * changes25 老楚定版精简：内置主题只留 2 个——red「天扬红」（亮）与
- * black「暗黑」（暗，id 沿用官方 black 以兼容旧存与跟随系统逻辑），
+ * black「天扬灰」（暗，changes29 由「暗黑」改名，id 沿用官方 black 以兼容旧存与跟随系统逻辑），
  * 其余 14 个官方主题删除。旧存 theme.id 是已删主题时 isValidId 返回
  * false，selectedId()/byId() 一律回退天扬红，不需要迁移步骤。
- * 暗黑 primary 不用官方浅灰、改天扬红点缀：播放页当前行/指示点等
+ * 天扬灰 primary 不用官方浅灰、改天扬红点缀：播放页当前行/指示点等
  * 选中态直接取 primaryColor，暗色下仍是红系，与 accentColor 统一。
  * 派生色按官方 colorUtils.js 的 RGB_Linear_Shade 线性明暗算法 +
  * utils.js 的步进规则复刻：浅色主题 dark 档每步 -0.1、light 档
@@ -134,7 +134,7 @@ public class LxTheme {
             return withAlpha(primaryLightColor(4), 77);
         }
 
-        /** c-main-background：浅色主题纯白，暗黑深灰蓝 #3A3A4A（changes28，
+        /** c-main-background：浅色主题纯白，天扬灰深灰蓝 #3A3A4A（changes28，
          *  老楚定版：纯黑太费眼，换深灰蓝柔和底，全站暗色统一这一档）。 */
         public int mainBackgroundColor() {
             return dark ? rgb(58, 58, 74) : rgb(255, 255, 255);
@@ -169,13 +169,13 @@ public class LxTheme {
         // 一套变量收敛全站：浅灰底/近白卡片/标志红点缀/三级文字灰度/极淡分割线，
         // 暗色整套切换。主题色块只决定明暗，点缀色统一标志红，不再涂满顶栏。
 
-        /** 页面底 --bg。暗黑为深灰蓝 #3A3A4A（changes28，不再纯黑）。 */
+        /** 页面底 --bg。天扬灰为深灰蓝 #3A3A4A（changes28，不再纯黑）。 */
         public int bgColor() { return dark ? rgb(58, 58, 74) : rgb(243, 243, 246); }
 
-        /** 卡片底 --surface。暗黑比页面底亮一档 #454556，卡片与底分得开。 */
+        /** 卡片底 --surface。天扬灰比页面底亮一档 #454556，卡片与底分得开。 */
         public int surfaceColor() { return dark ? rgb(69, 69, 86) : rgb(250, 250, 252); }
 
-        /** 次级卡片/按下态 --surface-2。暗黑再亮一档 #525264。 */
+        /** 次级卡片/按下态 --surface-2。天扬灰再亮一档 #525264。 */
         public int surface2Color() { return dark ? rgb(82, 82, 100) : rgb(238, 238, 239); }
 
         /** 胶囊/输入框填充 --fill。 */
@@ -203,6 +203,20 @@ public class LxTheme {
         /** 毛玻璃底 --glass（无真模糊时的半透明近似）。 */
         public int glassColor() { return dark ? argb(210, 69, 69, 86) : argb(199, 255, 255, 255); }
 
+        /**
+         * 普通按钮底色（changes29 老楚定版）：天扬灰下大红按钮铺满太刺眼，
+         * 改深灰底（surface2 一档）+ 白字，天扬红只留给选中态/点缀
+         * （分段器选中段、开关开档、底栏选中、进度/收藏等 accent 不动）；
+         * 天扬红（亮）主题保持红底白字，品牌色不丢。
+         */
+        public int buttonBackgroundColor() { return dark ? rgb(82, 82, 100) : accentColor(); }
+
+        /** 普通按钮按下态：天扬灰再亮一档，亮色用天扬红深一档。 */
+        public int buttonPressedColor() { return dark ? rgb(96, 96, 116) : accentDarkColor(); }
+
+        /** 普通按钮字色：两主题都白字（深灰底/红底都压得住）。 */
+        public int buttonTextColor() { return rgb(255, 255, 255); }
+
         public int onPrimaryColor() {
             double luminance = (0.299 * red(primaryColor)
                     + 0.587 * green(primaryColor) + 0.114 * blue(primaryColor)) / 255.0;
@@ -210,12 +224,12 @@ public class LxTheme {
         }
     }
 
-    /** 2 个内置主题（changes25 精简）：天扬红排第一且为默认，暗黑为唯一暗色。 */
+    /** 2 个内置主题（changes25 精简）：天扬红排第一且为默认，天扬灰为唯一暗色（changes29 改名）。 */
     private static final List<Theme> THEMES = Collections.unmodifiableList(Arrays.asList(
             new Theme("red", "天扬红", false, rgb(236, 65, 65), rgb(33, 33, 33), ""),
-            // 暗黑 primary 用天扬红点缀（非官方浅灰）：暗色下选中态仍红系，
+            // 天扬灰 primary 用天扬红点缀（非官方浅灰）：暗色下选中态仍红系，
             // 与 accentColor 同色；明暗区分靠 dark 标志与整套设计变量。
-            new Theme("black", "暗黑", true, rgb(236, 65, 65), rgb(255, 255, 255), "landingMoon.png")
+            new Theme("black", "天扬灰", true, rgb(236, 65, 65), rgb(255, 255, 255), "landingMoon.png")
     ));
 
     /** 全部内置主题（不可变列表），供选主题 UI 直接遍历。 */
@@ -438,7 +452,7 @@ public class LxTheme {
         bg.setColor(bgColor);
         bg.setCornerRadius(radiusPx);
         decor.setBackground(bg);
-        // changes28 根治暗黑弹窗一片黑看不清：AlertDialog 自带标题/正文/
+        // changes28 根治天扬灰弹窗一片黑看不清：AlertDialog 自带标题/正文/
         // 列表项/输入框文字走的是壳子亮色主题默认深色字，旧版只换了卡片
         // 底色没换字色，深底压深字。现遍历 decor 把「与底色同明暗」的
         // 默认字色换成主题 label 色（已按主题设过的红/灰字不动），

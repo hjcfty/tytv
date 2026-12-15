@@ -168,6 +168,8 @@ public class LxActivity extends AppCompatActivity {
     private int cachedMainBg = Color.WHITE;
     private int cachedOnPrimary = Color.WHITE;
     private boolean themeColorsCached = false;
+    /** 当前主题对象缓存（applyThemeColors 一次算齐，按钮工厂取色不逐次读 settings）。 */
+    private LxTheme.Theme cachedTheme;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private boolean updatingSettings = false;
     private boolean showAlbumName = false;
@@ -385,7 +387,6 @@ public class LxActivity extends AppCompatActivity {
     private TextView downloadCount;
     private ViewGroup themeGrid;
     private LinearLayout apiSourceList;
-    private TextView sleepStatus;
     private EditText davUrlInput;
     private EditText davUserInput;
     private EditText davPassInput;
@@ -398,14 +399,6 @@ public class LxActivity extends AppCompatActivity {
     private Button downloadAuthBtn;
     private TextView versionText;
     private final List<Runnable> settingRefreshers = new ArrayList<>();
-    private final Runnable sleepTick = new Runnable() {
-        @Override
-        public void run() {
-            if (!alive()) return;
-            refreshSleepStatus();
-        }
-    };
-
     private ProgressBar progress;
     /** 已预加载封面 key（url|圆角|尺寸档），防滚动中重复 preload；过大时清空重记。 */
     private final Set<String> coverPreloaded =
@@ -459,7 +452,6 @@ public class LxActivity extends AppCompatActivity {
         LxPlayer.get(this).setSleepTimerListener(() -> ui(() -> {
             store.putSetting("player.timeoutExit", "");
             toast("定时关闭已到时，已暂停播放");
-            refreshSleepStatus();
         }));
         int tab = savedInstanceState == null ? 1 : savedInstanceState.getInt("tab", 1);
         currentTab = tab >= 1 && tab < 5 ? tab : 1; // 旧版存的 0（搜索页签）回默认天扬爱听
@@ -676,7 +668,6 @@ public class LxActivity extends AppCompatActivity {
         }
         if (currentTab == 4) refreshMyPage();
         else if (currentTab == 3) refreshMyListsPage();
-        else refreshSleepStatus();
     }
 
     @Override
@@ -700,7 +691,6 @@ public class LxActivity extends AppCompatActivity {
             LxPlayer.get(this).removeListener(miniPlayerListener);
         } catch (Exception ignored) {
         }
-        mainHandler.removeCallbacks(sleepTick);
         if (tipRunnable != null) mainHandler.removeCallbacks(tipRunnable);
         songPicExecutor.shutdown();
         boardPicExecutor.shutdown();
@@ -751,6 +741,7 @@ public class LxActivity extends AppCompatActivity {
     private void applyThemeColors() {
         if (theme == null) return;
         LxTheme.Theme current = theme.current();
+        cachedTheme = current;
         // 设计系统收敛（照网页播放器）：标志红只做点缀，底/卡/文字/分割线一套变量，
         // 暗色整套切换；主题色块只决定明暗，不再把主题色涂满顶栏与占位。
         PRIMARY = current.accentColor();
@@ -3395,7 +3386,7 @@ public class LxActivity extends AppCompatActivity {
         // changes28 删四项没用设置（老楚定版）：显示返回桌面/退出应用按钮
         // （顶栏两钮整套删）、使用系统文件选择器（恒走系统选择器）、
         // 总是保留状态栏高度。旧存键保留在 settings.json 里不再读取。
-        // 主题颜色（changes25 精简：只剩天扬红/暗黑两个色块 + 跟随系统开关）
+        // 主题颜色（changes25 精简：只剩天扬红/天扬灰两个色块 + 跟随系统开关，changes29 暗黑改名天扬灰）
         page.addView(settingLabel("主题颜色"));
         themeGrid = new LxSettingsUi.FlowLayout(this, dp(10), dp(8));
         themeGrid.setPadding(0, dp(6), 0, dp(2));
@@ -3437,42 +3428,9 @@ public class LxActivity extends AppCompatActivity {
                         {"flac", "FLAC"}, {"flac24bit", "FLAC 24bit"}},
                 () -> quality(store),
                 value -> setQuality(store, value)));
-        // 定时关闭（多加功能，放播放设置末尾；键 player.timeoutExit 语义：分钟，空=关）
-        page.addView(settingLabel("定时关闭"));
-        sleepStatus = new TextView(this);
-        sleepStatus.setTextSize(sp(13));
-        sleepStatus.setTextColor(TEXT_SUB);
-        page.addView(sleepStatus);
-        LinearLayout sleepRow = new LinearLayout(this);
-        sleepRow.setOrientation(LinearLayout.HORIZONTAL);
-        sleepRow.setPadding(0, dp(8), 0, dp(4));
-        int[] sleepMinutes = {15, 30, 60, 90};
-        for (int minutes : sleepMinutes) {
-            TextView chip = pillChipView(minutes + "分钟", String.valueOf(minutes));
-            chip.setBackground(rounded(CHIP_BG, dp(4)));
-            chip.setTextColor(TEXT_MAIN);
-            chip.setOnClickListener(v -> startSleepTimer(minutes));
-            sleepRow.addView(chip, chipLp());
-        }
-        TextView customChip = pillChipView("自定义", "custom");
-        customChip.setBackground(rounded(CHIP_BG, dp(4)));
-        customChip.setTextColor(TEXT_MAIN);
-        customChip.setOnClickListener(v -> showCustomSleepDialog());
-        sleepRow.addView(customChip, chipLp());
-        TextView cancelChip = pillChipView("取消", "cancel");
-        cancelChip.setBackground(rounded(CHIP_BG, dp(4)));
-        cancelChip.setTextColor(TEXT_MAIN);
-        cancelChip.setOnClickListener(v -> {
-            LxPlayer.get(this).cancelSleepTimer();
-            store.putSetting("player.timeoutExit", "");
-            toast("已取消定时关闭");
-            refreshSleepStatus();
-        });
-        sleepRow.addView(cancelChip, chipLp());
-        HorizontalScrollView sleepScroll = new HorizontalScrollView(this);
-        sleepScroll.setHorizontalScrollBarEnabled(false);
-        sleepScroll.addView(sleepRow);
-        page.addView(sleepScroll);
+        // changes29：设置里定时关闭整段删除（只去皮）——播放页功能行已有
+        // 定时入口，内核 LxPlayer.setSleepTimer/cancelSleepTimer 与
+        // player.timeoutExit 持久化原样保留，不动。
         page.addView(divider());
 
         // ---- 3. 桌面歌词 ----
@@ -3759,13 +3717,31 @@ public class LxActivity extends AppCompatActivity {
         return button;
     }
 
+    /**
+     * 设置按钮排版统一（changes29）：不再流式左挤、宽度随字长参差。
+     * 单个按钮整行等宽；两个双列均分；三个/四个按双列折行
+     * （末行单个整行），列距 10dp、行距 10dp，左右边与卡片内边距对齐。
+     * 隐藏的按钮（清除选择/授权所有文件访问按状态显隐）GONE 后
+     * 同行另一钮权重自动撑满，不留半截空位。
+     */
     private LinearLayout buttonRow(Button... buttons) {
-        LxSettingsUi.FlowLayout row = new LxSettingsUi.FlowLayout(this, dp(8), dp(6));
-        row.setPadding(0, dp(8), 0, dp(4));
-        for (Button button : buttons) row.addView(button);
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.addView(row);
+        wrap.setPadding(0, dp(8), 0, dp(4));
+        for (int i = 0; i < buttons.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (int j = i; j < Math.min(i + 2, buttons.length); j++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        0, dp(44), 1);
+                if (j > i) lp.leftMargin = dp(10);
+                if (i > 0) lp.topMargin = dp(10);
+                row.addView(buttons[j], lp);
+            }
+            wrap.addView(row, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         return wrap;
     }
 
@@ -4046,7 +4022,7 @@ public class LxActivity extends AppCompatActivity {
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             View swatch = new View(this);
-            // 暗黑 primary 也是天扬红，按 dark 区分画色块：暗黑深灰蓝底、天扬红红色
+            // 天扬灰 primary 也是天扬红，按 dark 区分画色块：天扬灰深灰蓝底、天扬红红色
             GradientDrawable bg = rounded(item.dark
                     ? Color.rgb(58, 58, 74) : item.primaryColor, dp(8));
             if (item.id.equals(selectedId)) bg.setStroke(dp(2), primaryDark());
@@ -4287,7 +4263,7 @@ public class LxActivity extends AppCompatActivity {
         dialog.show();
     }
 
-    // ---------- 桌面歌词开关 / 定时关闭 / 缓存大小 ----------
+    // ---------- 桌面歌词开关 / 缓存大小 ----------
 
     private void setDesktopLyricEnabled(boolean checked) {
         if (!checked) {
@@ -4322,13 +4298,6 @@ public class LxActivity extends AppCompatActivity {
                 .setNegativeButton("取消", (dialog, which) -> refreshSettingControls())
                 .setOnCancelListener(dialog -> refreshSettingControls())
                 .show();
-    }
-
-    private void startSleepTimer(int minutes) {
-        LxPlayer.get(this).setSleepTimer(minutes);
-        store.putSetting("player.timeoutExit", String.valueOf(minutes));
-        toast(minutes + " 分钟后暂停播放");
-        refreshSleepStatus();
     }
 
     // ---------- 字号（changes25：字体大小设置已删，恒标准倍率） ----------
@@ -4701,49 +4670,6 @@ public class LxActivity extends AppCompatActivity {
         }
     }
 
-    private void refreshSleepStatus() {
-        if (sleepStatus == null) return;
-        mainHandler.removeCallbacks(sleepTick);
-        LxPlayer player = LxPlayer.get(this);
-        if (player.isSleepTimerActive()) {
-            long remainingSec = (player.getSleepTimerRemainingMs() + 999) / 1000;
-            String remaining = remainingSec >= 3600
-                    ? String.format(Locale.getDefault(), "%d:%02d:%02d",
-                            remainingSec / 3600, remainingSec % 3600 / 60, remainingSec % 60)
-                    : formatDuration((int) remainingSec);
-            sleepStatus.setText("已开启：" + remaining + " 后暂停播放");
-            if (alive()) mainHandler.postDelayed(sleepTick, 1000);
-        } else {
-            sleepStatus.setText("未开启");
-        }
-    }
-
-    private void showCustomSleepDialog() {
-        EditText input = new EditText(this);
-        input.setHint("分钟数，如 45");
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setSingleLine(true);
-        new RoundedDialogBuilder()
-                .setTitle("自定义定时关闭")
-                .setView(input)
-                .setPositiveButton("开启", (dialog, which) -> {
-                    int minutes;
-                    try {
-                        minutes = Integer.parseInt(input.getText().toString().trim());
-                    } catch (Exception e) {
-                        minutes = 0;
-                    }
-                    if (minutes <= 0 || minutes > 24 * 60) {
-                        toast("请输入 1~1440 分钟");
-                        return;
-                    }
-                    startSleepTimer(minutes);
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-
     private void refreshMyPage() {
         // 全局状态先刷新：同步/导入改了设置时，即使「我的」页还没懒建，
         // 已建的搜索页列表样式、平台下拉文案也要跟上；
@@ -4755,7 +4681,6 @@ public class LxActivity extends AppCompatActivity {
         refreshMyListsPage();
         if (myPageRoot == null) return;
         refreshMyCounts();
-        refreshSleepStatus();
         refreshSettingControls();
         rebuildThemeGrid();
         rebuildApiSourceList();
@@ -6527,14 +6452,34 @@ public class LxActivity extends AppCompatActivity {
         return lp != null && lp.height == 1 && view.getClass() == View.class;
     }
 
+    /**
+     * 全站普通按钮唯一工厂（搜索钮与设置各钮共用）：天扬红主题红底白字；
+     * 天扬灰（深色）深灰底白字（changes29，红只留选中态/点缀，不铺满），
+     * 按下态亮/深一档，深色下加极淡描边与卡片底分开。
+     */
     private Button primaryButton(String text) {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(sp(14));
-        button.setTextColor(onPrimary());
-        button.setBackground(rounded(primary(), dp(10)));
+        LxTheme.Theme current = cachedTheme != null ? cachedTheme
+                : (theme == null ? null : theme.current());
+        boolean dark = current != null && current.dark;
+        button.setTextColor(current == null ? onPrimary() : current.buttonTextColor());
+        GradientDrawable normal = rounded(
+                current == null ? primary() : current.buttonBackgroundColor(), dp(10));
+        GradientDrawable pressed = rounded(
+                current == null ? primaryDark() : current.buttonPressedColor(), dp(10));
+        if (dark) {
+            normal.setStroke(1, DIVIDER);
+            pressed.setStroke(1, DIVIDER);
+        }
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        states.addState(new int[]{}, normal);
+        button.setBackground(states);
         button.setAllCaps(false);
         button.setSingleLine(true);
+        button.setEllipsize(TextUtils.TruncateAt.END);
         button.setIncludeFontPadding(false);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
@@ -7061,7 +7006,7 @@ public class LxActivity extends AppCompatActivity {
         @Override
         public AlertDialog create() {
             AlertDialog dialog = super.create();
-            // changes28：字色一并传主题色，暗黑弹窗不再深底压深字一片黑
+            // changes28：字色一并传主题色，天扬灰弹窗不再深底压深字一片黑
             LxTheme.styleRoundedDialog(dialog, cardBg(), dp(16),
                     TEXT_MAIN, TEXT_SUB, primary());
             if (dialog.getWindow() != null) {

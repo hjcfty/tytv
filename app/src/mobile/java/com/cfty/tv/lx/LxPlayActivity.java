@@ -1956,10 +1956,11 @@ public class LxPlayActivity extends AppCompatActivity {
             TextView locate = new TextView(this);
             locate.setText("定位当前");
             locate.setTextSize(13);
-            locate.setTextColor(theme.onPrimaryColor());
+            // changes29：普通按钮跟全站配色——天扬灰深灰底白字，红只做点缀
+            locate.setTextColor(theme.buttonTextColor());
             locate.setGravity(Gravity.CENTER);
             locate.setPadding(dp(14), dp(6), dp(14), dp(6));
-            locate.setBackground(rounded(theme.primaryColor, dp(14)));
+            locate.setBackground(rounded(theme.buttonBackgroundColor(), dp(14)));
             locate.setContentDescription("定位到当前播放");
             locate.setOnClickListener(v -> locateQueueCurrent(true));
             head.addView(locate);
