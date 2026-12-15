@@ -554,8 +554,8 @@ public class LxPlayActivity extends AppCompatActivity {
         refreshModeIcon();
         refreshFuncRow();
         if (dotCover != null && dotLyric != null) {
-            dotCover.setBackground(rounded(lyricPage ? dividerColor() : theme.primaryColor, dp(3)));
-            dotLyric.setBackground(rounded(lyricPage ? theme.primaryColor : dividerColor(), dp(3)));
+            dotCover.setBackground(rounded(lyricPage ? dividerColor() : theme.controlColor(), dp(3)));
+            dotLyric.setBackground(rounded(lyricPage ? theme.controlColor() : dividerColor(), dp(3)));
         }
         if (lyricAdapter != null) lyricAdapter.notifyDataSetChanged();
         refreshQueueSheet();
@@ -966,7 +966,7 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private View dotView(boolean active) {
         View dot = new View(this);
-        dot.setBackground(rounded(active ? theme.primaryColor : dividerColor(), dp(3)));
+        dot.setBackground(rounded(active ? theme.controlColor() : dividerColor(), dp(3)));
         dot.setLayoutParams(new LinearLayout.LayoutParams(dp(6), dp(6)));
         return dot;
     }
@@ -976,8 +976,8 @@ public class LxPlayActivity extends AppCompatActivity {
         lyricPage = showLyric;
         coverPage.setVisibility(showLyric ? View.GONE : View.VISIBLE);
         lyricList.setVisibility(showLyric ? View.VISIBLE : View.GONE);
-        if (dotCover != null) dotCover.setBackground(rounded(showLyric ? dividerColor() : theme.primaryColor, dp(3)));
-        if (dotLyric != null) dotLyric.setBackground(rounded(showLyric ? theme.primaryColor : dividerColor(), dp(3)));
+        if (dotCover != null) dotCover.setBackground(rounded(showLyric ? dividerColor() : theme.controlColor(), dp(3)));
+        if (dotLyric != null) dotLyric.setBackground(rounded(showLyric ? theme.controlColor() : dividerColor(), dp(3)));
         // 官方：歌词页 screenkeepAwake，封面页解除
         if (showLyric) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -995,21 +995,26 @@ public class LxPlayActivity extends AppCompatActivity {
      * 进度按 level 比例画实红，底轨淡红。
      */
     private Drawable buildSeekTrack() {
-        // 未播段：浅底淡红、深黑底淡白（淡红压黑底几乎看不见轨道）
+        // 未播段：浅底淡红、天扬灰淡白；已播段同理（changes31 灰主题
+        // 滑杆全白，红只留播放大键与当前歌词；亮色保持红进度）
         return new SeekTrackDrawable(dp(2), dp(12),
-                pageDark ? 0x38FFFFFF : 0x2AEE2A44);
+                pageDark ? 0x38FFFFFF : 0x2AEE2A44,
+                pageDark ? Color.rgb(245, 245, 247) : ACCENT);
     }
 
     static class SeekTrackDrawable extends Drawable {
         private final int trackHeightPx;
         private final int intrinsicHeightPx;
         private final int inactiveColor;
+        private final int activeColor;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        SeekTrackDrawable(int trackHeightPx, int intrinsicHeightPx, int inactiveColor) {
+        SeekTrackDrawable(int trackHeightPx, int intrinsicHeightPx,
+                          int inactiveColor, int activeColor) {
             this.trackHeightPx = Math.max(1, trackHeightPx);
             this.intrinsicHeightPx = Math.max(trackHeightPx, intrinsicHeightPx);
             this.inactiveColor = inactiveColor;
+            this.activeColor = activeColor;
         }
 
         @Override
@@ -1024,7 +1029,7 @@ public class LxPlayActivity extends AppCompatActivity {
                     half, half, paint);
             float progressRight = bounds.left + bounds.width() * (getLevel() / 10000f);
             if (progressRight > bounds.left) {
-                paint.setColor(ACCENT);
+                paint.setColor(activeColor);
                 canvas.drawRoundRect(new RectF(bounds.left, cy - half,
                         Math.max(bounds.left + trackHeightPx, progressRight), cy + half),
                         half, half, paint);
@@ -1058,7 +1063,7 @@ public class LxPlayActivity extends AppCompatActivity {
         }
     }
 
-    /** 进度红点：红心+细白边+外圈柔和投影感描边，圆润不毛糙。 */
+    /** 进度点：亮色红心、天扬灰白心（changes31），细白边+柔和投影描边。 */
     private Drawable buildSeekThumb() {
         GradientDrawable outer = new GradientDrawable();
         outer.setShape(GradientDrawable.OVAL);
@@ -1070,7 +1075,7 @@ public class LxPlayActivity extends AppCompatActivity {
         ring.setSize(dp(10), dp(10));
         GradientDrawable core = new GradientDrawable();
         core.setShape(GradientDrawable.OVAL);
-        core.setColor(ACCENT);
+        core.setColor(pageDark ? Color.rgb(245, 245, 247) : ACCENT);
         core.setSize(dp(8), dp(8));
         LayerDrawable layer = new LayerDrawable(new Drawable[]{outer, ring, core});
         layer.setLayerInset(0, 0, 0, 0, 0);
@@ -1315,7 +1320,7 @@ public class LxPlayActivity extends AppCompatActivity {
         bg.setShape(GradientDrawable.OVAL);
         if (pageDark) {
             // 深灰圆（比纯黑底亮一档）+ 细亮描边，深底上边界清楚不糊
-            bg.setColor(Color.rgb(40, 40, 46));
+            bg.setColor(Color.rgb(46, 46, 60)); // 深灰圆（changes31 与灰蓝底同系）
             bg.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
         } else {
             bg.setColor(0xF2FFFFFF);
@@ -1410,11 +1415,11 @@ public class LxPlayActivity extends AppCompatActivity {
         }
         if (favoriteIcon != null) {
             favoriteIcon.setIcon(favoriteState ? "heart-fill" : "heart");
-            favoriteIcon.setIconColor(favoriteState ? ACCENT : fgMain());
+            favoriteIcon.setIconColor(favoriteState ? theme.controlColor() : fgMain());
         }
         if (favoriteLabelView != null) {
             setTextIfChanged(favoriteLabelView, favoriteState ? "已收藏" : "收藏");
-            favoriteLabelView.setTextColor(favoriteState ? ACCENT : fgSub());
+            favoriteLabelView.setTextColor(favoriteState ? theme.controlColor() : fgSub());
         }
     }
 
@@ -1450,7 +1455,7 @@ public class LxPlayActivity extends AppCompatActivity {
         Button button = new Button(this);
         button.setText(text);
         button.setTextSize(15);
-        button.setTextColor(LxActivity.PRIMARY_DARK);
+        button.setTextColor(theme.controlDarkColor());
         button.setBackgroundColor(Color.TRANSPARENT);
         button.setAllCaps(false);
         return button;
@@ -1484,7 +1489,7 @@ public class LxPlayActivity extends AppCompatActivity {
             // changes28：字色一并传主题色，暗黑弹窗不再深底压深字一片黑
             int text = theme == null ? Color.rgb(28, 28, 30) : theme.labelColor();
             int sub = theme == null ? Color.rgb(120, 120, 128) : theme.label2Color();
-            int accent = theme == null ? Color.rgb(236, 65, 65) : theme.accentColor();
+            int accent = theme == null ? Color.rgb(236, 65, 65) : theme.controlColor();
             LxTheme.styleRoundedDialog(dialog, bg, dp(16), text, sub, accent);
             if (dialog.getWindow() != null) {
                 dialog.getWindow().getDecorView().post(
@@ -1611,16 +1616,16 @@ public class LxPlayActivity extends AppCompatActivity {
         if (desktopIcon == null) return;
         boolean on = LxDesktopLyric.isEnabledSetting(this) || LxDesktopLyric.isRunning();
         desktopIcon.setIcon(on ? "lyric-on" : "lyric-off");
-        desktopIcon.setIconColor(on ? theme.primaryColor : fgSub());
+        desktopIcon.setIconColor(on ? theme.controlColor() : fgSub());
     }
 
     /** 功能行定时格：定时激活时图标+标签变红，未激活回基础色。 */
     private void refreshTimerIcon() {
         if (timerIcon == null || player == null) return;
         boolean active = player.isSleepTimerActive();
-        timerIcon.setIconColor(active ? ACCENT : fgMain());
+        timerIcon.setIconColor(active ? theme.controlColor() : fgMain());
         if (timerLabelView != null) {
-            timerLabelView.setTextColor(active ? ACCENT : fgSub());
+            timerLabelView.setTextColor(active ? theme.controlColor() : fgSub());
         }
     }
 
@@ -2104,7 +2109,7 @@ public class LxPlayActivity extends AppCompatActivity {
                 lead.addView(holder.index, new FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                 holder.indicator = new IconView(LxPlayActivity.this, "play",
-                        theme.primaryColor, dp(18));
+                        theme.controlColor(), dp(18));
                 FrameLayout.LayoutParams indicatorLp = new FrameLayout.LayoutParams(dp(24), dp(24));
                 indicatorLp.gravity = Gravity.CENTER;
                 lead.addView(holder.indicator, indicatorLp);
@@ -2142,10 +2147,10 @@ public class LxPlayActivity extends AppCompatActivity {
             holder.index.setVisibility(current ? View.INVISIBLE : View.VISIBLE);
             holder.indicator.setVisibility(current ? View.VISIBLE : View.INVISIBLE);
             holder.indicator.setIcon(player != null && player.isPlaying() ? "pause" : "play");
-            holder.indicator.setIconColor(theme.primaryColor);
+            holder.indicator.setIconColor(theme.controlColor());
             holder.name.setText(LxActivity.safe(song.name));
             holder.name.setTypeface(current ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            holder.name.setTextColor(current ? theme.primaryColor : theme.fontColor);
+            holder.name.setTextColor(current ? theme.controlColor() : theme.fontColor);
             StringBuilder sub = new StringBuilder(LxActivity.safe(song.singer));
             String source = sourceName(song.source);
             if (!source.isEmpty()) {
@@ -2154,7 +2159,8 @@ public class LxPlayActivity extends AppCompatActivity {
             }
             holder.sub.setText(sub.toString());
             holder.sub.setTextColor(current
-                    ? theme.primaryDarkColor(2) : theme.secondaryFontColor());
+                    ? (theme.dark ? theme.label2Color() : theme.primaryDarkColor(2))
+                    : theme.secondaryFontColor());
             holder.duration.setText(song.intervalText());
             holder.duration.setTextColor(theme.secondaryFontColor());
             return convertView;
@@ -2676,9 +2682,9 @@ public class LxPlayActivity extends AppCompatActivity {
         SeekBar bar = new SeekBar(this);
         bar.setMax(max - min);
         bar.setProgress(Math.max(0, Math.min(max - min, value - min)));
-        bar.setProgressTintList(ColorStateList.valueOf(LxActivity.PRIMARY));
-        bar.setThumbTintList(ColorStateList.valueOf(LxActivity.PRIMARY));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(theme.primaryColorWithAlpha(64)));
+        bar.setProgressTintList(ColorStateList.valueOf(theme.controlColor()));
+        bar.setThumbTintList(ColorStateList.valueOf(theme.controlColor()));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(theme.controlColorWithAlpha(64)));
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
@@ -3459,11 +3465,11 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private void updateCommentTabs() {
         if (commentNewTab != null) {
-            commentNewTab.setTextColor(commentHot ? LxActivity.TEXT_SUB : LxActivity.PRIMARY_DARK);
+            commentNewTab.setTextColor(commentHot ? LxActivity.TEXT_SUB : theme.controlDarkColor());
             commentNewTab.setTypeface(commentHot ? Typeface.DEFAULT : Typeface.DEFAULT_BOLD);
         }
         if (commentHotTab != null) {
-            commentHotTab.setTextColor(commentHot ? LxActivity.PRIMARY_DARK : LxActivity.TEXT_SUB);
+            commentHotTab.setTextColor(commentHot ? theme.controlDarkColor() : LxActivity.TEXT_SUB);
             commentHotTab.setTypeface(commentHot ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
     }

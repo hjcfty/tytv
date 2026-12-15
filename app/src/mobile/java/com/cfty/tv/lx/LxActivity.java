@@ -754,8 +754,10 @@ public class LxActivity extends AppCompatActivity {
         cachedTheme = current;
         // 设计系统收敛（照网页播放器）：标志红只做点缀，底/卡/文字/分割线一套变量，
         // 暗色整套切换；主题色块只决定明暗，不再把主题色涂满顶栏与占位。
-        PRIMARY = current.accentColor();
-        PRIMARY_DARK = current.accentDarkColor();
+        // changes31：天扬灰控件/点缀全白（滑杆/勾选/迷你栏/底栏选中等），
+        // 红只留播放页大键与当前歌词；天扬红主题 control 即品牌红不变。
+        PRIMARY = current.controlColor();
+        PRIMARY_DARK = current.controlDarkColor();
         TEXT_MAIN = current.labelColor();
         TEXT_SUB = current.label2Color();
         DIVIDER = current.separatorColor();
@@ -3974,6 +3976,11 @@ public class LxActivity extends AppCompatActivity {
         seekBar.setMax((max - min) / step);
         seekBar.setProgressTintList(ColorStateList.valueOf(primary()));
         seekBar.setThumbTintList(ColorStateList.valueOf(primary()));
+        // 未播段同系淡色（天扬灰淡白、亮色淡红），不留系统默认灰蓝轨
+        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(
+                cachedTheme != null ? cachedTheme.controlColorWithAlpha(64)
+                        : Color.argb(64, Color.red(primary()),
+                                Color.green(primary()), Color.blue(primary()))));
         int screenWidth = getResources().getDisplayMetrics().widthPixels;
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 Math.min(dp(300), screenWidth - dp(32)), ViewGroup.LayoutParams.WRAP_CONTENT);

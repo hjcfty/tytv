@@ -130,9 +130,11 @@ public class LxTheme {
             return withAlpha(primaryColor, alpha);
         }
 
-        /** 主色浅色底（官方 c-primary-background = light-400 alpha 0.3），适合选中行/标签底。 */
+        /** 主色浅色底（官方 c-primary-background = light-400 alpha 0.3），适合选中行/标签底。
+         *  天扬灰（changes31）：红只留播放键与当前歌词，选中行底改白 alpha。 */
         public int primaryBackgroundColor() {
-            return withAlpha(primaryLightColor(4), 77);
+            return dark ? withAlpha(rgb(245, 245, 247), 30)
+                    : withAlpha(primaryLightColor(4), 77);
         }
 
         /** c-main-background：浅色主题纯白，天扬灰深灰蓝 #3A3A4A（changes28，
@@ -191,9 +193,26 @@ public class LxTheme {
         /** 三级文字/说明 --label-3。 */
         public int label3Color() { return dark ? argb(140, 235, 235, 245) : argb(140, 60, 60, 67); }
 
-        /** 天扬红 --accent（网易云式正红 #EC4141），只做点缀（播放键/当前行/
-         *  收藏/进度等），与播放页 ACCENT 同色，全站统一一种红。 */
+        /** 天扬红 --accent（网易云式正红 #EC4141），与播放页 ACCENT 同色。
+         *  天扬红主题全站一种红；天扬灰（changes31 老楚定版）红只留
+         *  播放大键与当前歌词两处焦点，其余控件/点缀走 controlColor 白。 */
         public int accentColor() { return rgb(236, 65, 65); }
+
+        /**
+         * 控件/点缀色（changes31）：滑杆线与滑块、勾选框、迷你栏三键与
+         * 进度、底栏选中、平台/标签选中、弹窗按钮、加载圈等统一走这里——
+         * 天扬灰白色 #F5F5F7（与选中态白底同档），天扬红保持品牌红。
+         * LxActivity.PRIMARY/PRIMARY_DARK 静态色即由此派生，一处改全站。
+         */
+        public int controlColor() { return dark ? rgb(245, 245, 247) : accentColor(); }
+
+        /** 控件深一档（链接小字/迷你栏图标/音质徽章）：天扬灰同白，亮色红深档。 */
+        public int controlDarkColor() { return dark ? rgb(245, 245, 247) : accentDarkColor(); }
+
+        /** 控件色带透明度（滑杆未播段等）：天扬灰白 alpha、亮色红 alpha。 */
+        public int controlColorWithAlpha(int alpha) {
+            return withAlpha(controlColor(), alpha);
+        }
 
         /** 天扬红深一档（按下/小字链接）。 */
         public int accentDarkColor() { return rgb(204, 42, 42); }
