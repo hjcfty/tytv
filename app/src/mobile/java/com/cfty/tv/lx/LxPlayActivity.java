@@ -292,9 +292,10 @@ public class LxPlayActivity extends AppCompatActivity {
         theme = lxTheme.current();
         pageDark = computePageDark();
         if (pageDark) {
-            // 暗黑主题首帧就深黑底，不闪一帧浅色再切（取色回来再晕染）
-            bgTopColor = Color.rgb(18, 18, 20);
-            bgBottomColor = Color.rgb(5, 5, 6);
+            // 暗黑主题首帧就深灰蓝底（changes28 与全站 #3A3A4A 一带统一，
+            // 不再纯黑），不闪一帧浅色再切（取色回来再晕染）
+            bgTopColor = Color.rgb(70, 70, 88);
+            bgBottomColor = Color.rgb(50, 50, 64);
         }
         // 沉浸式：内容延伸到状态栏/导航栏下，系统栏透明、图标随背景明暗深浅
         // （浅底深图标/深底浅图标，治白底白导航键看不清）；安全区 padding 见 buildUi。
@@ -349,6 +350,12 @@ public class LxPlayActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        // 退到后台即存一次播放进度（记住进度开时），配合播放器周期
+        // 落盘，关掉再打开自动播放能续上上次位置（changes28）
+        try {
+            if (player != null) player.savePlayProgress();
+        } catch (Exception ignored) {
+        }
         resumed = false;
         handler.removeCallbacks(ticker);
         // 页面不可见时停帧省电（音乐继续播，角度保留）；onResume 平滑加速恢复
@@ -1470,10 +1477,15 @@ public class LxPlayActivity extends AppCompatActivity {
         public AlertDialog create() {
             AlertDialog dialog = super.create();
             int bg = theme == null ? Color.WHITE : theme.surfaceColor();
-            LxTheme.styleRoundedDialog(dialog, bg, dp(16));
+            // changes28：字色一并传主题色，暗黑弹窗不再深底压深字一片黑
+            int text = theme == null ? Color.rgb(28, 28, 30) : theme.labelColor();
+            int sub = theme == null ? Color.rgb(120, 120, 128) : theme.label2Color();
+            int accent = theme == null ? Color.rgb(236, 65, 65) : theme.accentColor();
+            LxTheme.styleRoundedDialog(dialog, bg, dp(16), text, sub, accent);
             if (dialog.getWindow() != null) {
                 dialog.getWindow().getDecorView().post(
-                        () -> LxTheme.styleRoundedDialog(dialog, bg, dp(16)));
+                        () -> LxTheme.styleRoundedDialog(dialog, bg, dp(16),
+                                text, sub, accent));
             }
             return dialog;
         }
@@ -1757,10 +1769,11 @@ public class LxPlayActivity extends AppCompatActivity {
         if (sheetDialog != null) sheetDialog.dismiss();
     }
 
-    /** 弹层底色：暗黑纯黑卡 rgb(12,12,14)，亮色主题主背景。 */
+    /** 弹层底色：暗黑深灰蓝卡 #454556（changes28 与全站 surface 统一，
+     *  不再纯黑），亮色主题主背景。 */
     private int sheetBgColor() {
         return theme != null && theme.dark
-                ? Color.rgb(12, 12, 14) : theme.mainBackgroundColor();
+                ? Color.rgb(69, 69, 86) : theme.mainBackgroundColor();
     }
 
     /** 菜单行：图标 24 + 文字 16 + 右侧值/箭头，高 52（商业 App 底部菜单规格）。 */
@@ -2959,7 +2972,7 @@ public class LxPlayActivity extends AppCompatActivity {
      * 下更浅）。旧 cleanBgColors 用 HSV 高明度 0.95 + 低饱和，
      * 等于混白八九成，背景死白、取色像没了。灰封面借主题色相做基色，
      * 同样混白比例，不发灰。文字恒深色：顶部混白 45% 后仍够浅可读。
-     * 暗黑主题走暗色分支：深黑底+主色顶部微光晕染（见方法内）。
+     * 暗黑主题走暗色分支：深灰蓝基底+主色顶部微染（见方法内）。
      */
     private int[] cleanBgColors(int dominant) {
         float[] hsv = new float[3];
@@ -2983,12 +2996,13 @@ public class LxPlayActivity extends AppCompatActivity {
         }
         int base = Color.HSVToColor(new float[]{hue, sat, value});
         if (pageDark) {
-            // 暗黑搭配（changes26）：整页深黑，封面主色只在顶部微光
-            // 晕染——顶色同色相、饱和收一档、明度压到 0.20，底色
-            // 明度 0.035 近黑微带色相，渐变向下沉入纯黑。白字/红
-            // 当前行在深底上都立得住，黑胶靠细亮描边与底分开。
-            int top = Color.HSVToColor(new float[]{hue, sat * 0.82f, 0.20f});
-            int bottom = Color.HSVToColor(new float[]{hue, sat * 0.45f, 0.035f});
+            // 暗黑搭配（changes28 深灰蓝版）：整页以 #3A3A4A 一带深灰蓝
+            // 为基底（与主页暗黑统一、柔和护眼，不再沉入纯黑），封面
+            // 主色只在顶部微染——基色向深灰蓝混 80%/88%，切歌背景仍
+            // 跟随封面色相平滑过渡。白字/红当前行立得住，黑胶深黑盘
+            // 在灰蓝底上靠细亮描边与底分开。
+            int top = mixColor(base, Color.rgb(70, 70, 88), 0.80f);
+            int bottom = mixColor(base, Color.rgb(50, 50, 64), 0.88f);
             return new int[]{top, bottom};
         }
         int top = mixColor(base, Color.WHITE, 0.45f);

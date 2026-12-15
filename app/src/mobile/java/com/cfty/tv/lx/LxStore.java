@@ -229,6 +229,19 @@ public class LxStore {
         }
     }
 
+    /** 两键一次读改写（记住进度周期落盘用：savedSong+savedPosition 同步更新，
+     *  不出现新歌配旧进度的中间态，也少一半整表读写）。 */
+    public boolean putSettingPair(String key1, String value1, String key2, long value2) {
+        if (key1 == null || key1.isEmpty() || key2 == null || key2.isEmpty()) return false;
+        synchronized (SETTINGS_LOCK) {
+            JsonObject settings = loadSettings();
+            if (value1 == null) settings.remove(key1);
+            else settings.addProperty(key1, value1);
+            settings.addProperty(key2, value2);
+            return saveSettings(settings);
+        }
+    }
+
     public boolean removeSetting(String key) {
         if (key == null || key.isEmpty()) return false;
         synchronized (SETTINGS_LOCK) {

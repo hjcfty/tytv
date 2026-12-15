@@ -379,9 +379,6 @@ public class LxActivity extends AppCompatActivity {
     private final Set<String> downloadSelectedIds = new HashSet<>();
 
     // 我的页（官方设置）
-    private LinearLayout headerBar; // 顶栏行（仅返回桌面/退出应用，两钮都关时整行隐藏）
-    private Button headerBackBtn;
-    private Button headerExitBtn;
     private LinearLayout myPageRoot;
     private LinearLayout myListsBox;
     private TextView favoriteCount;
@@ -685,6 +682,12 @@ public class LxActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         mainHandler.removeCallbacks(miniTick);
+        // 退到后台即存一次播放进度（记住进度开时），配合播放器周期落盘，
+        // 关掉再打开自动播放能续上上次位置（changes28）
+        try {
+            LxPlayer.get(this).savePlayProgress();
+        } catch (Exception ignored) {
+        }
         super.onPause();
     }
 
@@ -788,22 +791,22 @@ public class LxActivity extends AppCompatActivity {
 
     /** 卡片底色：中性近白/深灰，不随主题色染粉；暗色主题按底色亮度切换。 */
     private int cardBg() {
-        return isDarkBg() ? Color.rgb(28, 28, 30) : Color.rgb(250, 250, 252);
+        return isDarkBg() ? Color.rgb(69, 69, 86) : Color.rgb(250, 250, 252);
     }
 
     /** 顶栏/底栏/搜索栏面色：近白不透明（暗色深灰），不用半透明以免底色透出串色。 */
     private int surfaceBarBg() {
-        return isDarkBg() ? Color.rgb(28, 28, 30) : Color.rgb(250, 250, 252);
+        return isDarkBg() ? Color.rgb(69, 69, 86) : Color.rgb(250, 250, 252);
     }
 
     /** 卡片按下态底色（StateListDrawable 用）。 */
     private int cardBgPressed() {
-        return isDarkBg() ? Color.rgb(44, 44, 46) : Color.rgb(238, 238, 239);
+        return isDarkBg() ? Color.rgb(82, 82, 100) : Color.rgb(238, 238, 239);
     }
 
     /** 封面占位底色：中性灰（旧版用 CHIP_BG=主题浅底，红色主题下整片粉块）。 */
     private int coverPlaceholderBg() {
-        return isDarkBg() ? Color.rgb(52, 52, 58) : Color.rgb(238, 238, 240);
+        return isDarkBg() ? Color.rgb(90, 90, 110) : Color.rgb(238, 238, 240);
     }
 
     private boolean isDarkBg() {
@@ -832,7 +835,7 @@ public class LxActivity extends AppCompatActivity {
         GradientDrawable normal = rounded(glass, dp(radiusDp));
         normal.setStroke(1, DIVIDER);
         GradientDrawable pressed = rounded(
-                isDarkBg() ? Color.argb(220, 44, 44, 46)
+                isDarkBg() ? Color.argb(220, 82, 82, 100)
                         : Color.argb(220, 238, 238, 239), dp(radiusDp));
         pressed.setStroke(1, DIVIDER);
         StateListDrawable states = new StateListDrawable();
@@ -849,32 +852,8 @@ public class LxActivity extends AppCompatActivity {
         root.setBackgroundColor(pageBg());
         rootFrame.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (store.getSettingBoolean("common.alwaysKeepStatusbarHeight", false)) {
-            int statusBarId = getResources().getIdentifier(
-                    "status_bar_height", "dimen", "android");
-            int statusBarHeight = statusBarId > 0
-                    ? getResources().getDimensionPixelSize(statusBarId) : dp(24);
-            root.setPadding(0, statusBarHeight, 0, 0);
-        }
-
-        // 顶栏行：不再放「落雪音乐」大标题与「正在播放」（进播放页走迷你栏），
-        // 只保留设置控制的返回桌面/退出应用两钮右对齐；两钮都关时整行 GONE，
-        // 搜索框真正置顶（显隐由 refreshHeaderButtons 同步控制）
-        headerBar = new LinearLayout(this);
-        headerBar.setOrientation(LinearLayout.HORIZONTAL);
-        headerBar.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        headerBar.setBackgroundColor(surfaceBarBg());
-        headerBar.setElevation(dp(1));
-        headerBar.setPadding(dp(6), 0, dp(6), 0);
-        headerBackBtn = headerActionButton("返回桌面");
-        headerBackBtn.setOnClickListener(v -> moveTaskToBack(true));
-        headerBar.addView(headerBackBtn);
-        headerExitBtn = headerActionButton("退出应用");
-        headerExitBtn.setOnClickListener(v -> finishAffinity());
-        headerBar.addView(headerExitBtn);
-        refreshHeaderButtons();
-        root.addView(headerBar, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        // changes28：返回桌面/退出应用两钮与对应设置整套删除（老楚定版没用），
+        // 搜索框真正置顶；总是保留状态栏高度设置一并删除，不再读旧存值。
 
         // 搜索栏（常驻顶部，提交后打开搜索结果页）
         searchRow = buildSearchRow();
@@ -931,25 +910,6 @@ public class LxActivity extends AppCompatActivity {
         }
     }
 
-    /** 顶栏动作钮：42dp 等高、14sp、紧凑内边距，单行不挤压。 */
-    private Button headerActionButton(String text) {
-        Button button = new Button(this);
-        button.setText(text);
-        button.setTextSize(sp(14));
-        button.setTextColor(TEXT_SUB);
-        button.setBackgroundColor(Color.TRANSPARENT);
-        button.setAllCaps(false);
-        button.setSingleLine(true);
-        button.setIncludeFontPadding(false);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinHeight(0);
-        button.setMinimumHeight(0);
-        button.setPadding(dp(8), 0, dp(8), 0);
-        button.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42)));
-        return button;
-    }
 
     // ------------------------------------------------------------------ 迷你播放栏
 
@@ -3080,7 +3040,8 @@ public class LxActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ 我的页（官方设置一比一 + 多加功能）
     // 顶部「我的歌单」入口为多加功能保留；其下按官方顺序 10 分区：
-    // 基本设置/播放设置/桌面歌词/搜索设置/列表设置/数据同步/备份与恢复/其他/软件更新/关于 LX Music。
+    // 基本设置/播放设置/桌面歌词/搜索设置/列表设置/数据同步/备份与恢复/其他/软件更新。
+    // changes28：关于整块已删（老楚定版没作用），软件更新文案改天扬自有。
     // 控件形态照官方：开关=复选框、单选=一组复选框（选中项禁用）、滑杆带数值松手保存、
     // 输入失焦保存、? 说明弹窗。设置键照官方扁平键存 settings.json。
 
@@ -3431,17 +3392,9 @@ public class LxActivity extends AppCompatActivity {
                 "player.startupAutoPlay", false, null));
         page.addView(settingCheck("启动后打开播放详情页", null,
                 "player.startupPushPlayDetailScreen", false, null));
-        page.addView(settingCheck("显示返回桌面按钮", null,
-                "common.showBackBtn", false, checked -> refreshHeaderButtons()));
-        page.addView(settingCheck("显示退出应用按钮", null,
-                "common.showExitBtn", true, checked -> refreshHeaderButtons()));
-        page.addView(settingCheck("使用系统文件选择器",
-                "启用该选项后，导入备份文件、自定义源等操作将不需要申请存储权限，但可能在某些系统上不可用。\n"
-                        + "若启用该选项后无法导入文件，则可关闭该选项，回退到软件内置文件选择器。",
-                "common.useSystemFileSelector", true, null));
-        page.addView(settingCheck("总是保留状态栏高度",
-                "默认情况下，软件会动态判断是否需要为系统状态栏保留间距，但如果在你的设备上出现软件可交互内容与状态栏内容显示重叠的情况，可以启用该选项以始终为系统状态栏保留空间。",
-                "common.alwaysKeepStatusbarHeight", false, checked -> recreate()));
+        // changes28 删四项没用设置（老楚定版）：显示返回桌面/退出应用按钮
+        // （顶栏两钮整套删）、使用系统文件选择器（恒走系统选择器）、
+        // 总是保留状态栏高度。旧存键保留在 settings.json 里不再读取。
         // 主题颜色（changes25 精简：只剩天扬红/暗黑两个色块 + 跟随系统开关）
         page.addView(settingLabel("主题颜色"));
         themeGrid = new LxSettingsUi.FlowLayout(this, dp(10), dp(8));
@@ -3754,7 +3707,7 @@ public class LxActivity extends AppCompatActivity {
         versionText.setTextColor(TEXT_MAIN);
         versionText.setPadding(0, dp(6), 0, dp(2));
         page.addView(versionText);
-        page.addView(smallText("天扬影视内置落雪模块，更新随天扬影视发布。"));
+        page.addView(smallText("天扬影视独立音乐模块，UI 灵感设计方案归天扬所有。"));
         Button updateBtn = primaryButton("检查更新");
         updateBtn.setOnClickListener(v -> openUrl("https://github.com/hjcfty/tytv/releases"));
         Button updateWindowBtn = primaryButton("打开更新窗口 🚀");
@@ -3762,35 +3715,6 @@ public class LxActivity extends AppCompatActivity {
         page.addView(buttonRow(updateBtn, updateWindowBtn));
         page.addView(divider());
 
-        // ---- 10. 关于 LX Music ----
-        page.addView(sectionTitle("关于 LX Music"));
-        page.addView(aboutText("本模块为天扬影视内置的落雪音乐（LX Music）复刻，"
-                + "基于官方开源项目 LX Music，以下为官方关于文案。"));
-        page.addView(aboutLink("本软件完全免费，代码已开源。开源地址：",
-                "https://github.com/lyswhut/lx-music-mobile",
-                "https://github.com/lyswhut/lx-music-mobile#readme"));
-        page.addView(aboutLink("最新版下载地址：",
-                "https://github.com/lyswhut/lx-music-mobile/releases",
-                "https://github.com/lyswhut/lx-music-mobile/releases"));
-        page.addView(aboutLink("软件的常见问题可转至：", "移动版常见问题",
-                "https://lyswhut.github.io/lx-music-doc/mobile/faq"));
-        page.addView(aboutText("本软件没有客服，但我们整理了一些常见的使用问题。"
-                + "仔细、仔细、仔细地阅读常见问题后，仍有问题可到 GitHub 提交 Issue。"));
-        page.addView(aboutLink("", "提交 Issue",
-                "https://github.com/lyswhut/lx-music-mobile/issues?q=is%3Aissue+"));
-        page.addView(aboutText("由于软件开发的初衷仅是为了对新技术的学习与研究，"
-                + "因此软件直至停止维护都将会一直保持纯净。"));
-        page.addView(aboutText("目前本项目的原始发布地址只有 GitHub，"
-                + "其他渠道均为第三方转载发布，可信度请自行鉴别。"));
-        page.addView(aboutText("本项目没有微信公众号之类的所谓「官方账号」，"
-                + "也未在小米、华为、vivo 等应用商店发布同名应用，谨防被骗！"));
-        page.addView(aboutText("若你使用过程中遇到广告或者引流（如需要加群、关注公众号之类才能使用或者升级）的信息，"
-                + "则表明你当前运行的软件是「第三方修改版」。"));
-        page.addView(aboutText("若在升级新版本时提示「签名不一致」，"
-                + "则表明你手机上的旧版本或者将要安装的新版本中有一方是「第三方修改版」。"));
-        page.addView(aboutLink("你已签署本软件的许可协议，协议的在线版本在",
-                "这里", "https://github.com/lyswhut/lx-music-mobile#readme"));
-        page.addView(aboutText("By: 天扬"));
         groupSettingsCards(page);
         return scroll;
     }
@@ -4122,9 +4046,9 @@ public class LxActivity extends AppCompatActivity {
             cell.setOrientation(LinearLayout.VERTICAL);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             View swatch = new View(this);
-            // 暗黑 primary 也是天扬红，按 dark 区分画色块：暗黑深色底、天扬红红色
+            // 暗黑 primary 也是天扬红，按 dark 区分画色块：暗黑深灰蓝底、天扬红红色
             GradientDrawable bg = rounded(item.dark
-                    ? Color.rgb(28, 28, 30) : item.primaryColor, dp(8));
+                    ? Color.rgb(58, 58, 74) : item.primaryColor, dp(8));
             if (item.id.equals(selectedId)) bg.setStroke(dp(2), primaryDark());
             else if (item.dark) bg.setStroke(dp(1), DIVIDER);
             swatch.setBackground(bg);
@@ -4648,7 +4572,7 @@ public class LxActivity extends AppCompatActivity {
         builder.show();
     }
 
-    // ---------- 软件更新 / 关于 ----------
+    // ---------- 软件更新 ----------
 
     private String appVersionName() {
         try {
@@ -4658,30 +4582,6 @@ public class LxActivity extends AppCompatActivity {
         } catch (Exception e) {
             return "1.0";
         }
-    }
-
-    private TextView aboutText(String text) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextSize(sp(14));
-        view.setTextColor(TEXT_MAIN);
-        view.setPadding(0, dp(6), 0, dp(2));
-        view.setLineSpacing(0, 1.25f);
-        return view;
-    }
-
-    private LinearLayout aboutLink(String prefix, String linkText, String url) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        if (prefix != null && !prefix.isEmpty()) row.addView(aboutText(prefix));
-        TextView link = new TextView(this);
-        link.setText(linkText);
-        link.setTextSize(sp(14));
-        link.setTextColor(primary());
-        link.setPadding(0, dp(2), 0, dp(6));
-        link.setOnClickListener(v -> openUrl(url));
-        row.addView(link);
-        return row;
     }
 
     private void openUrl(String url) {
@@ -4843,30 +4743,15 @@ public class LxActivity extends AppCompatActivity {
                 .show();
     }
 
-    private void refreshHeaderButtons() {
-        boolean showBack = store.getSettingBoolean("common.showBackBtn", false);
-        boolean showExit = store.getSettingBoolean("common.showExitBtn", true);
-        if (headerBackBtn != null) {
-            headerBackBtn.setVisibility(showBack ? View.VISIBLE : View.GONE);
-        }
-        if (headerExitBtn != null) {
-            headerExitBtn.setVisibility(showExit ? View.VISIBLE : View.GONE);
-        }
-        // 两钮都关时整行隐藏，搜索框置顶不留空行
-        if (headerBar != null) {
-            headerBar.setVisibility(showBack || showExit ? View.VISIBLE : View.GONE);
-        }
-    }
 
     private void refreshMyPage() {
         // 全局状态先刷新：同步/导入改了设置时，即使「我的」页还没懒建，
-        // 已建的搜索页列表样式、平台下拉文案与顶栏按钮也要跟上；
+        // 已建的搜索页列表样式、平台下拉文案也要跟上；
         // 「我的」页自身的控件等它首次构建时读的即是最新值。
         showAlbumName = store.getSettingBoolean("list.isShowAlbumName", false);
         showInterval = store.getSettingBoolean("list.isShowInterval", true);
         notifySongAdapters();
         refreshSourceChipLabels();
-        refreshHeaderButtons();
         refreshMyListsPage();
         if (myPageRoot == null) return;
         refreshMyCounts();
@@ -4883,11 +4768,9 @@ public class LxActivity extends AppCompatActivity {
     // ------------------------------------------------------------------ 音源导入
 
     private void pickFile(int requestCode) {
-        // common.useSystemFileSelector：开=系统文件选择器（OPEN_DOCUMENT），
-        // 关=回退 ACTION_GET_CONTENT 选择方式。
-        boolean systemSelector = store.getSettingBoolean("common.useSystemFileSelector", true);
-        Intent intent = new Intent(systemSelector
-                ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_GET_CONTENT);
+        // changes28：使用系统文件选择器设置已删，恒走系统选择器
+        // OPEN_DOCUMENT（免存储权限），不再读旧存值。
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         if (requestCode == REQ_SCRIPT_FILE) {
@@ -7178,10 +7061,13 @@ public class LxActivity extends AppCompatActivity {
         @Override
         public AlertDialog create() {
             AlertDialog dialog = super.create();
-            LxTheme.styleRoundedDialog(dialog, cardBg(), dp(16));
+            // changes28：字色一并传主题色，暗黑弹窗不再深底压深字一片黑
+            LxTheme.styleRoundedDialog(dialog, cardBg(), dp(16),
+                    TEXT_MAIN, TEXT_SUB, primary());
             if (dialog.getWindow() != null) {
                 dialog.getWindow().getDecorView().post(
-                        () -> LxTheme.styleRoundedDialog(dialog, cardBg(), dp(16)));
+                        () -> LxTheme.styleRoundedDialog(dialog, cardBg(), dp(16),
+                                TEXT_MAIN, TEXT_SUB, primary()));
             }
             return dialog;
         }

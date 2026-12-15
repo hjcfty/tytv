@@ -10,10 +10,14 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+
+import android.widget.EditText;
+import android.widget.TextView;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -130,9 +134,10 @@ public class LxTheme {
             return withAlpha(primaryLightColor(4), 77);
         }
 
-        /** 官方 c-main-background：浅色主题纯白，深色主题 rgb(19,19,19)。 */
+        /** c-main-background：浅色主题纯白，暗黑深灰蓝 #3A3A4A（changes28，
+         *  老楚定版：纯黑太费眼，换深灰蓝柔和底，全站暗色统一这一档）。 */
         public int mainBackgroundColor() {
-            return dark ? rgb(19, 19, 19) : rgb(255, 255, 255);
+            return dark ? rgb(58, 58, 74) : rgb(255, 255, 255);
         }
 
         /** 官方 c-app-background 近似：浅色主题为 light-600 alpha 0.3 的淡主色，深色主题透明黑。 */
@@ -164,17 +169,17 @@ public class LxTheme {
         // 一套变量收敛全站：浅灰底/近白卡片/标志红点缀/三级文字灰度/极淡分割线，
         // 暗色整套切换。主题色块只决定明暗，点缀色统一标志红，不再涂满顶栏。
 
-        /** 页面底 --bg。 */
-        public int bgColor() { return dark ? rgb(0, 0, 0) : rgb(243, 243, 246); }
+        /** 页面底 --bg。暗黑为深灰蓝 #3A3A4A（changes28，不再纯黑）。 */
+        public int bgColor() { return dark ? rgb(58, 58, 74) : rgb(243, 243, 246); }
 
-        /** 卡片底 --surface。 */
-        public int surfaceColor() { return dark ? rgb(28, 28, 30) : rgb(250, 250, 252); }
+        /** 卡片底 --surface。暗黑比页面底亮一档 #454556，卡片与底分得开。 */
+        public int surfaceColor() { return dark ? rgb(69, 69, 86) : rgb(250, 250, 252); }
 
-        /** 次级卡片/按下态 --surface-2。 */
-        public int surface2Color() { return dark ? rgb(44, 44, 46) : rgb(238, 238, 239); }
+        /** 次级卡片/按下态 --surface-2。暗黑再亮一档 #525264。 */
+        public int surface2Color() { return dark ? rgb(82, 82, 100) : rgb(238, 238, 239); }
 
         /** 胶囊/输入框填充 --fill。 */
-        public int fillColor() { return dark ? argb(82, 120, 120, 128) : argb(31, 120, 120, 128); }
+        public int fillColor() { return dark ? argb(64, 186, 186, 206) : argb(31, 120, 120, 128); }
 
         /** 一级文字 --label。 */
         public int labelColor() { return dark ? rgb(245, 245, 247) : rgb(28, 28, 30); }
@@ -183,7 +188,7 @@ public class LxTheme {
         public int label2Color() { return dark ? argb(173, 235, 235, 245) : argb(184, 60, 60, 67); }
 
         /** 三级文字/说明 --label-3。 */
-        public int label3Color() { return dark ? argb(115, 235, 235, 245) : argb(140, 60, 60, 67); }
+        public int label3Color() { return dark ? argb(140, 235, 235, 245) : argb(140, 60, 60, 67); }
 
         /** 天扬红 --accent（网易云式正红 #EC4141），只做点缀（选中态/分段器/进度），
          *  与播放页 ACCENT 同色，全站统一一种红。 */
@@ -193,10 +198,10 @@ public class LxTheme {
         public int accentDarkColor() { return rgb(204, 42, 42); }
 
         /** 极淡分割线 --separator。 */
-        public int separatorColor() { return dark ? argb(166, 84, 84, 88) : argb(46, 60, 60, 67); }
+        public int separatorColor() { return dark ? argb(110, 150, 150, 170) : argb(46, 60, 60, 67); }
 
         /** 毛玻璃底 --glass（无真模糊时的半透明近似）。 */
-        public int glassColor() { return dark ? argb(199, 28, 28, 30) : argb(199, 255, 255, 255); }
+        public int glassColor() { return dark ? argb(210, 69, 69, 86) : argb(199, 255, 255, 255); }
 
         public int onPrimaryColor() {
             double luminance = (0.299 * red(primaryColor)
@@ -419,7 +424,8 @@ public class LxTheme {
      * 所有 AlertDialog 经各 Activity 的 RoundedDialogBuilder 走这里，
      * 不再逐个弹窗单独设样式。
      */
-    public static void styleRoundedDialog(Dialog dialog, int bgColor, int radiusPx) {
+    public static void styleRoundedDialog(Dialog dialog, int bgColor, int radiusPx,
+                                          int textColor, int subTextColor, int accentColor) {
         if (dialog == null) return;
         Window window = dialog.getWindow();
         if (window == null) return;
@@ -432,6 +438,16 @@ public class LxTheme {
         bg.setColor(bgColor);
         bg.setCornerRadius(radiusPx);
         decor.setBackground(bg);
+        // changes28 根治暗黑弹窗一片黑看不清：AlertDialog 自带标题/正文/
+        // 列表项/输入框文字走的是壳子亮色主题默认深色字，旧版只换了卡片
+        // 底色没换字色，深底压深字。现遍历 decor 把「与底色同明暗」的
+        // 默认字色换成主题 label 色（已按主题设过的红/灰字不动），
+        // 对话框按钮（button1/2/3）统一天扬红，不再是系统蓝。
+        recolorDialogText(decor, bgColor, textColor, subTextColor, accentColor);
+        // setItems 列表项在 show 后布局时才建出来，create 时遍历不到；
+        // 延迟再刷一次，列表项（回收复用）也跟上主题色。
+        decor.postDelayed(() -> recolorDialogText(decor, bgColor, textColor,
+                subTextColor, accentColor), 120);
         decor.setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View view, Outline outline) {
@@ -439,6 +455,40 @@ public class LxTheme {
             }
         });
         decor.setClipToOutline(true);
+    }
+
+    /** 递归给弹窗内文字上主题色（见 styleRoundedDialog 说明）。 */
+    private static void recolorDialogText(View view, int bgColor, int textColor,
+                                          int subTextColor, int accentColor) {
+        if (view == null) return;
+        if (view instanceof TextView) {
+            TextView text = (TextView) view;
+            int id = text.getId();
+            if (id == android.R.id.button1 || id == android.R.id.button2
+                    || id == android.R.id.button3) {
+                text.setTextColor(accentColor);
+            } else if (text instanceof EditText) {
+                // 输入框默认深色字+灰提示，暗底下同样看不清，整行跟主题
+                text.setTextColor(textColor);
+                text.setHintTextColor(subTextColor);
+            } else {
+                int current = text.getCurrentTextColor();
+                boolean bgDark = luminance(bgColor) < 0.5;
+                double lum = luminance(current);
+                // 只救与底色撞明暗的默认字：深底上的深字 / 浅底上的近白字。
+                // 已按主题设的次要灰（中亮度）、天扬红选中字不在此列，不动。
+                if ((bgDark && lum < 0.35) || (!bgDark && lum > 0.85)) {
+                    text.setTextColor(textColor);
+                }
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                recolorDialogText(group.getChildAt(i), bgColor, textColor,
+                        subTextColor, accentColor);
+            }
+        }
     }
 
     /**

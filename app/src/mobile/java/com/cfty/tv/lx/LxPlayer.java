@@ -39,8 +39,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * Listener 回调也在主线程。
  *
  * 设置生效（settings.json 扁平键，全部现读 LxStore，改设置无需重启播放器）：
- * player.isSavePlayTime 记住进度（暂停/切歌/停止时存 player.savedSong+player.savedPosition，
- * 再次播放同一首时 seek 回去）；player.isAutoCleanPlayedList 随机已播集合清理；
+ * player.isSavePlayTime 记住进度（播放中每 5 秒周期落盘 + 暂停/切歌/停止/拖动时存
+ * player.savedSong+player.savedPosition，再次播放同一首时 seek 回去；
+ * changes28 修「自动播放状态下关掉再打开记不住」：旧版只在暂停/切歌/销毁时存，
+ * 正在播时杀进程/划掉后台没有任何落盘点，重开只能从头）；player.isAutoCleanPlayedList 随机已播集合清理；
  * player.isHandleAudioFocus 关则不请求/不响应音频焦点；
  * player.togglePlayMethod 播放模式持久化；player.timeoutExit 定时关闭分钟数持久化；
  * player.startupAutoPlay 配合 restoreLastQueue() 恢复上次队列（player.lastQueue/lastIndex/lastSong）；
@@ -144,6 +146,30 @@ public class LxPlayer {
     /** 定时到时正赶上 prepare 中：先记下，prepared 后不自动开播。 */
     private boolean sleepPausePending;
     private SleepTimerListener sleepTimerListener;
+    /**
+     * 记住进度周期落盘（changes28）：播放中每 5 秒存一次当前进度。
+     * 正在播时被杀进程/划掉后台不会走暂停/销毁回调，没有周期落盘
+     * 重开自动播放就只能从头——这是老楚真机「记不住」的根源。
+     * isSavePlayTime 关时 savePlayProgressInternal 直接返回，空转无写盘。
+     */
+    private final Runnable progressSaver = new Runnable() {
+        @Override
+        public void run() {
+            if (!playing || !prepared) return;
+            savePlayProgressInternal();
+            mainHandler.postDelayed(this, 5000);
+        }
+    };
+
+    /** 起周期落盘（先撤旧的防重复链）；prepared 开播/恢复播放时调。 */
+    private void startProgressSaver() {
+        mainHandler.removeCallbacks(progressSaver);
+        mainHandler.postDelayed(progressSaver, 5000);
+    }
+
+    private void stopProgressSaver() {
+        mainHandler.removeCallbacks(progressSaver);
+    }
     private final Runnable sleepTimerRunnable = () -> {
         sleepDeadlineMs = 0;
         if (player != null && prepared) {
@@ -331,6 +357,7 @@ public class LxPlayer {
     public void stop() {
         runOnMain(() -> {
             savePlayProgressInternal();
+            stopProgressSaver();
             mainHandler.removeCallbacks(sleepTimerRunnable);
             sleepDeadlineMs = 0;
             sleepPausePending = false;
@@ -434,6 +461,8 @@ public class LxPlayer {
             try {
                 player.seekTo(Math.max(0, positionMs));
                 if (completed && positionMs < getDuration()) completed = false;
+                // 拖完进度即落盘（稍等 seek 生效再取位置），杀进程也续得上
+                mainHandler.postDelayed(this::savePlayProgressInternal, 400);
             } catch (Exception e) {
                 Log.w(TAG, "seek failed: " + e.getMessage());
             }
@@ -738,12 +767,14 @@ public class LxPlayer {
                 mp.start();
                 playing = true;
                 applyPlaybackRate();
+                startProgressSaver();
                 notifyPlayState();
             });
             player.setOnCompletionListener(mp -> {
                 if (gen != generation) return;
                 playing = false;
                 completed = true;
+                stopProgressSaver();
                 LxSong finished = currentSong();
                 for (Listener l : listeners) l.onCompletion(finished);
                 step(true, true);
@@ -752,6 +783,7 @@ public class LxPlayer {
                 if (gen != generation) return true;
                 playing = false;
                 prepared = false;
+                stopProgressSaver();
                 notifyError("播放失败（" + what + "/" + extra + "）：" + song.name);
                 notifyPlayState();
                 return true;
@@ -774,6 +806,7 @@ public class LxPlayer {
         }
         playing = false;
         resumeOnFocusGain = false;
+        stopProgressSaver();
         notifyPlayState();
     }
 
@@ -785,6 +818,7 @@ public class LxPlayer {
             player.start();
             playing = true;
             applyPlaybackRate();
+            startProgressSaver();
             LxPlayService.start(context);
         } catch (Exception e) {
             notifyError("播放失败：" + e.getMessage());
@@ -890,8 +924,7 @@ public class LxPlayer {
             int duration = getDuration();
             if (position <= 0) return;
             if (duration > 0 && position >= duration - 1000) return; // 已近播完，不存队尾位置
-            store().putSetting(KEY_SAVED_SONG, id);
-            store().putSetting(KEY_SAVED_POSITION, (long) position);
+            store().putSettingPair(KEY_SAVED_SONG, id, KEY_SAVED_POSITION, (long) position);
         } catch (Exception ignored) {
         }
     }
