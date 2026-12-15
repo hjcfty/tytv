@@ -61,7 +61,6 @@ import androidx.appcompat.app.AppCompatActivity;
 
 import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
-import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
 import com.bumptech.glide.request.target.CustomTarget;
 import com.bumptech.glide.request.transition.Transition;
@@ -88,6 +87,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
@@ -174,6 +174,14 @@ public class LxActivity extends AppCompatActivity {
     private boolean updatingSettings = false;
     private boolean showAlbumName = false;
     private boolean showInterval = true;
+    /** 来源名称形态缓存（changes35）：旧版每行绑定 shortSourceName 都读盘解析
+     *  settings.json，主线程逐行 IO 是歌单/排行/搜索滑动掉帧主因；改启动/刷新时读一次。 */
+    private boolean realSourceName = false;
+    private final Map<String, String> shortSourceCache = new HashMap<>();
+    /** 屏幕密度缓存：dp() 每行多次调用，不再逐次 getResources。 */
+    private float densityCache = 0f;
+    /** 惯性滚动中标记：fling 时封面请求已暂停，预加载也跳过，停稳再补。 */
+    private boolean coverFling = false;
 
     private FrameLayout content;
     private View searchRow;
@@ -403,6 +411,11 @@ public class LxActivity extends AppCompatActivity {
             Collections.synchronizedSet(new HashSet<>());
     /** 封面占位图原型缓存（圆角|底色|深浅 -> 原型，取用时 ConstantState 派生新实例）。 */
     private final Map<String, CoverPlaceholderDrawable> coverPlaceholderCache = new HashMap<>();
+    /** 封面 RequestOptions 按尺寸档缓存（changes35）：不再每行 new options+变换。 */
+    private final Map<Integer, RequestOptions> coverOptionsCache = new HashMap<>();
+    /** ImageView 当前已请求的封面 key（url|尺寸档）：同图重绑直接跳过 Glide，
+     *  防 notifyDataSetChanged/复用回绑时占位闪烁与请求 churn。弱引用不漏 View。 */
+    private final Map<ImageView, String> coverLoadedKey = new WeakHashMap<>();
 
     public static void start(Activity activity) {
         activity.startActivity(new Intent(activity, LxActivity.class));
@@ -429,6 +442,8 @@ public class LxActivity extends AppCompatActivity {
         }
         showAlbumName = store.getSettingBoolean("list.isShowAlbumName", false);
         showInterval = store.getSettingBoolean("list.isShowInterval", true);
+        realSourceName = LxSettingsUi.isRealSourceName(store);
+        densityCache = getResources().getDisplayMetrics().density;
         applyThemeColors();
         // 取链：先短路本地（已下载文件 / source=local 的本地音乐直接播文件，
         // 队列切歌也走这里，免音源脚本取链），否则走音源脚本；
@@ -1238,9 +1253,24 @@ public class LxActivity extends AppCompatActivity {
 
     /** 来源短名（去「音乐」后缀）：小蜗/酷我、本地等，徽标与迷你栏共用。 */
     private String shortSourceName(String code) {
-        String name = LxSettingsUi.sourceName(code, LxSettingsUi.isRealSourceName(store));
+        String cached = shortSourceCache.get(code);
+        if (cached != null) return cached;
+        String name = LxSettingsUi.sourceName(code, realSourceName);
         if (name.endsWith("音乐") && name.length() > 2) name = name.substring(0, name.length() - 2);
+        shortSourceCache.put(code, name);
         return name;
+    }
+
+    /** 文本/可见性只在变化时设置（changes35）：setText 每绑都触发 requestLayout，
+     *  滑动中逐行重复设同值是白耗主线程；复用行多数控件值与上绑相同或可比对跳过。 */
+    private static void setTextIfChanged(TextView view, String text) {
+        CharSequence old = view.getText();
+        if (old == null ? text == null : old.toString().equals(text)) return;
+        view.setText(text);
+    }
+
+    private static void setVisibleIfChanged(View view, int visibility) {
+        if (view.getVisibility() != visibility) view.setVisibility(visibility);
     }
 
     private View buildSearchRow() {
@@ -3404,6 +3434,8 @@ public class LxActivity extends AppCompatActivity {
                 new String[][]{{"real", "原名"}, {"alias", "别名"}},
                 "common.sourceNameType", "alias",
                 value -> {
+                    realSourceName = "real".equals(value);
+                    shortSourceCache.clear();
                     refreshSourceChipLabels();
                     notifySongAdapters();
                 }));
@@ -4733,6 +4765,8 @@ public class LxActivity extends AppCompatActivity {
         // 「我的」页自身的控件等它首次构建时读的即是最新值。
         showAlbumName = store.getSettingBoolean("list.isShowAlbumName", false);
         showInterval = store.getSettingBoolean("list.isShowInterval", true);
+        realSourceName = LxSettingsUi.isRealSourceName(store);
+        shortSourceCache.clear();
         notifySongAdapters();
         refreshSourceChipLabels();
         refreshMyListsPage();
@@ -5358,19 +5392,16 @@ public class LxActivity extends AppCompatActivity {
         public View getView(int position, View convertView, ViewGroup parent) {
             SongHolder holder;
             if (convertView == null) {
-                convertView = buildSongRow();
+                convertView = buildSongRow(this);
                 holder = (SongHolder) convertView.getTag();
             } else {
                 holder = (SongHolder) convertView.getTag();
             }
             LxSong song = data.get(position);
-            holder.qualityBadge.setTextSize(sp(9));
-            holder.sourceBadge.setTextSize(sp(9));
-            holder.more.setTextSize(sp(16));
-            holder.name.setTextSize(sp(15));
-            holder.sub.setTextSize(sp(12));
-            holder.duration.setTextSize(sp(12));
-            holder.sn.setText(String.valueOf(position + 1));
+            holder.song = song;
+            holder.position = position;
+            // 字号建行时已定（changes35 不再每绑 setTextSize 触发重排），序号前三除外
+            setTextIfChanged(holder.sn, String.valueOf(position + 1));
             // 榜单前三：金/银/铜加粗放大，其余中性灰（复用行必须每绑重置）
             if (rankColors && position < 3) {
                 int[] rankColor = {Color.rgb(222, 158, 24), Color.rgb(145, 152, 160),
@@ -5383,39 +5414,44 @@ public class LxActivity extends AppCompatActivity {
                 holder.sn.setTextColor(TEXT_SUB);
                 holder.sn.setTypeface(Typeface.DEFAULT);
             }
-            holder.name.setText(safe(song.name));
+            setTextIfChanged(holder.name, safe(song.name));
             // 徽标：音质 HQ/SQ/24bit（官方 Badge size 9）+ 来源短名
             String quality = qualityBadgeText(song);
-            holder.qualityBadge.setText(quality);
-            holder.qualityBadge.setVisibility(quality.isEmpty() ? View.GONE : View.VISIBLE);
+            setTextIfChanged(holder.qualityBadge, quality);
+            setVisibleIfChanged(holder.qualityBadge, quality.isEmpty() ? View.GONE : View.VISIBLE);
             String sourceName = "local".equals(song.source) ? "" : shortSourceName(safe(song.source));
-            holder.sourceBadge.setText(sourceName);
-            holder.sourceBadge.setVisibility(sourceName.isEmpty() ? View.GONE : View.VISIBLE);
+            setTextIfChanged(holder.sourceBadge, sourceName);
+            setVisibleIfChanged(holder.sourceBadge, sourceName.isEmpty() ? View.GONE : View.VISIBLE);
             StringBuilder sub = new StringBuilder(safe(song.singer));
             if (showAlbumName && song.albumName != null && !song.albumName.isEmpty()) {
                 if (sub.length() > 0) sub.append(" · ");
                 sub.append(song.albumName);
             }
-            holder.sub.setText(sub.toString());
-            holder.duration.setVisibility(showInterval ? View.VISIBLE : View.GONE);
-            holder.duration.setText(showInterval ? formatDuration(song.duration) : "");
+            setTextIfChanged(holder.sub, sub.toString());
+            setVisibleIfChanged(holder.duration, showInterval ? View.VISIBLE : View.GONE);
+            setTextIfChanged(holder.duration, showInterval ? formatDuration(song.duration) : "");
             // 已下载多选：行首勾选态 + 整行淡底，⋮ 也改切换勾选；复用行每绑重置
             boolean multi = this == detailAdapter && downloadMultiSelect
                     && "download".equals(detailKind);
+            // ⋮ 点击建行时绑一次、点击时读 holder 当前 song/position（changes35
+            // 不再每绑 new OnClickListener）；底色只在多选勾选态变化时刷
             if (multi) {
                 boolean checked = downloadSelectedIds.contains(downloadSelectKey(position));
-                holder.check.setVisibility(View.VISIBLE);
-                holder.check.setText(checked ? "☑" : "☐");
+                setVisibleIfChanged(holder.check, View.VISIBLE);
+                setTextIfChanged(holder.check, checked ? "☑" : "☐");
                 holder.check.setTextColor(checked ? primary() : TEXT_SUB);
-                int p = primary();
-                convertView.setBackgroundColor(checked
-                        ? Color.argb(22, Color.red(p), Color.green(p), Color.blue(p))
-                        : Color.TRANSPARENT);
-                holder.more.setOnClickListener(v -> toggleDownloadSelected(position));
+                int bg = checked ? Color.argb(22, Color.red(primary()),
+                        Color.green(primary()), Color.blue(primary())) : Color.TRANSPARENT;
+                if (holder.rowBg != bg) {
+                    holder.rowBg = bg;
+                    convertView.setBackgroundColor(bg);
+                }
             } else {
-                holder.check.setVisibility(View.GONE);
-                convertView.setBackgroundColor(Color.TRANSPARENT);
-                holder.more.setOnClickListener(v -> showSongMenu(song, menuSupplier));
+                setVisibleIfChanged(holder.check, View.GONE);
+                if (holder.rowBg != Color.TRANSPARENT) {
+                    holder.rowBg = Color.TRANSPARENT;
+                    convertView.setBackgroundColor(Color.TRANSPARENT);
+                }
             }
             loadSongCover(holder.cover, song, 6);
             preloadAhead(position);
@@ -5442,6 +5478,10 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private static class SongHolder {
+        LxSong song;
+        int position;
+        int rowBg = Color.TRANSPARENT;
+        SongAdapter adapter;
         TextView check;
         TextView sn;
         ImageView cover;
@@ -5453,7 +5493,7 @@ public class LxActivity extends AppCompatActivity {
         TextView more;
     }
 
-    private View buildSongRow() {
+    private View buildSongRow(SongAdapter adapter) {
         // 歌曲行最小高 60、高度随文字自适应：旧版固定 60dp + includeFontPadding=false，
         // 字号倍率（设置字体大小 × 系统字体）放大后标题/副行总高超出行高，
         // CENTER_VERTICAL 负偏移使文字与上下行重叠错位。改为 WRAP_CONTENT+minHeight，
@@ -5467,6 +5507,7 @@ public class LxActivity extends AppCompatActivity {
         row.setLayoutParams(new AbsListView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         SongHolder holder = new SongHolder();
+        holder.adapter = adapter;
         // 多选勾选指示（仅已下载批量删除模式显示，平时 GONE 不占宽）
         holder.check = new TextView(this);
         holder.check.setText("☐");
@@ -5541,6 +5582,14 @@ public class LxActivity extends AppCompatActivity {
         holder.more.setGravity(Gravity.CENTER);
         holder.more.setIncludeFontPadding(true);
         holder.more.setMinimumHeight(dp(44));
+        holder.more.setOnClickListener(v -> {
+            if (holder.adapter == detailAdapter && downloadMultiSelect
+                    && "download".equals(detailKind)) {
+                toggleDownloadSelected(holder.position);
+            } else if (holder.song != null) {
+                showSongMenu(holder.song, holder.adapter.menuSupplier);
+            }
+        });
         row.addView(holder.more, new LinearLayout.LayoutParams(
                 dp(36), ViewGroup.LayoutParams.WRAP_CONTENT));
         row.setTag(holder);
@@ -5647,37 +5696,30 @@ public class LxActivity extends AppCompatActivity {
         }
 
         private void bindPlaylistCard(PlaylistHolder holder, LxPlaylist playlist) {
-            holder.name.setText(safe(playlist.name));
+            holder.playlist = playlist;
+            holder.mode = mode;
+            setTextIfChanged(holder.name, safe(playlist.name));
             String sourceName = shortSourceName(safe(playlist.source));
-            holder.sourceLabel.setText(sourceName);
-            holder.sourceLabel.setVisibility(sourceName.isEmpty() ? View.GONE : View.VISIBLE);
+            setTextIfChanged(holder.sourceLabel, sourceName);
+            setVisibleIfChanged(holder.sourceLabel,
+                    sourceName.isEmpty() ? View.GONE : View.VISIBLE);
             String playCount = countText(playlist.playCount);
             String total = countText(playlist.total);
+            // 字号/卡片点击建卡时定（changes35），绑定只刷数据
             if (mode == MODE_GRID) {
-                holder.name.setTextSize(sp(13));
-                holder.sub.setTextSize(sp(11));
-                holder.playBadge.setText(playCount.isEmpty() ? "" : "▶ " + playCount);
-                holder.playBadge.setVisibility(playCount.isEmpty() ? View.GONE : View.VISIBLE);
+                setTextIfChanged(holder.playBadge, playCount.isEmpty() ? "" : "▶ " + playCount);
+                setVisibleIfChanged(holder.playBadge,
+                        playCount.isEmpty() ? View.GONE : View.VISIBLE);
                 String sub = !total.isEmpty() ? "共 " + total + " 首" : safe(playlist.desc);
-                holder.sub.setText(sub);
-                holder.sub.setVisibility(sub.isEmpty() ? View.INVISIBLE : View.VISIBLE);
+                setTextIfChanged(holder.sub, sub);
+                setVisibleIfChanged(holder.sub, sub.isEmpty() ? View.INVISIBLE : View.VISIBLE);
                 loadCover(holder.cover, playlist.img, 8);
-                holder.card.setOnClickListener(v -> openDetail("playlist",
-                        safe(playlist.source).isEmpty() ? playlistSource : playlist.source,
-                        playlist.id, playlist.name));
             } else if (mode == MODE_BOARD) {
-                holder.name.setTextSize(sp(15));
-                holder.sub.setTextSize(sp(12));
                 String sub = playlist.desc != null && !playlist.desc.isEmpty()
                         ? playlist.desc : "点击查看完整榜单";
-                holder.sub.setText(sub);
+                setTextIfChanged(holder.sub, sub);
                 loadBoardCover(holder.cover, playlist, 8);
-                holder.card.setOnClickListener(v -> openDetail("board",
-                        safe(playlist.source).isEmpty() ? boardSource : playlist.source,
-                        playlist.id, playlist.name));
             } else {
-                holder.name.setTextSize(sp(15));
-                holder.sub.setTextSize(sp(12));
                 StringBuilder sub = new StringBuilder();
                 if (!playCount.isEmpty()) sub.append("播放 ").append(playCount);
                 if (!total.isEmpty()) {
@@ -5688,17 +5730,15 @@ public class LxActivity extends AppCompatActivity {
                     if (sub.length() > 0) sub.append(" · ");
                     sub.append(playlist.desc);
                 }
-                holder.sub.setText(sub.toString());
+                setTextIfChanged(holder.sub, sub.toString());
                 loadCover(holder.cover, playlist.img, 8);
-            }
-            holder.sourceLabel.setTextSize(sp(mode == MODE_GRID ? 8 : 9));
-            if (holder.playBadge != null) {
-                holder.playBadge.setTextSize(sp(mode == MODE_GRID ? 10 : 11));
             }
         }
     }
 
     private static class PlaylistHolder {
+        LxPlaylist playlist;
+        int mode;
         View card;
         ImageView cover;
         TextView sourceLabel;
@@ -5779,9 +5819,17 @@ public class LxActivity extends AppCompatActivity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBackground(12));
         clipRounded(card, 12);
-        card.setElevation(dp(1));
+        // changes35：去 elevation 投影（逐卡阴影每帧重绘是三列滑动掉帧源之一），
+        // 卡片边界靠 cardBackground 极淡描边，观感基本不变
+        card.setElevation(0);
         card.setPadding(dp(8), dp(8), dp(8), dp(10));
         holder.card = card;
+        card.setOnClickListener(v -> {
+            LxPlaylist playlist = holder.playlist;
+            if (playlist != null) openDetail("playlist",
+                    safe(playlist.source).isEmpty() ? playlistSource : playlist.source,
+                    playlist.id, playlist.name);
+        });
 
         SquareFrameLayout coverWrap = new SquareFrameLayout(this);
         holder.cover = new ImageView(this);
@@ -5791,10 +5839,12 @@ public class LxActivity extends AppCompatActivity {
         coverWrap.addView(holder.cover, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         holder.sourceLabel = coverSourceLabel();
+        holder.sourceLabel.setTextSize(sp(8));
         coverWrap.addView(holder.sourceLabel, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.END));
         holder.playBadge = coverPlayBadge();
+        holder.playBadge.setTextSize(sp(10));
         FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.START);
@@ -5849,9 +5899,15 @@ public class LxActivity extends AppCompatActivity {
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(cardBackground(12));
         clipRounded(card, 12);
-        card.setElevation(dp(1));
+        card.setElevation(0); // changes35 同三列卡：去投影降载，描边分界
         card.setPadding(dp(12), dp(10), dp(8), dp(10));
         holder.card = card;
+        card.setOnClickListener(v -> {
+            LxPlaylist playlist = holder.playlist;
+            if (playlist != null) openDetail("board",
+                    safe(playlist.source).isEmpty() ? boardSource : playlist.source,
+                    playlist.id, playlist.name);
+        });
 
         FrameLayout coverWrap = new FrameLayout(this);
         holder.cover = new ImageView(this);
@@ -5992,15 +6048,21 @@ public class LxActivity extends AppCompatActivity {
         return dp(112);
     }
 
-    /** 封面统一 RequestOptions：磁盘全缓存 + 内存缓存 + 分档 override + 圆角裁切。 */
+    /** 封面统一 RequestOptions：磁盘全缓存 + 内存缓存 + 分档 override，按档缓存复用。
+     *  changes35 去 RoundedCorners 位图变换：各封面容器本就有 clipToOutline 圆角裁切，
+     *  变换是重复的逐图 bitmap 拷贝；去掉后解码直达、缓存键更简。radiusDp 仅占位图用。 */
     private RequestOptions coverOptions(int radiusDp, int sizePx) {
-        return new RequestOptions()
-                .diskCacheStrategy(DiskCacheStrategy.ALL)
-                .skipMemoryCache(false)
-                .override(sizePx, sizePx)
-                .centerCrop()
-                .dontAnimate()
-                .transform(new RoundedCorners(dp(radiusDp)));
+        RequestOptions options = coverOptionsCache.get(sizePx);
+        if (options == null) {
+            options = new RequestOptions()
+                    .diskCacheStrategy(DiskCacheStrategy.ALL)
+                    .skipMemoryCache(false)
+                    .override(sizePx, sizePx)
+                    .centerCrop()
+                    .dontAnimate();
+            coverOptionsCache.put(sizePx, options);
+        }
+        return options;
     }
 
     /**
@@ -6009,7 +6071,8 @@ public class LxActivity extends AppCompatActivity {
      * key 去重防滚动中重复 preload；本地文件/空 URL 不预加载。
      */
     void preloadCover(String url, int radiusDp, int bucketDp) {
-        if (!alive() || url == null || url.trim().isEmpty()) return;
+        // 惯性滚动中不发预加载：请求只会排队并在停稳恢复时与可视行抢带宽/解码
+        if (coverFling || !alive() || url == null || url.trim().isEmpty()) return;
         String img = LxApi.normalizeImgUrl(url);
         if (img.isEmpty()) return;
         String key = img + "|" + radiusDp + "|" + bucketDp;
@@ -6037,24 +6100,34 @@ public class LxActivity extends AppCompatActivity {
         // 本地文件封面（本地音乐/下载）不走 URL 归一化（会被判相对路径丢弃成占位）
         String raw = url == null ? "" : url.trim();
         if (raw.startsWith("/") || raw.startsWith("file://")) {
+            String key = raw + "|" + sizePx;
+            if (key.equals(coverLoadedKey.get(imageView))) return;
+            coverLoadedKey.put(imageView, key);
+            Drawable placeholder = coverPlaceholder(radiusDp);
             Glide.with(getApplicationContext())
                     .load(raw.startsWith("/") ? new File(raw) : raw)
-                    .placeholder(coverPlaceholder(radiusDp))
-                    .error(coverPlaceholder(radiusDp))
+                    .placeholder(placeholder)
+                    .error(placeholder)
                     .apply(coverOptions(radiusDp, sizePx))
                     .into(imageView);
             return;
         }
         String img = LxApi.normalizeImgUrl(url);
         if (img.isEmpty()) {
+            if ("".equals(coverLoadedKey.get(imageView))) return;
+            coverLoadedKey.put(imageView, "");
             Glide.with(getApplicationContext()).clear(imageView);
             imageView.setImageDrawable(coverPlaceholder(radiusDp));
             return;
         }
+        String key = img + "|" + sizePx;
+        if (key.equals(coverLoadedKey.get(imageView))) return;
+        coverLoadedKey.put(imageView, key);
+        Drawable placeholder = coverPlaceholder(radiusDp);
         Glide.with(getApplicationContext())
                 .load(img)
-                .placeholder(coverPlaceholder(radiusDp))
-                .error(coverPlaceholder(radiusDp))
+                .placeholder(placeholder)
+                .error(placeholder)
                 .apply(coverOptions(radiusDp, sizePx))
                 .into(imageView);
     }
@@ -6617,8 +6690,10 @@ public class LxActivity extends AppCompatActivity {
             public void onScrollStateChanged(AbsListView view, int scrollState) {
                 // changes23：快速滚动时暂停封面请求防卡顿，停稳后恢复补图
                 if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_FLING) {
+                    coverFling = true;
                     Glide.with(getApplicationContext()).pauseRequests();
                 } else if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                    coverFling = false;
                     Glide.with(getApplicationContext()).resumeRequests();
                     checkAutoLoad(list, threshold, tryLoadMore);
                 }
@@ -6641,8 +6716,10 @@ public class LxActivity extends AppCompatActivity {
             @Override
             public void onScrollStateChanged(AbsListView view, int scrollState) {
                 if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_FLING) {
+                    coverFling = true;
                     Glide.with(getApplicationContext()).pauseRequests();
                 } else if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                    coverFling = false;
                     Glide.with(getApplicationContext()).resumeRequests();
                 }
             }
@@ -7138,10 +7215,14 @@ public class LxActivity extends AppCompatActivity {
 
     static String formatDuration(int seconds) {
         if (seconds <= 0) return "";
-        return String.format("%d:%02d", seconds / 60, seconds % 60);
+        int sec = seconds % 60;
+        // 手拼替代 String.format（每行绑定都调，Formatter 开销大）
+        return (seconds / 60) + (sec < 10 ? ":0" : ":") + sec;
     }
 
     int dp(int value) {
-        return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+        float density = densityCache > 0 ? densityCache
+                : getResources().getDisplayMetrics().density;
+        return (int) (value * density + 0.5f);
     }
 }
