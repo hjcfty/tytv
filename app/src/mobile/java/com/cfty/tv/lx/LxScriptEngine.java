@@ -223,6 +223,34 @@ public class LxScriptEngine {
         return ok;
     }
 
+    /**
+     * 上下调音源顺序（delta -1 上移/+1 下移）：存储顺序即多源轮询尝试顺序，
+     * 排前面的先试、失败自动试下一个（dispatch 本就按启用顺序轮询）。
+     * 到边返回 false 不动。
+     */
+    public boolean moveScript(String name, int delta) {
+        JsonArray arr = store.loadSources();
+        int index = -1;
+        for (int i = 0; i < arr.size(); i++) {
+            JsonElement el = arr.get(i);
+            if (el.isJsonObject() && name != null
+                    && name.equals(str(el.getAsJsonObject(), "name"))) {
+                index = i;
+                break;
+            }
+        }
+        int target = index + delta;
+        if (index < 0 || target < 0 || target >= arr.size()) return false;
+        JsonElement item = arr.get(index);
+        JsonArray next = new JsonArray();
+        for (int i = 0; i < arr.size(); i++) {
+            if (i == index) next.add(arr.get(target));
+            else if (i == target) next.add(item);
+            else next.add(arr.get(i));
+        }
+        return store.saveSources(next);
+    }
+
     public boolean isEnabled(String name) {
         for (JsonElement el : store.loadSources()) {
             if (!el.isJsonObject()) continue;

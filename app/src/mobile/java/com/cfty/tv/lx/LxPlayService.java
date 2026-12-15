@@ -128,6 +128,8 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
             @Override public void onSeekTo(long pos) { player.seekTo((int) pos); }
             @Override public void onStop() { player.stop(); }
         });
+        // 锁屏/系统媒体控件点开直达播放页（与通知栏点击一致，changes32）
+        session.setSessionActivity(contentIntent());
         session.setActive(true);
         player.addListener(this);
         // 必须尽快 startForeground，否则系统杀服务并抛 ForegroundServiceDidNotStartInTimeException。
@@ -286,11 +288,11 @@ public class LxPlayService extends Service implements LxPlayer.Listener {
         return PendingIntent.getService(this, requestCode, intent, flags);
     }
 
-    /** 点通知回落雪界面；LxActivity 不存在（未集成界面层）时回应用启动页。 */
+    /** 点通知/锁屏媒体控件直达播放页（changes32，老楚定版不绕主页）。 */
     private PendingIntent contentIntent() {
         Intent intent;
         try {
-            Class<?> activity = Class.forName("com.cfty.tv.lx.LxActivity");
+            Class<?> activity = Class.forName("com.cfty.tv.lx.LxPlayActivity");
             intent = new Intent(this, activity);
         } catch (ClassNotFoundException e) {
             intent = getPackageManager().getLaunchIntentForPackage(getPackageName());

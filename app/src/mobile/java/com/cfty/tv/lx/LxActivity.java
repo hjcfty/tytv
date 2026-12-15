@@ -397,7 +397,8 @@ public class LxActivity extends AppCompatActivity {
     private Button downloadSafClearBtn;
     private TextView downloadAuthHint;
     private Button downloadAuthBtn;
-    private TextView versionText;
+    /** 桌面歌词悬浮窗关闭/开启时即时刷设置开关（changes32）。 */
+    private final Runnable desktopStateListener = () -> ui(this::refreshSettingControls);
     private final List<Runnable> settingRefreshers = new ArrayList<>();
     private ProgressBar progress;
     /** 已预加载封面 key（url|圆角|尺寸档），防滚动中重复 preload；过大时清空重记。 */
@@ -420,8 +421,16 @@ public class LxActivity extends AppCompatActivity {
         // 恢复队列、自动同步）全部挪到首帧后的 startDeferredInit。
         store = new LxStore(this);
         theme = new LxTheme(this);
+        LxDesktopLyric.addStateListener(desktopStateListener);
         // changes25：字体大小/字体阴影设置已删，字号恒标准倍率、阴影恒关，
         // 旧存值（fontSize/theme.fontShadow/theme.dynamicBg）一律不再读取。
+        // changes32：热门/历史搜索默认开启。旧版存量可能存了关，一次性拨回开，
+        // 之后用户在设置里关掉照常生效（迁移标记只跑一次）。
+        if (!store.getSettingBoolean("search.defaultsOnV32", false)) {
+            store.putSetting("search.isShowHotSearch", true);
+            store.putSetting("search.isShowHistorySearch", true);
+            store.putSetting("search.defaultsOnV32", true);
+        }
         showAlbumName = store.getSettingBoolean("list.isShowAlbumName", false);
         showInterval = store.getSettingBoolean("list.isShowInterval", true);
         applyThemeColors();
@@ -667,7 +676,11 @@ public class LxActivity extends AppCompatActivity {
             }
         }
         if (currentTab == 4) refreshMyPage();
-        else if (currentTab == 3) refreshMyListsPage();
+        else {
+            // 不在设置页也刷一遍已建设置控件：悬浮窗关闭等外部变化回来即对
+            refreshSettingControls();
+            if (currentTab == 3) refreshMyListsPage();
+        }
     }
 
     @Override
@@ -684,6 +697,7 @@ public class LxActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        LxDesktopLyric.removeStateListener(desktopStateListener);
         // 注意：不取消 startDeferredInit 的 postDelayed——引擎初始化与排队取链
         // 必须完成（播放不因快速退出落雪而丢），其界面更新有 ui()/alive() 守卫。
         mainHandler.removeCallbacks(miniTick);
@@ -3043,8 +3057,8 @@ public class LxActivity extends AppCompatActivity {
 
     // ------------------------------------------------------------------ 我的页（官方设置一比一 + 多加功能）
     // 顶部「我的歌单」入口为多加功能保留；其下按官方顺序 10 分区：
-    // 基本设置/播放设置/桌面歌词/搜索设置/列表设置/数据同步/备份与恢复/其他/软件更新。
-    // changes28：关于整块已删（老楚定版没作用），软件更新文案改天扬自有。
+    // 基本设置/播放设置/桌面歌词/搜索设置/列表设置/数据同步/备份与恢复/其他。
+    // changes32：软件更新整块删（更新是壳子的事），顶部品牌标识天扬音乐。
     // 控件形态照官方：开关=复选框、单选=一组复选框（选中项禁用）、滑杆带数值松手保存、
     // 输入失焦保存、? 说明弹窗。设置键照官方扁平键存 settings.json。
 
@@ -3369,6 +3383,19 @@ public class LxActivity extends AppCompatActivity {
         myPageRoot = page;
         scroll.addView(page);
 
+        // ---- 品牌标识（changes32：软件更新整块删，标识移设置顶部） ----
+        TextView brandTitle = new TextView(this);
+        brandTitle.setText("天扬音乐");
+        brandTitle.setTextSize(sp(26));
+        brandTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        brandTitle.setTextColor(primary());
+        brandTitle.setIncludeFontPadding(false);
+        brandTitle.setPadding(0, dp(14), 0, dp(4));
+        page.addView(brandTitle);
+        TextView brandSub = smallText("天扬影视音乐独立模块，UI灵感设计方案归天扬所有");
+        brandSub.setPadding(0, 0, 0, dp(6));
+        page.addView(brandSub);
+
         // ---- 音源导入（changes22 移到设置顶部，第一眼可达） ----
         // 「我的歌单」已移出设置、成底栏独立页（buildMyListsPage）。
         page.addView(sectionTitle("音源导入"));
@@ -3376,8 +3403,10 @@ public class LxActivity extends AppCompatActivity {
         apiSourceList = new LinearLayout(this);
         apiSourceList.setOrientation(LinearLayout.VERTICAL);
         page.addView(apiSourceList);
-        Button apiManageBtn = primaryButton("自定义源管理");
-        apiManageBtn.setOnClickListener(v -> showApiSourceManageDialog());
+        // changes32：删管理中间页，点导入直接弹本地/在线/粘贴；
+        // 勾选多源/上下调序/删除都在上方列表区完成。
+        Button apiManageBtn = primaryButton("导入音源");
+        apiManageBtn.setOnClickListener(v -> showImportSourceDialog());
         page.addView(buttonRow(apiManageBtn));
         rebuildApiSourceList();
         page.addView(settingRadio("歌曲来源名称",
@@ -3448,8 +3477,7 @@ public class LxActivity extends AppCompatActivity {
         // ---- 3. 桌面歌词 ----
         page.addView(sectionTitle("桌面歌词"));
         page.addView(settingCheckCustom("显示歌词", null,
-                () -> store.getSettingBoolean("desktopLyric.enable", false)
-                        || LxDesktopLyric.isRunning(),
+                () -> store.getSettingBoolean("desktopLyric.enable", false),
                 checked -> setDesktopLyricEnabled(checked)));
         page.addView(settingCheck("锁定歌词", null,
                 "desktopLyric.isLock", false,
@@ -3591,7 +3619,7 @@ public class LxActivity extends AppCompatActivity {
         page.addView(settingLabel("全量备份（音源、歌单列表与设置）"));
         page.addView(smallText("全量备份含音源、歌单列表（收藏与歌单）与设置，可导出文件后在其它设备恢复；"
                 + "导入也兼容官方/桌面版只含列表的备份文件（lx_list），会自动识别并导入列表。"
-                + "导出直接写入下载目录（见下方「下载目录」），无权限时改用系统文件选择器。"));
+                + "导出直接写入「天扬影视/备份数据」，无权限时改用系统文件选择器。"));
         Button exportBtn = primaryButton("导出备份");
         exportBtn.setOnClickListener(v -> exportToDownloadDir());
         Button importBtn = primaryButton("导入恢复");
@@ -3599,13 +3627,13 @@ public class LxActivity extends AppCompatActivity {
         page.addView(buttonRow(exportBtn, importBtn));
         page.addView(divider());
 
-        // ---- 7.5 下载目录（多加功能：歌曲与备份导出共用同一目录） ----
+        // ---- 7.5 目录（changes32 定版：天扬影视/音乐 + 天扬影视/备份数据） ----
         page.addView(sectionTitle("下载目录"));
         downloadDirText = smallText("");
         page.addView(downloadDirText);
-        downloadAuthHint = smallText("授权「所有文件访问」后，下载的歌曲与导出的备份可直接存到"
-                + "手机根目录的「天扬影视音乐」文件夹，文件管理器里好找；不授权则存在应用目录，"
-                + "卸载应用时会一起删除。");
+        downloadAuthHint = smallText("授权「所有文件访问」后，歌曲存到手机根目录"
+                + "「天扬影视/音乐」、备份与索引存到「天扬影视/备份数据」，文件管理器里好找；"
+                + "不授权则存在应用目录，卸载应用时会一起删除。");
         page.addView(downloadAuthHint);
         Button selectDirBtn = primaryButton("选择目录");
         selectDirBtn.setOnClickListener(v -> pickDownloadTree());
@@ -3667,22 +3695,6 @@ public class LxActivity extends AppCompatActivity {
         Button showLogBtn = primaryButton("查看日志");
         showLogBtn.setOnClickListener(v -> showLogDialog());
         page.addView(buttonRow(showLogBtn));
-        page.addView(divider());
-
-        // ---- 9. 软件更新 ----
-        page.addView(sectionTitle("软件更新"));
-        versionText = new TextView(this);
-        versionText.setText("当前版本：" + appVersionName());
-        versionText.setTextSize(sp(15));
-        versionText.setTextColor(TEXT_MAIN);
-        versionText.setPadding(0, dp(6), 0, dp(2));
-        page.addView(versionText);
-        page.addView(smallText("天扬影视独立音乐模块，UI 灵感设计方案归天扬所有。"));
-        Button updateBtn = primaryButton("检查更新");
-        updateBtn.setOnClickListener(v -> openUrl("https://github.com/hjcfty/tytv/releases"));
-        Button updateWindowBtn = primaryButton("打开更新窗口 🚀");
-        updateWindowBtn.setOnClickListener(v -> openUrl("https://github.com/hjcfty/tytv/releases"));
-        page.addView(buttonRow(updateBtn, updateWindowBtn));
         page.addView(divider());
 
         groupSettingsCards(page);
@@ -3808,6 +3820,7 @@ public class LxActivity extends AppCompatActivity {
             segment.setBackground(selected ? rounded(selectedBg(), dp(6)) : null);
             segment.setTextColor(selected ? selectedText() : TEXT_SUB);
             segment.setAlpha(selected ? 1f : 0.72f);
+            segment.invalidate();
         }
     }
 
@@ -3831,8 +3844,16 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout seg = segControl(options, segments, value -> {
             boolean checked = "1".equals(value);
             if (checked == getter.get()) return;
-            if (listener != null) listener.onChanged(checked);
-            refreshSettingControls();
+            // changes32 开关不刷新根治：先按点击意图立即上色（不依赖落盘后
+            // 回读），listener 执行后再全量对账；被拒（如同步未配置/桌面
+            // 歌词待授权）时对账会把显示拨回真实值。
+            paintSeg(segments, options, value);
+            try {
+                if (listener != null) listener.onChanged(checked);
+            } finally {
+                refreshSettingControls();
+                segments.get(0).post(this::refreshSettingControls);
+            }
         });
         LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(dp(104),
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -3890,8 +3911,13 @@ public class LxActivity extends AppCompatActivity {
         List<TextView> segments = new ArrayList<>();
         LinearLayout seg = segControl(options, segments, value -> {
             if (value.equals(getter.get())) return;
-            if (listener != null) listener.onSelected(value);
-            refreshSettingControls();
+            paintSeg(segments, options, value); // 同开关：先上色再对账
+            try {
+                if (listener != null) listener.onSelected(value);
+            } finally {
+                refreshSettingControls();
+                segments.get(0).post(this::refreshSettingControls);
+            }
         });
         wrap.addView(seg, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -3988,9 +4014,12 @@ public class LxActivity extends AppCompatActivity {
         Runnable refresher = () -> {
             int value = clampInt(store.getSettingInt(key, def), min, max);
             updatingSettings = true;
-            seekBar.setProgress((value - min) / step);
-            valueText.setText(String.valueOf(value));
-            updatingSettings = false;
+            try {
+                seekBar.setProgress((value - min) / step);
+                valueText.setText(String.valueOf(value));
+            } finally {
+                updatingSettings = false;
+            }
         };
         refresher.run();
         settingRefreshers.add(refresher);
@@ -4067,12 +4096,10 @@ public class LxActivity extends AppCompatActivity {
 
     // ---------- 自定义源 ----------
 
-    /** 当前启用源名：common.apiSource 优先，否则第一个已启用脚本。 */
+    /** 第一个已启用源名（多源轮询的优先源，兼容 common.apiSource 旧读法）。 */
     private String currentApiSource() {
         if (engine == null) return "";
         List<String> names = engine.scriptNames();
-        String saved = store.getSettingString("common.apiSource", "");
-        if (saved != null && names.contains(saved)) return saved;
         for (String name : names) {
             try {
                 if (engine.isEnabled(name)) return name;
@@ -4082,6 +4109,11 @@ public class LxActivity extends AppCompatActivity {
         return "";
     }
 
+    /**
+     * 音源列表区（changes32）：可同时勾选多个音源，播放取链按列表顺序
+     * 轮询（第一个失败自动试下一个，引擎 dispatch 本就如此）；↑↓ 调
+     * 尝试顺序，× 删除，允许显示更新弹窗也在此勾。无管理中间页。
+     */
     private void rebuildApiSourceList() {
         if (apiSourceList == null) return;
         apiSourceList.removeAllViews();
@@ -4094,60 +4126,65 @@ public class LxActivity extends AppCompatActivity {
         apiListPendingEngine = false;
         List<String> names = engine.scriptNames();
         if (names.isEmpty()) {
-            apiSourceList.addView(smallText("暂无自定义源，点「自定义源管理」导入 LX 音源脚本"));
+            apiSourceList.addView(smallText("暂无自定义源，点下方「导入音源」导入 LX 音源脚本"));
             return;
         }
-        String current = currentApiSource();
-        for (String name : names) {
+        apiSourceList.addView(smallText(
+                "可同时勾选多个音源：按顺序轮询取链，第一个失败自动试下一个；↑↓ 调顺序"));
+        for (int i = 0; i < names.size(); i++) {
+            final String name = names.get(i);
+            final int index = i;
+            boolean enabled = false;
+            try {
+                enabled = engine.isEnabled(name);
+            } catch (Exception ignored) {
+            }
             LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(0, dp(5), 0, dp(5));
+            LinearLayout line1 = new LinearLayout(this);
+            line1.setOrientation(LinearLayout.HORIZONTAL);
+            line1.setGravity(Gravity.CENTER_VERTICAL);
             CheckBox checkBox = makeCheckBox();
-            boolean selected = name.equals(current);
-            checkBox.setChecked(selected);
-            checkBox.setEnabled(!selected);
-            row.addView(checkBox);
+            checkBox.setChecked(enabled);
+            checkBox.setOnCheckedChangeListener((b, isChecked) -> toggleApiSource(name, isChecked));
+            line1.addView(checkBox);
             TextView text = new TextView(this);
             text.setText(name);
             text.setTextSize(sp(15));
-            text.setTextColor(selected ? primary() : TEXT_MAIN);
+            text.setTextColor(enabled ? primary() : TEXT_MAIN);
             text.setSingleLine(true);
             text.setEllipsize(TextUtils.TruncateAt.END);
             text.setPadding(dp(4), 0, 0, 0);
-            row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            row.setOnClickListener(v -> selectApiSource(name));
-            checkBox.setOnClickListener(v -> selectApiSource(name));
+            text.setOnClickListener(v -> toggleApiSource(name, !checkBox.isChecked()));
+            line1.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            line1.addView(sourceRowButton("↑", index > 0, v -> moveApiSource(name, -1)));
+            line1.addView(sourceRowButton("↓", index < names.size() - 1,
+                    v -> moveApiSource(name, 1)));
+            TextView delete = sourceRowButton("×", true, v -> confirmDeleteApiSource(name));
+            delete.setTextColor(Color.rgb(220, 53, 69));
+            line1.addView(delete);
+            row.addView(line1);
+            LinearLayout line2 = new LinearLayout(this);
+            line2.setOrientation(LinearLayout.HORIZONTAL);
+            line2.setGravity(Gravity.CENTER_VERTICAL);
+            line2.setPadding(dp(36), 0, 0, 0);
+            CheckBox allowUpdate = makeCheckBox();
+            String allowKey = "userApi.allowShowUpdateAlert." + name;
+            allowUpdate.setChecked(store.getSettingBoolean(allowKey, true));
+            allowUpdate.setOnCheckedChangeListener((b, isChecked) ->
+                    store.putSetting(allowKey, isChecked));
+            line2.addView(allowUpdate);
+            TextView allowText = new TextView(this);
+            allowText.setText("允许显示更新弹窗");
+            allowText.setTextSize(sp(13));
+            allowText.setTextColor(TEXT_SUB);
+            line2.addView(allowText);
+            row.addView(line2);
             apiSourceList.addView(row);
+            if (i < names.size() - 1) apiSourceList.addView(divider());
         }
-    }
-
-    /** 官方单选语义：选中源为唯一启用源，其余禁用。 */
-    private void selectApiSource(String name) {
-        if (name.equals(currentApiSource())) return;
-        store.putSetting("common.apiSource", name);
-        for (String other : engine.scriptNames()) {
-            try {
-                engine.setEnabled(other, other.equals(name));
-            } catch (Exception ignored) {
-            }
-        }
-        toast("自定义源已切换为「" + name + "」");
-        rebuildApiSourceList();
-    }
-
-    /** 自定义源管理弹窗（官方 UserApiEditModal + 粘贴导入多加）。 */
-    private void showApiSourceManageDialog() {
-        if (engine == null) {
-            withEngine(this::showApiSourceManageDialog);
-            return;
-        }
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(8), dp(20), dp(4));
-        LinearLayout listBox = new LinearLayout(this);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        content.addView(listBox);
+        // FAQ + 风险提示（原管理弹窗内容随中间页删除移来列表区尾）
         TextView faq = new TextView(this);
         faq.setText("源编写说明：FAQ");
         faq.setTextSize(sp(14));
@@ -4155,130 +4192,80 @@ public class LxActivity extends AppCompatActivity {
         faq.setPadding(0, dp(10), 0, dp(4));
         faq.setOnClickListener(v -> openUrl(
                 "https://lyswhut.github.io/lx-music-doc/mobile/custom-source"));
-        content.addView(faq);
-        content.addView(smallText("提示：虽然我们已经尽可能地隔离了脚本的运行环境，"
+        apiSourceList.addView(faq);
+        apiSourceList.addView(smallText("提示：虽然我们已经尽可能地隔离了脚本的运行环境，"
                 + "但导入包含恶意行为的脚本仍可能会影响你的系统，请谨慎导入。"));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(content);
-        AlertDialog dialog = new RoundedDialogBuilder()
-                .setTitle("自定义源管理（实验性）")
-                .setView(scroll)
-                .setPositiveButton("导入", null)
-                .setNegativeButton("关闭", null)
-                .create();
-        dialog.setCanceledOnTouchOutside(false);
-        Runnable[] refreshList = new Runnable[1];
-        refreshList[0] = () -> {
-            listBox.removeAllViews();
-            List<String> names = engine.scriptNames();
-            if (names.isEmpty()) {
-                listBox.addView(smallText("这里竟然是空的 😲"));
-                return;
-            }
-            String current = currentApiSource();
-            for (String name : names) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.VERTICAL);
-                row.setPadding(0, dp(8), 0, dp(8));
-                LinearLayout line1 = new LinearLayout(this);
-                line1.setOrientation(LinearLayout.HORIZONTAL);
-                line1.setGravity(Gravity.CENTER_VERTICAL);
-                TextView nameView = new TextView(this);
-                nameView.setText(name);
-                nameView.setTextSize(sp(15));
-                nameView.setTextColor(name.equals(current) ? primary() : TEXT_MAIN);
-                nameView.setSingleLine(true);
-                nameView.setEllipsize(TextUtils.TruncateAt.END);
-                line1.addView(nameView,
-                        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-                TextView delete = new TextView(this);
-                delete.setText("×");
-                delete.setTextSize(sp(20));
-                delete.setTextColor(Color.rgb(220, 53, 69));
-                delete.setPadding(dp(10), 0, dp(2), 0);
-                delete.setOnClickListener(v -> new RoundedDialogBuilder()
-                        .setMessage("你真的要移除「" + name + "」吗？")
-                        .setPositiveButton("是的", (d, which) -> {
-                            try {
-                                engine.deleteScript(name);
-                            } catch (Exception e) {
-                                toast("删除失败：" + msg(e));
-                            }
-                            if (name.equals(store.getSettingString("common.apiSource", ""))) {
-                                List<String> left = engine.scriptNames();
-                                store.putSetting("common.apiSource",
-                                        left.isEmpty() ? "" : left.get(0));
-                            }
-                            refreshList[0].run();
-                            rebuildApiSourceList();
-                        })
-                        .setNegativeButton("不不不，点错了", null)
-                        .show());
-                line1.addView(delete);
-                row.addView(line1);
-                LinearLayout line2 = new LinearLayout(this);
-                line2.setOrientation(LinearLayout.HORIZONTAL);
-                line2.setGravity(Gravity.CENTER_VERTICAL);
-                CheckBox allowUpdate = makeCheckBox();
-                String allowKey = "userApi.allowShowUpdateAlert." + name;
-                allowUpdate.setChecked(store.getSettingBoolean(allowKey, true));
-                allowUpdate.setOnCheckedChangeListener((b, isChecked) ->
-                        store.putSetting(allowKey, isChecked));
-                line2.addView(allowUpdate);
-                TextView allowText = new TextView(this);
-                allowText.setText("允许显示更新弹窗");
-                allowText.setTextSize(sp(13));
-                allowText.setTextColor(TEXT_SUB);
-                line2.addView(allowText);
-                CheckBox enabledBox = makeCheckBox();
-                boolean enabled = true;
-                try {
-                    enabled = engine.isEnabled(name);
-                } catch (Exception ignored) {
-                }
-                enabledBox.setChecked(enabled);
-                enabledBox.setOnCheckedChangeListener((b, isChecked) -> {
+    }
+
+    private TextView sourceRowButton(String label, boolean enabled,
+                                     View.OnClickListener listener) {
+        TextView button = new TextView(this);
+        button.setText(label);
+        button.setTextSize(sp(18));
+        button.setTextColor(TEXT_MAIN);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(10), dp(4), dp(10), dp(4));
+        button.setAlpha(enabled ? 1f : 0.3f);
+        if (enabled) button.setOnClickListener(listener);
+        return button;
+    }
+
+    /** 多选启用/停用单个音源；common.apiSource 跟随第一个启用源（兼容旧读法）。 */
+    private void toggleApiSource(String name, boolean enabled) {
+        try {
+            engine.setEnabled(name, enabled);
+        } catch (Exception e) {
+            toast("设置失败：" + msg(e));
+        }
+        store.putSetting("common.apiSource", currentApiSource());
+        rebuildApiSourceList();
+    }
+
+    private void moveApiSource(String name, int delta) {
+        try {
+            if (!engine.moveScript(name, delta)) return;
+        } catch (Exception e) {
+            toast("调序失败：" + msg(e));
+            return;
+        }
+        store.putSetting("common.apiSource", currentApiSource());
+        rebuildApiSourceList();
+    }
+
+    private void confirmDeleteApiSource(String name) {
+        new RoundedDialogBuilder()
+                .setMessage("你真的要移除「" + name + "」吗？")
+                .setPositiveButton("是的", (d, which) -> {
                     try {
-                        engine.setEnabled(name, isChecked);
+                        engine.deleteScript(name);
                     } catch (Exception e) {
-                        toast("设置失败：" + msg(e));
+                        toast("删除失败：" + msg(e));
                     }
-                    // 多加：管理弹窗里可多开启用，apiSource 跟随第一个启用源
                     store.putSetting("common.apiSource", currentApiSource());
                     rebuildApiSourceList();
-                });
-                LinearLayout.LayoutParams enabledLp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                enabledLp.leftMargin = dp(16);
-                line2.addView(enabledBox, enabledLp);
-                TextView enabledText = new TextView(this);
-                enabledText.setText("启用");
-                enabledText.setTextSize(sp(13));
-                enabledText.setTextColor(TEXT_SUB);
-                line2.addView(enabledText);
-                row.addView(line2);
-                listBox.addView(row);
-                listBox.addView(divider());
-            }
-        };
-        refreshList[0].run();
-        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                .setOnClickListener(v -> {
-                    if (engine.scriptNames().size() > 20) {
-                        toast("最多只能同时存在 20 个源哦🤪 想要继续导入的话，请先移除一些旧的源腾出位置吧");
-                        return;
-                    }
-                    new RoundedDialogBuilder()
-                            .setItems(new String[]{"本地导入", "在线导入", "粘贴导入"},
-                                    (dd, which) -> {
-                                        dialog.dismiss();
-                                        if (which == 0) pickFile(REQ_SCRIPT_FILE);
-                                        else if (which == 1) showLinkImportDialog();
-                                        else showPasteImportDialog();
-                                    })
-                            .show();
-                }));
-        dialog.show();
+                })
+                .setNegativeButton("不不不，点错了", null)
+                .show();
+    }
+
+    /** 点「导入音源」直接弹本地/在线/粘贴导入（changes32 删管理中间页）。 */
+    private void showImportSourceDialog() {
+        if (engine == null) {
+            withEngine(this::showImportSourceDialog);
+            return;
+        }
+        if (engine.scriptNames().size() > 20) {
+            toast("最多只能同时存在 20 个源哦🤪 想要继续导入的话，请先移除一些旧的源腾出位置吧");
+            return;
+        }
+        new RoundedDialogBuilder()
+                .setItems(new String[]{"本地导入", "在线导入", "粘贴导入"},
+                        (dd, which) -> {
+                            if (which == 0) pickFile(REQ_SCRIPT_FILE);
+                            else if (which == 1) showLinkImportDialog();
+                            else showPasteImportDialog();
+                        })
+                .show();
     }
 
     // ---------- 桌面歌词开关 / 缓存大小 ----------
@@ -4559,18 +4546,6 @@ public class LxActivity extends AppCompatActivity {
         builder.show();
     }
 
-    // ---------- 软件更新 ----------
-
-    private String appVersionName() {
-        try {
-            String name = getPackageManager()
-                    .getPackageInfo(getPackageName(), 0).versionName;
-            return name == null || name.isEmpty() ? "1.0" : name;
-        } catch (Exception e) {
-            return "1.0";
-        }
-    }
-
     private void openUrl(String url) {
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
@@ -4591,7 +4566,8 @@ public class LxActivity extends AppCompatActivity {
             // 只在 LxDownload.knownDirs 里保留扫描旧下载索引，歌曲不丢。
             String kind = saf ? "（选择目录）"
                     : root ? "（根目录）" : "（应用目录）";
-            downloadDirText.setText("当前下载目录：" + dir + kind);
+            downloadDirText.setText("当前下载目录：" + dir + kind
+                    + "\n备份数据目录：" + LxDownload.backupDirDisplay(this));
             if (downloadSafClearBtn != null) {
                 downloadSafClearBtn.setVisibility(
                         LxDownload.safTreeUri(this) != null ? View.VISIBLE : View.GONE);
@@ -4621,18 +4597,18 @@ public class LxActivity extends AppCompatActivity {
     }
 
     /**
-     * 导出全量备份直写实际生效下载目录（SAF 选择目录或文件目录，lx-backup.json）
+     * 导出全量备份直写备份目录（天扬影视/备份数据，lx-backup.json）
      * 并提示完整路径；写入失败时回退 SAF createDocument 让用户选位置。
      */
     private void exportToDownloadDir() {
         new Thread(() -> {
             try {
-                String path = LxDownload.writeTextToDownloadDir(
+                String path = LxDownload.writeTextToBackupDir(
                         getApplicationContext(), "lx-backup.json", store.exportBackup());
                 ui(() -> toastLong("已导出到 " + path));
             } catch (Exception e) {
                 ui(() -> {
-                    toast("直接写入下载目录失败，改用文件选择器");
+                    toast("直接写入备份目录失败，改用文件选择器");
                     createDocument(REQ_BACKUP_EXPORT, "lx-backup.json");
                 });
             }
@@ -4705,7 +4681,6 @@ public class LxActivity extends AppCompatActivity {
         updateDavStatus();
         refreshCacheSize();
         refreshDownloadDirUi();
-        if (versionText != null) versionText.setText("当前版本：" + appVersionName());
     }
 
     // ------------------------------------------------------------------ 音源导入

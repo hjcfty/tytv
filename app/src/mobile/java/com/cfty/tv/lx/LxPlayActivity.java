@@ -238,6 +238,10 @@ public class LxPlayActivity extends AppCompatActivity {
     private View nextWrap;
     private IconView modeIcon;
     private IconView desktopIcon;
+    /** 桌面歌词悬浮窗关闭/开启时即时刷图标（changes32）。 */
+    private final Runnable desktopStateListener = () -> {
+        if (alive()) runOnUiThread(this::refreshDesktopIcon);
+    };
 
     // 评论对话框状态
     private AlertDialog commentDialog;
@@ -324,6 +328,7 @@ public class LxPlayActivity extends AppCompatActivity {
             }
         };
         player.setListener(playerListener);
+        LxDesktopLyric.addStateListener(desktopStateListener);
         showSong(player.currentSong());
         updatePlayButton(player.isPlaying());
     }
@@ -367,6 +372,7 @@ public class LxPlayActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        LxDesktopLyric.removeStateListener(desktopStateListener);
         handler.removeCallbacks(ticker);
         handler.removeCallbacks(resumeLyricScroll);
         stopVinylFrames();
@@ -1614,7 +1620,7 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private void refreshDesktopIcon() {
         if (desktopIcon == null) return;
-        boolean on = LxDesktopLyric.isEnabledSetting(this) || LxDesktopLyric.isRunning();
+        boolean on = LxDesktopLyric.isEnabledSetting(this);
         desktopIcon.setIcon(on ? "lyric-on" : "lyric-off");
         desktopIcon.setIconColor(on ? theme.controlColor() : fgSub());
     }
@@ -1912,7 +1918,7 @@ public class LxPlayActivity extends AppCompatActivity {
                 }));
             }
         }
-        boolean desktopOn = LxDesktopLyric.isEnabledSetting(this) || LxDesktopLyric.isRunning();
+        boolean desktopOn = LxDesktopLyric.isEnabledSetting(this);
         list.addView(menuRow(desktopOn ? "lyric-on" : "lyric-off", "桌面歌词",
                 desktopOn ? "开" : "关", false, v -> {
                     dismissSheet();
@@ -2514,7 +2520,7 @@ public class LxPlayActivity extends AppCompatActivity {
 
     private void toggleDesktopLyric() {
         if (!alive()) return;
-        boolean on = LxDesktopLyric.isEnabledSetting(this) || LxDesktopLyric.isRunning();
+        boolean on = LxDesktopLyric.isEnabledSetting(this);
         if (on) {
             LxDesktopLyric.stop(this);
             toast("桌面歌词已关闭");

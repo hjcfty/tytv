@@ -45,12 +45,14 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 /**
- * 落雪下载：默认下载到存储根目录「天扬影视音乐」（/sdcard/天扬影视音乐，文件管理器
- * 可见、卸载不随 app 删除），索引 downloads.json 与音频文件同目录。
+ * 落雪下载：默认目录定版为存储根「天扬影视」下分工——歌曲进「音乐」
+ * （/sdcard/天扬影视/音乐），备份与 downloads.json 索引等记录文件进
+ * 「备份数据」（/sdcard/天扬影视/备份数据），根目录只留一个文件夹不乱。
+ * SAF 选择目录同样按此分子夹（选择目录视为「天扬影视」基目录）。
  *
  * 目录选择（dir/dirPath 返回实际生效目录）：
  * 1. SAF 选择目录（下载/备份走 SAF 分支）；
- * 2. 否则默认根目录 /sdcard/天扬影视音乐；
+ * 2. 否则默认 /sdcard/天扬影视/音乐；
  * 3. 无存储权限或目录不可写时回退旧目录 getExternalFilesDir/lx_downloads。
  * changes27：「修改目录」已删，旧自定义路径不再决定生效目录，
  * 只在 knownDirs 里保留扫描旧下载索引，歌曲不丢。
@@ -154,8 +156,12 @@ public class LxDownload {
     }
 
     private static final String DIR_NAME = "lx_downloads";
-    /** 默认下载目录名（存储根目录下）：/sdcard/天扬影视音乐。 */
-    private static final String ROOT_DIR_NAME = "天扬影视音乐";
+    /** 定版基目录名（存储根目录下）：/sdcard/天扬影视，下分音乐/备份数据。 */
+    private static final String ROOT_DIR_NAME = "天扬影视";
+    private static final String MUSIC_DIR_NAME = "音乐";
+    private static final String BACKUP_DIR_NAME = "备份数据";
+    /** 旧默认目录名（changes32 前）：/sdcard/天扬影视音乐，只读合并旧索引/旧歌。 */
+    private static final String OLD_ROOT_DIR_NAME = "天扬影视音乐";
     private static final String INDEX_NAME = "downloads.json";
     /** 旧自定义目录持久化键（只读扫描旧索引用，独立 SharedPreferences，不随 WebDAV 同步）。 */
     private static final String PREFS_NAME = "lx_download";
@@ -184,15 +190,33 @@ public class LxDownload {
     // ================= 目录 / 权限 =================
 
     /**
-     * 实际生效的下载目录：默认根目录 /sdcard/天扬影视音乐
+     * 实际生效的下载目录：/sdcard/天扬影视/音乐
      * （有所有文件访问权限且可写时）&gt; 回退旧目录 getExternalFilesDir/lx_downloads。
-     * SAF 选择目录生效时下载与备份导出走 SAF 分支，不经此目录。
+     * SAF 选择目录生效时下载走 SAF「音乐」子夹，不经此目录。
      */
     public static File dir(Context context) {
         cacheContext(context);
-        File root = defaultRootDir();
-        if (isUsableDir(context, root)) return root;
+        File music = defaultMusicDir();
+        if (isUsableDir(context, music)) return music;
         return legacyDir(context);
+    }
+
+    /** 备份/索引目录：/sdcard/天扬影视/备份数据，无权限回退旧 app 目录。 */
+    public static File backupDir(Context context) {
+        cacheContext(context);
+        File backup = defaultBackupDir();
+        if (isUsableDir(context, backup)) return backup;
+        return legacyDir(context);
+    }
+
+    /** 备份目录展示路径（SAF 时为选择目录/备份数据）。 */
+    public static String backupDirDisplay(Context context) {
+        if (isSafActive(context)) {
+            String display = safDisplayPath(context);
+            return (display.isEmpty() ? String.valueOf(safTreeUri(context)) : display)
+                    + "/" + BACKUP_DIR_NAME;
+        }
+        return backupDir(context).getAbsolutePath();
     }
 
     /** 实际生效下载目录的绝对路径（无权限回退时返回回退目录路径，供设置页展示）。 */
@@ -270,34 +294,35 @@ public class LxDownload {
         }
     }
 
-    /** 设置页展示的实际生效目录：SAF 可读路径优先，否则文件目录绝对路径。 */
+    /** 设置页展示的实际生效下载目录：SAF 时为选择目录/音乐，否则文件目录绝对路径。 */
     public static String effectiveDirDisplay(Context context) {
         if (isSafActive(context)) {
             String display = safDisplayPath(context);
-            return display.isEmpty() ? String.valueOf(safTreeUri(context)) : display;
+            return (display.isEmpty() ? String.valueOf(safTreeUri(context)) : display)
+                    + "/" + MUSIC_DIR_NAME;
         }
         return dirPath(context);
     }
 
     /**
-     * 把文本文件写入实际生效下载目录（备份导出共用）：SAF 生效时在选择目录里
-     * 新建/覆盖同名文档，否则直写文件目录。返回展示用完整路径，失败抛异常由调用方回退。
+     * 把备份文本写入备份目录（天扬影视/备份数据；SAF 时选择目录/备份数据子夹）
+     * 新建/覆盖同名文档。返回展示用完整路径，失败抛异常由调用方回退。
      */
-    public static String writeTextToDownloadDir(Context context, String fileName, String text)
+    public static String writeTextToBackupDir(Context context, String fileName, String text)
             throws Exception {
         cacheContext(context);
         byte[] bytes = (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
         if (isSafActive(context)) {
-            Uri doc = safCreateOrReplace(context, fileName, "application/json");
+            Uri doc = safCreateOrReplaceIn(context, safSubdir(context, BACKUP_DIR_NAME, true),
+                    fileName, "application/json");
             try (OutputStream out = context.getContentResolver().openOutputStream(doc, "wt")) {
                 if (out == null) throw new Exception("打不开目标文件");
                 out.write(bytes);
                 out.flush();
             }
-            String display = safDisplayPath(context);
-            return (display.isEmpty() ? doc.toString() : display) + "/" + fileName;
+            return backupDirDisplay(context) + "/" + fileName;
         }
-        File folder = dir(context);
+        File folder = backupDir(context);
         if (!folder.exists()) folder.mkdirs();
         File target = new File(folder, fileName);
         try (OutputStream out = new FileOutputStream(target)) {
@@ -307,13 +332,41 @@ public class LxDownload {
         return target.getAbsolutePath();
     }
 
-    /** SAF 目录下按显示名找子文档 uri，没有返回 null。 */
-    private static Uri safFindChild(Context context, String name) {
+    /** SAF 基目录（选择目录本身）文档 uri。 */
+    private static Uri safRootDoc(Context context) {
         Uri tree = safTreeUri(context);
         if (tree == null) return null;
+        return DocumentsContract.buildDocumentUriUsingTree(
+                tree, DocumentsContract.getTreeDocumentId(tree));
+    }
+
+    /** SAF 子夹 uri（音乐/备份数据）；create 时不存在则建目录，失败返回基目录兜底。 */
+    private static Uri safSubdir(Context context, String name, boolean create) {
+        Uri root = safRootDoc(context);
+        if (root == null) return null;
+        Uri existing = safFindChildIn(context, root, name);
+        if (existing != null) return existing;
+        if (!create) return null;
+        try {
+            Uri created = DocumentsContract.createDocument(context.getContentResolver(),
+                    root, DocumentsContract.Document.MIME_TYPE_DIR, name);
+            if (created != null) return created;
+        } catch (Exception ignored) {
+        }
+        return root;
+    }
+
+    /** SAF 目录下按显示名找子文档 uri，没有返回 null。 */
+    private static Uri safFindChild(Context context, String name) {
+        return safFindChildIn(context, safRootDoc(context), name);
+    }
+
+    private static Uri safFindChildIn(Context context, Uri parent, String name) {
+        Uri tree = safTreeUri(context);
+        if (tree == null || parent == null) return null;
         try {
             Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
-                    tree, DocumentsContract.getTreeDocumentId(tree));
+                    tree, DocumentsContract.getDocumentId(parent));
             try (Cursor cursor = context.getContentResolver().query(children,
                     new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                             DocumentsContract.Document.COLUMN_DISPLAY_NAME},
@@ -331,14 +384,12 @@ public class LxDownload {
         return null;
     }
 
-    /** SAF 目录下新建文档（同名已存在则复用，调用方以 "wt" 覆盖写）。 */
-    private static Uri safCreateOrReplace(Context context, String name, String mime)
+    /** SAF 指定目录下新建文档（同名已存在则复用，调用方以 "wt" 覆盖写）。 */
+    private static Uri safCreateOrReplaceIn(Context context, Uri parent, String name, String mime)
             throws Exception {
-        Uri existing = safFindChild(context, name);
+        if (parent == null) throw new Exception("在选择目录创建文件失败");
+        Uri existing = safFindChildIn(context, parent, name);
         if (existing != null) return existing;
-        Uri tree = safTreeUri(context);
-        Uri parent = DocumentsContract.buildDocumentUriUsingTree(
-                tree, DocumentsContract.getTreeDocumentId(tree));
         Uri created = DocumentsContract.createDocument(
                 context.getContentResolver(), parent, mime, name);
         if (created == null) throw new Exception("在选择目录创建文件失败");
@@ -447,9 +498,21 @@ public class LxDownload {
         return hasAllFilesAccess();
     }
 
-    /** 默认根目录 /sdcard/天扬影视音乐（不创建，创建在 isUsableDir 探活时）。 */
-    private static File defaultRootDir() {
-        return new File(Environment.getExternalStorageDirectory(), ROOT_DIR_NAME);
+    /** 定版歌曲目录 /sdcard/天扬影视/音乐（不创建，创建在 isUsableDir 探活时）。 */
+    private static File defaultMusicDir() {
+        return new File(new File(Environment.getExternalStorageDirectory(), ROOT_DIR_NAME),
+                MUSIC_DIR_NAME);
+    }
+
+    /** 定版备份目录 /sdcard/天扬影视/备份数据。 */
+    private static File defaultBackupDir() {
+        return new File(new File(Environment.getExternalStorageDirectory(), ROOT_DIR_NAME),
+                BACKUP_DIR_NAME);
+    }
+
+    /** 旧默认目录 /sdcard/天扬影视音乐（只读合并）。 */
+    private static File oldRootDir() {
+        return new File(Environment.getExternalStorageDirectory(), OLD_ROOT_DIR_NAME);
     }
 
     /** 旧下载目录（回退）：外部 filesDir/lx_downloads，不可用时内部 filesDir/lx_downloads。 */
@@ -486,15 +549,21 @@ public class LxDownload {
         return path.equals(base) || path.startsWith(base + "/");
     }
 
-    /** 所有可能存有 downloads.json 的目录（生效目录在前，按绝对路径去重）。 */
+    /**
+     * 所有可能存有 downloads.json 的目录（新备份目录在前，按绝对路径去重）：
+     * 天扬影视/备份数据（新索引家）&gt; 天扬影视/音乐 &gt; 旧自定义 &gt;
+     * 旧根目录天扬影视音乐 &gt; 旧 app 目录。旧索引全合并，旧歌不丢。
+     */
     private static List<File> knownDirs(Context context) {
         Map<String, File> dirs = new LinkedHashMap<>();
-        File effective = dir(context);
-        dirs.put(effective.getAbsolutePath(), effective);
+        File backup = backupDir(context);
+        dirs.put(backup.getAbsolutePath(), backup);
+        File music = dir(context);
+        dirs.put(music.getAbsolutePath(), music);
         File custom = customDirFile(context);
         if (custom != null) dirs.put(custom.getAbsolutePath(), custom);
-        File root = defaultRootDir();
-        dirs.put(root.getAbsolutePath(), root);
+        File oldRoot = oldRootDir();
+        dirs.put(oldRoot.getAbsolutePath(), oldRoot);
         File legacy = legacyDir(context);
         dirs.put(legacy.getAbsolutePath(), legacy);
         return new ArrayList<>(dirs.values());
@@ -755,7 +824,8 @@ public class LxDownload {
                 long savedSize = target.length();
                 if (saf) {
                     // 拷贝进 SAF 选择目录，索引 path/uri 记 content uri 供本地播放
-                    Uri doc = safCreateOrReplace(context, fileName, mimeOfExt(ext));
+                    Uri doc = safCreateOrReplaceIn(context,
+                            safSubdir(context, MUSIC_DIR_NAME, true), fileName, mimeOfExt(ext));
                     try (InputStream in = new FileInputStream(target);
                          OutputStream out = context.getContentResolver().openOutputStream(doc, "wt")) {
                         if (out == null) throw new Exception("下载失败（写入选择目录失败）");
@@ -869,8 +939,12 @@ public class LxDownload {
         Collections.sort(items, (a, b) -> Long.compare(b.downloadTime, a.downloadTime));
         File effectiveIndex = new File(dirs.get(0), INDEX_NAME);
         if (!items.isEmpty() && !effectiveIndex.isFile()) writeIndexTo(dirs.get(0), items);
-        if (!items.isEmpty() && isSafActive(context)
-                && safFindChild(context, INDEX_NAME) == null) writeSafIndex(context, items);
+        if (!items.isEmpty() && isSafActive(context)) {
+            Uri backup = safSubdir(context, BACKUP_DIR_NAME, false);
+            if (backup == null || safFindChildIn(context, backup, INDEX_NAME) == null) {
+                writeSafIndex(context, items);
+            }
+        }
         return items;
     }
 
@@ -892,9 +966,17 @@ public class LxDownload {
         }
     }
 
-    /** 解析 SAF 目录里的 downloads.json（没有/读不到返回空表）。 */
+    /** 解析 SAF downloads.json：备份数据子夹（新）+ 选择目录根（旧）两份合并。 */
     private static List<Item> parseSafIndex(Context context, List<File> dirs) {
-        Uri doc = safFindChild(context, INDEX_NAME);
+        List<Item> all = new ArrayList<>();
+        Uri backup = safSubdir(context, BACKUP_DIR_NAME, false);
+        if (backup != null) all.addAll(parseSafIndexDoc(context,
+                safFindChildIn(context, backup, INDEX_NAME), dirs));
+        all.addAll(parseSafIndexDoc(context, safFindChild(context, INDEX_NAME), dirs));
+        return all;
+    }
+
+    private static List<Item> parseSafIndexDoc(Context context, Uri doc, List<File> dirs) {
         if (doc == null) return new ArrayList<>();
         try (InputStream in = context.getContentResolver().openInputStream(doc)) {
             if (in == null) return new ArrayList<>();
@@ -965,16 +1047,27 @@ public class LxDownload {
         if (isSafActive(context)) writeSafIndex(context, items);
     }
 
-    /** 索引同步写进 SAF 选择目录的 downloads.json（失败静默，文件目录索引仍是兜底）。 */
+    /**
+     * 索引写进 SAF「备份数据」子夹 downloads.json（失败静默，文件目录索引兜底）；
+     * 选择目录根若有旧索引同步同一份，防删除后旧条目复活。
+     */
     private static void writeSafIndex(Context context, List<Item> items) {
         try {
-            Uri doc = safCreateOrReplace(context, INDEX_NAME, "application/json");
-            try (OutputStream out = context.getContentResolver().openOutputStream(doc, "wt")) {
-                if (out == null) return;
-                out.write(indexJson(items).getBytes(StandardCharsets.UTF_8));
-                out.flush();
+            writeSafIndexTo(context, safSubdir(context, BACKUP_DIR_NAME, true), items);
+            if (safFindChild(context, INDEX_NAME) != null) {
+                writeSafIndexTo(context, safRootDoc(context), items);
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    private static void writeSafIndexTo(Context context, Uri parent, List<Item> items)
+            throws Exception {
+        Uri doc = safCreateOrReplaceIn(context, parent, INDEX_NAME, "application/json");
+        try (OutputStream out = context.getContentResolver().openOutputStream(doc, "wt")) {
+            if (out == null) return;
+            out.write(indexJson(items).getBytes(StandardCharsets.UTF_8));
+            out.flush();
         }
     }
 
@@ -1041,7 +1134,8 @@ public class LxDownload {
         if (base.isEmpty()) base = "lx_song";
         String name = base + " [" + quality + "]" + ext;
         int suffix = 1;
-        while (safFindChild(context, name) != null) {
+        Uri musicDir = safSubdir(context, MUSIC_DIR_NAME, false);
+        while (musicDir != null && safFindChildIn(context, musicDir, name) != null) {
             suffix++;
             name = base + " [" + quality + "] (" + suffix + ")" + ext;
         }

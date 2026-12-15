@@ -96,6 +96,29 @@ public class LxDesktopLyric extends Service {
     private static final String ACTION_REFRESH = "com.cfty.tv.lx.DESKTOP_LYRIC_REFRESH";
     private static volatile boolean running;
 
+    /** 开关状态变化监听（设置页开关/播放页图标即时刷新，changes32）。 */
+    private static final java.util.List<Runnable> STATE_LISTENERS =
+            new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public static void addStateListener(Runnable listener) {
+        if (listener != null && !STATE_LISTENERS.contains(listener)) {
+            STATE_LISTENERS.add(listener);
+        }
+    }
+
+    public static void removeStateListener(Runnable listener) {
+        STATE_LISTENERS.remove(listener);
+    }
+
+    private static void notifyStateChanged() {
+        for (Runnable listener : STATE_LISTENERS) {
+            try {
+                listener.run();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final List<LyricLine> lines = new ArrayList<>();
     private WindowManager windowManager;
@@ -192,6 +215,7 @@ public class LxDesktopLyric extends Service {
     public static boolean start(Context context) {
         if (!canDraw(context)) return false;
         new LxStore(context).putSetting(KEY_ENABLE, true);
+        notifyStateChanged();
         try {
             context.startService(new Intent(context, LxDesktopLyric.class));
             return true;
@@ -204,6 +228,7 @@ public class LxDesktopLyric extends Service {
     public static void stop(Context context) {
         new LxStore(context).putSetting(KEY_ENABLE, false);
         context.stopService(new Intent(context, LxDesktopLyric.class));
+        notifyStateChanged();
     }
 
     /**
@@ -346,6 +371,7 @@ public class LxDesktopLyric extends Service {
         destroyed = true;
         generation++;
         running = false;
+        notifyStateChanged();
         mainHandler.removeCallbacks(ticker);
         if (player != null) player.removeListener(playerListener);
         removeWindow();
@@ -537,6 +563,7 @@ public class LxDesktopLyric extends Service {
         titleBar.addView(controlButton("✕", v -> {
             // 与 stop() 等价：同步回写 enable，设置页开关状态随之更新
             new LxStore(this).putSetting(KEY_ENABLE, false);
+            notifyStateChanged();
             stopSelf();
         }));
         rootView.addView(titleBar, new LinearLayout.LayoutParams(
