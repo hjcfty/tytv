@@ -45,7 +45,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 
 /**
- * 落雪五平台 API 层：搜索（歌曲/专辑/歌手）/ 热搜 / 搜索建议 / 歌单广场 / 歌单详情 /
+ * 落雪五平台 API 层：搜索（歌曲/专辑/歌手/歌单）/ 热搜 / 搜索建议 / 歌单广场 / 歌单详情 /
  * 排行榜 / 歌词（QQ QRC 解密）/ 封面。酷狗各音质 hash 填入 LxSong.hashes。
  * 接口与签名加密移植自官方 musicSdk（lyswhut/lx-music-mobile v1.9.4，Apache-2.0）：
  * kw 酷我、kg 酷狗、tx QQ（zzcSign SHA1 签名）、wy 网易（eapi AES-ECB + weapi AES-CBC/RSA）、
@@ -564,6 +564,25 @@ public class LxApi {
         else return new ArrayList<>();
         for (Singer singer : list) singer.img = normalizeImgUrl(singer.img);
         return list;
+    }
+
+    /**
+     * 歌单搜索分类（官方各平台 songList.search）。page 从 1 开始；
+     * 返回 id 原样传给 songListDetail（kw 为纯 playlistid、kg 为 id_ 前缀形式）。
+     * 五平台均有官方接口；未知平台返回空表。
+     */
+    public static List<LxPlaylist> searchSongList(String source, String keyword,
+                                                  int page, int limit) throws Exception {
+        if (page < 1) page = 1;
+        if (limit < 1) limit = 30;
+        List<LxPlaylist> list;
+        if ("kw".equals(source)) list = searchSongListKw(keyword, page, limit);
+        else if ("kg".equals(source)) list = searchSongListKg(keyword, page, limit);
+        else if ("tx".equals(source)) list = searchSongListTx(keyword, page, limit);
+        else if ("wy".equals(source)) list = searchSongListWy(keyword, page, limit);
+        else if ("mg".equals(source)) list = searchSongListMg(keyword, page, limit);
+        else return new ArrayList<>();
+        return normalizePlaylists(list);
     }
 
     /** 专辑内歌曲（尽量一次取全）。 */
@@ -2979,6 +2998,147 @@ public class LxApi {
             return mgImg(str(obj(imgs.get(0)), "img"));
         }
         return "";
+    }
+
+
+    // ================= 歌单搜索（官方各平台 songList.search） =================
+
+    // 酷我歌单搜索：r.s ft=playlist（abslist，伪 JSON 同专辑搜索走 parseKwObj）
+    private static List<LxPlaylist> searchSongListKw(String keyword, int page, int limit) throws Exception {
+        String url = "http://search.kuwo.cn/r.s?all=" + enc(keyword) + "&pn=" + (page - 1) + "&rn=" + limit
+                + "&rformat=json&encoding=utf8&ver=mbox&vipver=MUSIC_8.7.7.0_BCS37&plat=pc"
+                + "&devid=28156413&ft=playlist&pay=0&needliveshow=0";
+        JsonObject root = parseKwObj(get(url, headers("User-Agent", UA_MOBILE)));
+        List<LxPlaylist> list = new ArrayList<>();
+        for (JsonElement el : arr(root, "abslist")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            LxPlaylist p = newPlaylist("kw");
+            p.id = str(item, "playlistid");
+            if (p.id.isEmpty()) p.id = str(item, "id");
+            p.name = decodeName(str(item, "name"));
+            p.img = str(item, "pic");
+            String author = decodeName(str(item, "nickname"));
+            String intro = decodeName(str(item, "intro"));
+            p.desc = author.isEmpty() ? intro
+                    : (intro.isEmpty() ? author : author + " · " + intro);
+            p.total = parseInt(str(item, "songnum"));
+            p.playCount = formatPlayCount(lng(item, "playcnt"));
+            if (!p.id.isEmpty()) list.add(p);
+        }
+        return list;
+    }
+
+    // 酷狗歌单搜索：msearchretry api/v3/search/special（errcode=0，data.info）
+    private static List<LxPlaylist> searchSongListKg(String keyword, int page, int limit) throws Exception {
+        String url = "http://msearchretry.kugou.com/api/v3/search/special?keyword=" + enc(keyword)
+                + "&page=" + page + "&pagesize=" + limit + "&showtype=10&filter=0&version=7910&sver=2";
+        JsonObject root = parseObj(get(url, headers("User-Agent", UA_MOBILE)));
+        if (!"0".equals(str(root, "errcode"))) {
+            throw new Exception("酷狗歌单搜索失败（errcode=" + str(root, "errcode") + "）");
+        }
+        List<LxPlaylist> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "data"), "info")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            LxPlaylist p = newPlaylist("kg");
+            String sid = str(item, "specialid");
+            p.id = sid.isEmpty() ? "" : "id_" + sid;
+            p.name = decodeName(str(item, "specialname"));
+            p.img = str(item, "imgurl").replace("{size}", "240");
+            String author = decodeName(str(item, "nickname"));
+            String intro = decodeName(str(item, "intro"));
+            p.desc = author.isEmpty() ? intro
+                    : (intro.isEmpty() ? author : author + " · " + intro);
+            p.total = parseInt(str(item, "songcount"));
+            p.playCount = formatPlayCount(lng(item, "playcount"));
+            if (!p.id.isEmpty()) list.add(p);
+        }
+        return list;
+    }
+
+    // QQ 歌单搜索：c.y.qq.com client_music_search_songlist（code 非 0 时官方重试 5 次）
+    private static List<LxPlaylist> searchSongListTx(String keyword, int page, int limit) throws Exception {
+        String url = "http://c.y.qq.com/soso/fcgi-bin/client_music_search_songlist?page_no=" + (page - 1)
+                + "&num_per_page=" + limit + "&format=json&query=" + enc(keyword)
+                + "&remoteplace=txt.yqq.playlist&inCharset=utf8&outCharset=utf-8";
+        JsonObject root = null;
+        for (int i = 0; i < 3; i++) {
+            root = parseObj(get(url, headers(
+                    "User-Agent", "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)",
+                    "Referer", "http://y.qq.com/portal/search.html")));
+            if ("0".equals(str(root, "code"))) break;
+        }
+        if (root == null || !"0".equals(str(root, "code"))) {
+            throw new Exception("QQ歌单搜索失败（code=" + str(root, "code") + "）");
+        }
+        List<LxPlaylist> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "data"), "list")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            LxPlaylist p = newPlaylist("tx");
+            p.id = str(item, "dissid");
+            p.name = decodeName(stripTags(str(item, "dissname")));
+            p.img = str(item, "imgurl");
+            JsonObject creator = obj(item, "creator");
+            String author = creator == null ? "" : decodeName(str(creator, "name"));
+            String intro = decodeName(decodeName(str(item, "introduction")))
+                    .replace("<br>", "\n");
+            p.desc = author.isEmpty() ? intro
+                    : (intro.isEmpty() ? author : author + " · " + intro);
+            p.total = parseInt(str(item, "song_count"));
+            p.playCount = formatPlayCount(lng(item, "listennum"));
+            if (!p.id.isEmpty() && !"0".equals(p.id)) list.add(p);
+        }
+        return list;
+    }
+
+    // 网易歌单搜索：cloudsearch type=1000（result.playlists，字段同歌单广场）
+    private static List<LxPlaylist> searchSongListWy(String keyword, int page, int limit) throws Exception {
+        JsonObject root = wyCloudSearch(keyword, 1000, page, limit);
+        if (!"200".equals(str(root, "code"))) {
+            throw new Exception("网易歌单搜索失败（code=" + str(root, "code") + "）");
+        }
+        List<LxPlaylist> list = new ArrayList<>();
+        for (JsonElement el : arr(obj(root, "result"), "playlists")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            LxPlaylist p = newPlaylist("wy");
+            p.id = str(item, "id");
+            p.name = str(item, "name");
+            p.img = str(item, "coverImgUrl");
+            JsonObject creator = obj(item, "creator");
+            String author = creator == null ? "" : str(creator, "nickname");
+            String intro = str(item, "description");
+            p.desc = author.isEmpty() ? intro
+                    : (intro.isEmpty() ? author : author + " · " + intro);
+            p.total = parseInt(str(item, "trackCount"));
+            p.playCount = formatPlayCount(lng(item, "playCount"));
+            if (!p.id.isEmpty()) list.add(p);
+        }
+        return list;
+    }
+
+    // 咪咕歌单搜索：searchSwitch songlist=1（songListResultData.result，官方 filterSongListResult）
+    private static List<LxPlaylist> searchSongListMg(String keyword, int page, int limit) throws Exception {
+        JsonObject root = mgSearchRaw(keyword, page, limit,
+                "{\"song\":0,\"album\":0,\"singer\":0,\"tagSong\":0,\"mvSong\":0,\"bestShow\":0,\"songlist\":1,\"lyricSong\":0}");
+        JsonObject data = obj(root, "songListResultData");
+        if (data == null) throw new Exception("咪咕歌单搜索失败（无 songListResultData）");
+        List<LxPlaylist> list = new ArrayList<>();
+        for (JsonElement el : arr(data, "result")) {
+            JsonObject item = obj(el);
+            if (item == null) continue;
+            LxPlaylist p = newPlaylist("mg");
+            p.id = str(item, "id");
+            p.name = str(item, "name");
+            p.img = mgImg(str(item, "musicListPicUrl"));
+            p.desc = str(item, "userName");
+            p.total = parseInt(str(item, "musicNum"));
+            p.playCount = formatPlayCount(lng(item, "playNum"));
+            if (!p.id.isEmpty()) list.add(p);
+        }
+        return list;
     }
 
     // ================= 专辑详情 / 歌手歌曲 =================

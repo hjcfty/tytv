@@ -602,18 +602,49 @@ public class LxTheme {
     }
 
     /**
-     * 可下滑收回的底部弹层容器（changes23）：任意底部弹层（播放页
-     * 设置/播放列表/收藏窗/更多菜单/平台选择）统一用它作根布局。
-     * 手势规则：内容已滚到顶（或从顶部把手区起手）时向下拉动整层
-     * 跟随手指下移；松手位移超过层高 1/4 或下滑速度够快则滑出
-     * 关闭，否则回弹归位。内容还能向上滚时不拦截，列表/滚动区
-     * 正常滚动；横向滑动不拦截（滑杆拖动不受影响）。
+     * 可下滑收回的底部弹层容器（changes23，本次根治真机不生效）：
+     * 任意底部弹层（播放页设置/定时/音质/收藏窗/更多菜单/播放列表、
+     * 平台选择卡片）统一用它作根布局，公开 API 只有 bindDialog /
+     * setScrollChild 两处登记，调用方无需改动。
+     *
+     * 旧版真机拖不动的根源（按杀伤排序）：
+     * 1) 只靠 onInterceptTouchEvent 判拖拽：从把手/标题/空白等不消费
+     *    ACTION_DOWN 的子 View 起手时没有 touch target，系统后续 MOVE
+     *    根本不再询问 onInterceptTouchEvent，拖拽永远起不来——而把手区
+     *    正是用户最自然的起手处。ScrollView/ListView/SeekBar 调用
+     *    requestDisallowInterceptTouchEvent 时同样能掐断拦截。
+     * 2) 位移用 ev.getY() - downY 局部坐标：整层 translationY 下移后
+     *    局部 Y 反向减小，位移被反馈衰减成约半速阶梯跟手，速度采样
+     *    同样失真。
+     * 3) 松手阈值层高 1/4 太高：高弹层拖一大截松手仍回弹，看起来
+     *    就像下滑收回没生效；把手区 56dp 偏小也难起手。
+     *
+     * 改法：override dispatchTouchEvent 在分发入口统一判手势（不受
+     * touch target 与 disallowIntercept 影响），位移/速度全用 raw
+     * 坐标 1:1 跟手无衰减；把手区扩大到顶部 96dp；拦截 slop 降到
+     * 约 6dp；松手位移 >72dp 或下滑速度 >600dp/s 即收回，否则回弹。
+     * 内容还能向顶滚（ScrollView scrollY>0 / 列表不在首行）时不抢，
+     * 滚到顶继续下拉才接管且锚点重置不跳变；横向占优先锁定让行
+     * （滑杆横拖不受影响）；上推不抢（内容正常上滚，反向拉回顶
+     * 继续下拉仍可接管）；接管时给
+     * 子 View 发 ACTION_CANCEL 清按下态/停滚动跟踪，点按不受影响。
      */
     public static class DragSheetLayout extends LinearLayout {
         private Dialog dialog;
         private View scrollChild;
-        private float downX, downY;
+        private float downRawX, downRawY;
+        private float downLocalY;
+        private float anchorRawY;
+        private float baseTranslationY;
         private boolean dragging;
+        /** 本次手势已让行（横滑/上推），锁定不再抢，避免中途偷手势。 */
+        private boolean yielded;
+        /** 多指放弃拖拽后吞掉剩余事件，避免子 View 收到半截手势。 */
+        private boolean swallowRest;
+        /** 接管前内容滚过（先滚回顶）：接管锚点重置到当前指位防跳变。 */
+        private boolean scrolledDuringGesture;
+        /** 动画代次：新触摸/新动画作废旧 end action，防误 dismiss。 */
+        private int animGeneration;
         private VelocityTracker velocity;
 
         public DragSheetLayout(Context context) {
@@ -627,6 +658,10 @@ public class LxTheme {
         /** 登记可滚动内容（ScrollView/ListView），滚到顶才允许拖拽收回。 */
         public void setScrollChild(View view) { this.scrollChild = view; }
 
+        private float dp(float value) {
+            return value * getResources().getDisplayMetrics().density;
+        }
+
         private boolean contentCanScrollUp() {
             View v = scrollChild;
             if (v == null) v = findScrollable(this);
@@ -637,7 +672,7 @@ public class LxTheme {
                 return first != null && first.getTop() < list.getPaddingTop();
             }
             if (v instanceof ScrollView) return v.getScrollY() > 0;
-            return false;
+            return v != null && v.canScrollVertically(-1);
         }
 
         private static View findScrollable(View v) {
@@ -653,48 +688,95 @@ public class LxTheme {
         }
 
         @Override
-        public boolean onInterceptTouchEvent(MotionEvent ev) {
+        public boolean dispatchTouchEvent(MotionEvent ev) {
             switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    downX = ev.getX(); downY = ev.getY(); dragging = false;
+                case MotionEvent.ACTION_DOWN: {
+                    // 先作废进行中动画的 end action 再 cancel，防回弹中
+                    // 抓层或收回动画末段触摸触发误 dismiss
+                    animGeneration++;
+                    animate().cancel();
+                    downRawX = ev.getRawX();
+                    downRawY = ev.getRawY();
+                    baseTranslationY = getTranslationY();
+                    downLocalY = ev.getY() + baseTranslationY;
+                    dragging = false;
+                    yielded = false;
+                    swallowRest = false;
+                    scrolledDuringGesture = contentCanScrollUp();
                     recycleVelocity();
                     velocity = VelocityTracker.obtain();
-                    velocity.addMovement(ev);
-                    break;
+                    addVelocity(ev);
+                    return super.dispatchTouchEvent(ev);
+                }
                 case MotionEvent.ACTION_MOVE: {
-                    if (velocity != null) velocity.addMovement(ev);
-                    float dy = ev.getY() - downY;
-                    float dx = ev.getX() - downX;
-                    int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                    // 顶部把手区（56dp 内）起手恒可拖；其余区域内容滚到顶才拖
-                    boolean fromHandle = downY < 56 * getResources().getDisplayMetrics().density;
-                    if (dy > slop && dy > Math.abs(dx) * 1.2f
-                            && (fromHandle || !contentCanScrollUp())) {
-                        dragging = true;
+                    if (swallowRest) return true;
+                    if (yielded) return super.dispatchTouchEvent(ev);
+                    addVelocity(ev);
+                    float rawY = ev.getRawY();
+                    if (dragging) {
+                        setTranslationY(Math.max(0f,
+                                baseTranslationY + rawY - anchorRawY));
                         return true;
                     }
-                    break;
+                    float dy = rawY - downRawY;
+                    float dx = ev.getRawX() - downRawX;
+                    float slop = Math.max(dp(3f), Math.min(dp(6f),
+                            ViewConfiguration.get(getContext())
+                                    .getScaledTouchSlop() * 0.75f));
+                    // 横向占优先锁定让行：滑杆横拖/横滑不被抢
+                    if (Math.abs(dx) > slop && Math.abs(dx) >= Math.abs(dy)) {
+                        yielded = true;
+                        return super.dispatchTouchEvent(ev);
+                    }
+                    // 上推不抢也不锁定：内容正常上滚；若反向拉回顶继续
+                    // 下拉，下面的接管判定仍可触发（锚点重置不跳变）
+                    if (contentCanScrollUp()) scrolledDuringGesture = true;
+                    // 顶部把手区（96dp 内）起手恒可拖；其余区域内容滚到顶才拖
+                    boolean fromHandle = downLocalY < dp(96f);
+                    if (dy > slop && dy > Math.abs(dx)
+                            && (fromHandle || !contentCanScrollUp())) {
+                        dragging = true;
+                        // 内容先滚回顶才接管时锚点重置到当前指位，整层从
+                        // 当前位置 1:1 跟手不跳变；其余锚在起手+slop，
+                        // 位移扣掉 slop 起步同样不跳
+                        anchorRawY = (scrolledDuringGesture && !fromHandle)
+                                ? rawY : downRawY + slop;
+                        MotionEvent cancel = MotionEvent.obtain(ev);
+                        cancel.setAction(MotionEvent.ACTION_CANCEL);
+                        super.dispatchTouchEvent(cancel);
+                        cancel.recycle();
+                        setTranslationY(Math.max(0f,
+                                baseTranslationY + rawY - anchorRawY));
+                        return true;
+                    }
+                    return super.dispatchTouchEvent(ev);
+                }
+                case MotionEvent.ACTION_POINTER_DOWN: {
+                    if (dragging) {
+                        // 第二指落下：放弃本次拖拽回弹，剩余事件全吞
+                        dragging = false;
+                        swallowRest = true;
+                        recycleVelocity();
+                        animate().translationY(0f).setDuration(200)
+                                .withEndAction(null).start();
+                        return true;
+                    }
+                    return super.dispatchTouchEvent(ev);
                 }
                 case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    recycleVelocity();
-                    break;
-                default:
-                    break;
-            }
-            return super.onInterceptTouchEvent(ev);
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent ev) {
-            if (!dragging) return super.onTouchEvent(ev);
-            if (velocity != null) velocity.addMovement(ev);
-            switch (ev.getActionMasked()) {
-                case MotionEvent.ACTION_MOVE:
-                    setTranslationY(Math.max(0f, ev.getY() - downY));
-                    return true;
-                case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL: {
+                    if (swallowRest) {
+                        swallowRest = false;
+                        recycleVelocity();
+                        return true;
+                    }
+                    if (!dragging) {
+                        recycleVelocity();
+                        return super.dispatchTouchEvent(ev);
+                    }
+                    boolean cancelled =
+                            ev.getActionMasked() == MotionEvent.ACTION_CANCEL;
+                    addVelocity(ev);
                     float vy = 0f;
                     if (velocity != null) {
                         velocity.computeCurrentVelocity(1000);
@@ -702,23 +784,53 @@ public class LxTheme {
                     }
                     recycleVelocity();
                     dragging = false;
-                    float density = getResources().getDisplayMetrics().density;
-                    boolean dismiss = getTranslationY() > getHeight() * 0.25f
-                            || (vy > 800 * density && getTranslationY() > 24 * density);
+                    yielded = true;
+                    float translation = getTranslationY();
+                    // 位移 >72dp 或下滑速度 >600dp/s（且已实际下移一小段，
+                    // 防原地快抖误关）即收回；系统 CANCEL 只回弹不关闭
+                    boolean dismiss = !cancelled
+                            && (translation > dp(72f)
+                            || (vy > dp(600f) && translation > dp(12f)));
                     if (dismiss && dialog != null) {
+                        final int generation = ++animGeneration;
+                        final Dialog target = dialog;
                         animate().translationY(getHeight()).setDuration(180)
                                 .withEndAction(() -> {
-                                    if (dialog != null) dialog.dismiss();
+                                    if (generation != animGeneration) return;
+                                    target.dismiss();
                                     setTranslationY(0f);
                                 }).start();
                     } else {
-                        animate().translationY(0f).setDuration(200).start();
+                        animate().translationY(0f).setDuration(200)
+                                .withEndAction(null).start();
                     }
                     return true;
                 }
                 default:
-                    return true;
+                    return swallowRest || dragging
+                            || super.dispatchTouchEvent(ev);
             }
+        }
+
+        // 手势判定全在 dispatchTouchEvent，拦截层不再参与，避免与
+        // dispatch 状态打架；子 View 的 disallowIntercept 也不影响判定
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            return false;
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            return dragging || super.onTouchEvent(ev);
+        }
+
+        /** 速度采样用 raw 坐标：局部坐标会被整层平移反馈衰减。 */
+        private void addVelocity(MotionEvent ev) {
+            if (velocity == null) return;
+            MotionEvent copy = MotionEvent.obtain(ev);
+            copy.setLocation(ev.getRawX(), ev.getRawY());
+            velocity.addMovement(copy);
+            copy.recycle();
         }
 
         private void recycleVelocity() {
