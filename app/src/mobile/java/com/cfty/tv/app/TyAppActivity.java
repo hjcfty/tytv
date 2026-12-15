@@ -20,7 +20,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -74,6 +77,16 @@ public class TyAppActivity extends Activity {
     private TextView countText;
     private EditText searchInput;
     private List<LocalItem> items = new ArrayList<>();
+    private String filterType = "all";
+    private final TextView[] filterBtns = new TextView[4];
+    private boolean selectMode;
+    private final Set<String> selected = new HashSet<>();
+    private LinearLayout selectBar;
+    private TextView selectCount;
+    private ScrollView pageScroll;
+    private LinearLayout fabBox;
+    private final Handler fabHandler = new Handler(Looper.getMainLooper());
+    private final Runnable hideFab = () -> { if (fabBox != null) fabBox.setVisibility(View.GONE); };
 
     public static void start(Context context) {
         context.startActivity(new Intent(context, TyAppActivity.class));
@@ -356,6 +369,7 @@ public class TyAppActivity extends Activity {
 
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
+        pageScroll = scroll;
         scroll.setBackgroundColor(BG);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -385,7 +399,6 @@ public class TyAppActivity extends Activity {
             paintTab(tabLocal, false);
             paintTab(tabMore, true);
             localPage.setVisibility(View.GONE);
-            toast("更多功能以后往这里加");
         });
         LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(0, dp(42), 1);
         tabLp.rightMargin = dp(8);
@@ -399,7 +412,7 @@ public class TyAppActivity extends Activity {
         card.setBackground(rounded(CARD, 14));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         card.addView(text("本地源导入", 18, Color.WHITE, true));
-        TextView tip = text("导入 .py/.js/.html 源后独立保存在 TV/TyLocalPy，不混入接口站源；点下方列表行直接使用。也可以从文件管理器分享源文件到天扬影视。", 13, 0xFFBBBBBB, false);
+        TextView tip = text("导入 .py/.js/.html 源后独立保存在 TV/TyLocalPy，不混入接口站源；点下方列表行直接使用，长按可多选批量删除。也可以从文件管理器分享源文件到天扬影视。", 13, 0xFFBBBBBB, false);
         tip.setPadding(0, dp(6), 0, dp(14));
         card.addView(tip);
 
@@ -438,18 +451,103 @@ public class TyAppActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { renderList(); }
             @Override public void afterTextChanged(Editable s) { }
         });
+        searchLp.bottomMargin = dp(8);
         localPage.addView(searchInput, searchLp);
+
+        // 筛选标签：全部/py/js/html，小字号；以后名称自带标签再往后加。
+        LinearLayout filterRow = new LinearLayout(this);
+        filterRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] filterNames = {"全部", "py", "js", "html"};
+        String[] filterTypes = {"all", "py", "js", "html"};
+        for (int i = 0; i < filterNames.length; i++) {
+            String type = filterTypes[i];
+            TextView chip = text(filterNames[i], 12, Color.WHITE, false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(14), 0, dp(14), 0);
+            paintTab(chip, i == 0);
+            filterBtns[i] = chip;
+            chip.setOnClickListener(v -> {
+                filterType = type;
+                for (int j = 0; j < filterTypes.length; j++) paintTab(filterBtns[j], filterTypes[j].equals(type));
+                renderList();
+            });
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+            if (i > 0) chipLp.leftMargin = dp(8);
+            filterRow.addView(chip, chipLp);
+        }
+        LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        filterLp.bottomMargin = dp(12);
+        localPage.addView(filterRow, filterLp);
+
+        // 多选操作条：长按进入多选后出现，搜索/筛选结果里同样可多选。
+        selectBar = new LinearLayout(this);
+        selectBar.setOrientation(LinearLayout.HORIZONTAL);
+        selectBar.setGravity(Gravity.CENTER_VERTICAL);
+        selectBar.setBackground(rounded(0xFF4A2E35, 12));
+        selectBar.setPadding(dp(14), dp(8), dp(6), dp(8));
+        selectBar.setVisibility(View.GONE);
+        selectCount = text("已选 0", 14, Color.WHITE, true);
+        selectBar.addView(selectCount, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView selectAll = text("全选当前", 14, 0xFFDDDDDD, false);
+        selectAll.setPadding(dp(8), dp(6), dp(8), dp(6));
+        selectAll.setOnClickListener(v -> {
+            for (LocalItem item : shownItems()) selected.add(item.key);
+            renderList();
+        });
+        selectBar.addView(selectAll);
+        TextView deleteSelected = text("删除所选", 14, RED, true);
+        deleteSelected.setPadding(dp(8), dp(6), dp(8), dp(6));
+        deleteSelected.setOnClickListener(v -> confirmDeleteSelected());
+        selectBar.addView(deleteSelected);
+        TextView cancelSelect = text("取消", 14, 0xFFDDDDDD, false);
+        cancelSelect.setPadding(dp(8), dp(6), dp(8), dp(6));
+        cancelSelect.setOnClickListener(v -> exitSelectMode());
+        selectBar.addView(cancelSelect);
+        LinearLayout.LayoutParams selectLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        selectLp.bottomMargin = dp(12);
+        localPage.addView(selectBar, selectLp);
 
         listBox = new LinearLayout(this);
         listBox.setOrientation(LinearLayout.VERTICAL);
         localPage.addView(listBox);
 
-        TextView more = text("更多功能以后往这里加", 13, 0xFF888888, false);
-        more.setGravity(Gravity.CENTER);
-        more.setPadding(0, dp(24), 0, 0);
-        localPage.addView(more);
+        // 页内悬浮回顶/到底：只是本页控件，不申请系统悬浮窗权限。
+        // 滑动时出现，停下约 1.5 秒自动隐藏。
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        fabBox = new LinearLayout(this);
+        fabBox.setOrientation(LinearLayout.VERTICAL);
+        fabBox.setVisibility(View.GONE);
+        TextView fabTop = fabButton("↑");
+        fabTop.setOnClickListener(v -> pageScroll.smoothScrollTo(0, 0));
+        TextView fabBottom = fabButton("↓");
+        fabBottom.setOnClickListener(v -> pageScroll.post(() -> pageScroll.fullScroll(View.FOCUS_DOWN)));
+        fabBox.addView(fabTop, new LinearLayout.LayoutParams(dp(46), dp(46)));
+        LinearLayout.LayoutParams fabBottomLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+        fabBottomLp.topMargin = dp(10);
+        fabBox.addView(fabBottom, fabBottomLp);
+        FrameLayout.LayoutParams fabLp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fabLp.gravity = Gravity.BOTTOM | Gravity.END;
+        fabLp.rightMargin = dp(18);
+        fabLp.bottomMargin = dp(28);
+        frame.addView(fabBox, fabLp);
+        scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            fabBox.setVisibility(View.VISIBLE);
+            fabHandler.removeCallbacks(hideFab);
+            fabHandler.postDelayed(hideFab, 1500);
+        });
+        setContentView(frame);
+    }
 
-        setContentView(scroll);
+    private TextView fabButton(String s) {
+        TextView t = text(s, 20, Color.WHITE, true);
+        t.setGravity(Gravity.CENTER);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(RED);
+        t.setBackground(d);
+        t.setElevation(dp(6));
+        return t;
     }
 
     private TextView tabButton(String s, boolean selected) {
@@ -472,17 +570,29 @@ public class TyAppActivity extends Activity {
         renderList();
     }
 
-    private void renderList() {
-        if (listBox == null) return;
-        listBox.removeAllViews();
+    /** 当前搜索 + 筛选下显示的源，多选/全选都以此为准。 */
+    private List<LocalItem> shownItems() {
         String query = searchInput == null ? "" : searchInput.getText().toString().trim().toLowerCase(Locale.ROOT);
         List<LocalItem> shown = new ArrayList<>();
         for (LocalItem item : items) {
+            if (!"all".equals(filterType) && !filterType.equals(item.type)) continue;
             if (query.isEmpty() || item.name.toLowerCase(Locale.ROOT).contains(query) || item.key.toLowerCase(Locale.ROOT).contains(query)) shown.add(item);
         }
-        countText.setText(query.isEmpty()
-                ? "已导入本地源（" + items.size() + "）"
-                : "已导入本地源（" + shown.size() + " / " + items.size() + "）");
+        return shown;
+    }
+
+    private void renderList() {
+        if (listBox == null) return;
+        listBox.removeAllViews();
+        List<LocalItem> shown = shownItems();
+        boolean filtered = shown.size() != items.size();
+        countText.setText(filtered
+                ? "已导入本地源（" + shown.size() + " / " + items.size() + "）"
+                : "已导入本地源（" + items.size() + "）");
+        if (selectBar != null) {
+            selectBar.setVisibility(selectMode ? View.VISIBLE : View.GONE);
+            selectCount.setText("已选 " + selected.size());
+        }
         if (shown.isEmpty()) {
             TextView empty = text(items.isEmpty() ? "还没有导入本地源" : "没有匹配的本地源", 14, 0xFF999999, false);
             empty.setPadding(0, dp(8), 0, dp(8));
@@ -490,13 +600,19 @@ public class TyAppActivity extends Activity {
             return;
         }
         for (LocalItem item : shown) {
+            boolean checked = selected.contains(item.key);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(rounded(CARD, 14));
+            row.setBackground(rounded(selectMode && checked ? 0xFF4A2E35 : CARD, 14));
             row.setPadding(dp(16), dp(12), dp(10), dp(12));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(10);
+            if (selectMode) {
+                TextView check = text(checked ? "☑" : "☐", 18, checked ? RED : 0xFF999999, false);
+                check.setPadding(0, 0, dp(12), 0);
+                row.addView(check);
+            }
             LinearLayout nameBox = new LinearLayout(this);
             nameBox.setOrientation(LinearLayout.VERTICAL);
             nameBox.addView(text(item.name + " (" + typeLabel(item.type) + ")", 16, Color.WHITE, false));
@@ -504,17 +620,62 @@ public class TyAppActivity extends Activity {
             keyText.setPadding(0, dp(2), 0, 0);
             nameBox.addView(keyText);
             row.addView(nameBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView edit = text("修改", 14, 0xFFBBBBBB, false);
-            edit.setPadding(dp(10), dp(6), dp(2), dp(6));
-            edit.setOnClickListener(v -> editDialog(item));
-            row.addView(edit);
-            TextView del = text("删除", 14, 0xFFBBBBBB, false);
-            del.setPadding(dp(10), dp(6), dp(10), dp(6));
-            del.setOnClickListener(v -> confirmDelete(item));
-            row.addView(del);
-            row.setOnClickListener(v -> useLocal(item));
+            if (!selectMode) {
+                TextView edit = text("修改", 14, 0xFFBBBBBB, false);
+                edit.setPadding(dp(10), dp(6), dp(2), dp(6));
+                edit.setOnClickListener(v -> editDialog(item));
+                row.addView(edit);
+                TextView del = text("删除", 14, 0xFFBBBBBB, false);
+                del.setPadding(dp(10), dp(6), dp(10), dp(6));
+                del.setOnClickListener(v -> confirmDelete(item));
+                row.addView(del);
+            }
+            row.setOnClickListener(v -> {
+                if (selectMode) {
+                    if (!selected.remove(item.key)) selected.add(item.key);
+                    renderList();
+                } else {
+                    useLocal(item);
+                }
+            });
+            row.setOnLongClickListener(v -> {
+                if (!selectMode) {
+                    selectMode = true;
+                    selected.add(item.key);
+                    renderList();
+                }
+                return true;
+            });
             listBox.addView(row, lp);
         }
+    }
+
+    private void exitSelectMode() {
+        selectMode = false;
+        selected.clear();
+        renderList();
+    }
+
+    private void confirmDeleteSelected() {
+        if (selected.isEmpty()) {
+            toast("还没选中源，长按或点行选中");
+            return;
+        }
+        List<LocalItem> targets = new ArrayList<>();
+        for (LocalItem item : items) if (selected.contains(item.key)) targets.add(item);
+        showRoundedDialog("删除所选本地源",
+                text("删除选中的 " + targets.size() + " 个本地源？源文件一起删。", 15, 0xFFDDDDDD, false),
+                "删除", () -> {
+                    deleteItems(targets);
+                    exitSelectMode();
+                    return true;
+                });
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (selectMode) exitSelectMode();
+        else super.onBackPressed();
     }
 
     /**
@@ -686,7 +847,7 @@ public class TyAppActivity extends Activity {
                 }
             }
             runOnUiThread(() -> {
-                toast(targets.size() == 1 ? "已删除「" + targets.get(0).name + "」" : "已清空本地源");
+                toast(targets.size() == 1 ? "已删除「" + targets.get(0).name + "」" : "已删除 " + targets.size() + " 个本地源");
                 refreshList();
             });
         }).start();

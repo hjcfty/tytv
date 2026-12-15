@@ -17,11 +17,13 @@ import com.fongmi.android.tv.bean.GroupRule;
 import com.fongmi.android.tv.bean.HlsAdRule;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Rule;
+import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.TmdbConfig;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.setting.InterfaceFailoverPolicy;
 import com.fongmi.android.tv.setting.InterfaceFailoverState;
@@ -38,8 +40,13 @@ import com.github.catvod.bean.Header;
 import com.github.catvod.bean.Proxy;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Json;
+import com.github.catvod.utils.Path;
 import com.google.gson.JsonObject;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -584,7 +591,11 @@ public class VodConfig extends BaseConfig {
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
         CustomCspSetting.Result custom = CustomCspSetting.inject(getSites());
-        Site home = !custom.home().isEmpty() ? custom.home() : getSites().stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(getSites().isEmpty() ? new Site() : getSites().get(0));
+        Site home = !custom.home().isEmpty() ? custom.home() : getSites().stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(null);
+        // 上次用的是应用页本地源（py/js/html）时 config.home 存的是本地 key，
+        // 接口站源表里查不到：按本地清单重建临时站停留原源，否则退出重开跳回第一个接口站。
+        if (home == null) home = localSite(config.getHome());
+        if (home == null) home = getSites().isEmpty() ? new Site() : getSites().get(0);
         setHome(config, home, false);
     }
 
@@ -599,6 +610,47 @@ public class VodConfig extends BaseConfig {
 
     private void setSites(List<Site> sites) {
         this.sites = sites;
+    }
+
+    /** 按 TV/TyLocalPy/registry.json 重建本地源临时站（与应用页点行构造一致），找不到返回 null。 */
+    private Site localSite(String key) {
+        if (TextUtils.isEmpty(key)) return null;
+        try {
+            String text = Path.read(new File(Path.root("TV/TyLocalPy"), "registry.json"));
+            if (TextUtils.isEmpty(text)) return null;
+            JSONArray array = new JSONArray(text);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.optJSONObject(i);
+                if (obj == null || !key.equals(obj.optString("key"))) continue;
+                String file = obj.optString("file");
+                if (TextUtils.isEmpty(file)) return null;
+                if (!new File(new File(Path.root("TV/TyLocalPy"), key), file).isFile()) return null;
+                String type = obj.optString("type");
+                String lower = file.toLowerCase(Locale.ROOT);
+                if (!"py".equals(type) && !"js".equals(type) && !"html".equals(type)) {
+                    type = lower.endsWith(".js") ? "js" : lower.endsWith(".html") || lower.endsWith(".htm") ? "html" : "py";
+                }
+                Site site = new Site();
+                site.setKey(key);
+                site.setName(TextUtils.isEmpty(obj.optString("name")) ? key : obj.optString("name"));
+                site.setType(3);
+                Server.get().start();
+                String url = UrlUtil.convert("file://TV/TyLocalPy/" + key + "/" + file);
+                if ("html".equals(type)) {
+                    site.setApi("csp_Builtin");
+                    site.setHomePage(url);
+                } else {
+                    site.setApi(url);
+                }
+                site.setStyle(Style.rect());
+                site.setSearchable(1);
+                site.setQuickSearch(1);
+                site.setChangeable(1);
+                return site;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     public List<Parse> getParses() {
