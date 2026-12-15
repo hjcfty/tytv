@@ -160,3 +160,9 @@
 -keep class com.fongmi.quickjs.** { *; }
 -keep class com.fongmi.chaquo.** { *; }
 -keepattributes Signature,*Annotation*,EnclosingMethod,InnerClasses
+-dontwarn javax.**
+-dontwarn org.apache.**
+-dontwarn com.google.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn kotlin.**
