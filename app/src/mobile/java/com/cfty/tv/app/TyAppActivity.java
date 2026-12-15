@@ -29,7 +29,10 @@ import android.widget.Toast;
 
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.impl.Callback;
+import com.fongmi.android.tv.server.Server;
+import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.github.catvod.utils.Path;
@@ -450,7 +453,11 @@ public class TyAppActivity extends Activity {
         site.setKey(item.key);
         site.setName(item.name);
         site.setType(3);
-        site.setApi("file://" + DIR + "/" + item.key + "/" + item.file);
+        // 必须经 UrlUtil.convert 把 file:// 转成本地服务器 http://127.0.0.1:port/file/...，
+        // PyLoader 只下载 http 脚本；直塞 file:// 会把地址字符串当源码解析失败变空站（点开空白根源）。
+        Server.get().start();
+        site.setApi(UrlUtil.convert("file://" + DIR + "/" + item.key + "/" + item.file));
+        site.setStyle(Style.rect());
         site.setSearchable(1);
         site.setQuickSearch(1);
         site.setChangeable(1);
