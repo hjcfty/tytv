@@ -57,6 +57,7 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.resource.bitmap.RoundedCorners;
 import com.bumptech.glide.request.RequestOptions;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -172,7 +173,7 @@ public class LxActivity extends AppCompatActivity {
     private final List<ImageView> tabIconViews = new ArrayList<>();
     private final List<TextView> tabLabelViews = new ArrayList<>();
     private View[] pages;
-    /** 当前底栏页签（1=歌单 2=排行榜 3=我的；0=搜索结果页，非页签）。 */
+    /** 当前底栏页签（1=天扬爱听 2=排行榜 3=我的歌单 4=我的；0=搜索结果页，非页签）。 */
     private int currentTab = 1;
     /** 搜索结果页是否打开（盖在当前页签上，返回键先回页签）。 */
     private boolean searchOpen = false;
@@ -224,8 +225,8 @@ public class LxActivity extends AppCompatActivity {
     private final Map<String, Long> boardPicFailAt =
             Collections.synchronizedMap(new HashMap<>());
     private static final long PIC_RETRY_MS = 15000L;
-    /** 四页是否已真建（false 时 pages[i] 是占位容器，首次切到/打开搜索才构建替换）。 */
-    private final boolean[] pageBuilt = new boolean[4];
+    /** 五页是否已真建（false 时 pages[i] 是占位容器，首次切到/打开搜索才构建替换）。 */
+    private final boolean[] pageBuilt = new boolean[5];
     private View detailPlaceholder;
     private boolean detailBuilt = false;
 
@@ -341,7 +342,7 @@ public class LxActivity extends AppCompatActivity {
     private boolean detailLoadFailed = false;
     private int detailSeq = 0;
     private long detailRetryAfter = 0L;
-    private String detailKind = ""; // playlist / board / favorite / album / singer / download / local / dislike
+    private String detailKind = ""; // playlist / board / favorite / album / singer / download / local / dislike / userlist
     private String detailSource = "";
     private String detailId = "";
     private int detailPageNo = 1;
@@ -353,6 +354,7 @@ public class LxActivity extends AppCompatActivity {
     private Button headerBackBtn;
     private Button headerExitBtn;
     private LinearLayout myPageRoot;
+    private LinearLayout myListsBox;
     private TextView favoriteCount;
     private TextView downloadCount;
     private TextView dislikeCount;
@@ -438,7 +440,7 @@ public class LxActivity extends AppCompatActivity {
             refreshSleepStatus();
         }));
         int tab = savedInstanceState == null ? 1 : savedInstanceState.getInt("tab", 1);
-        currentTab = tab >= 1 && tab < 4 ? tab : 1; // 旧版存的 0（搜索页签）回默认歌单
+        currentTab = tab >= 1 && tab < 5 ? tab : 1; // 旧版存的 0（搜索页签）回默认天扬爱听
         if (savedInstanceState != null) {
             searchOpen = savedInstanceState.getBoolean("searchOpen", false);
             keyword = savedInstanceState.getString("keyword", "");
@@ -643,7 +645,8 @@ public class LxActivity extends AppCompatActivity {
                 toast("桌面歌词已开启");
             }
         }
-        if (currentTab == 3) refreshMyPage();
+        if (currentTab == 4) refreshMyPage();
+        else if (currentTab == 3) refreshMyListsPage();
         else refreshSleepStatus();
     }
 
@@ -841,7 +844,7 @@ public class LxActivity extends AppCompatActivity {
         // 首次切到/打开时 ensurePage/ensureDetailPage 构建并原位替换（z 序不变）。
         // 「我的」页是设置长列表、构建最贵，懒建是进场提速的大头。
         content = new FrameLayout(this);
-        pages = new View[4];
+        pages = new View[5];
         for (int i = 0; i < pages.length; i++) {
             pages[i] = pagePlaceholder();
             pages[i].setVisibility(View.GONE);
@@ -912,13 +915,17 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setBackgroundColor(pageBg());
-        wrap.setPadding(dp(12), dp(6), dp(12), dp(8));
+        wrap.setPadding(dp(12), dp(6), dp(12), dp(10));
+        // 投影不露方边：父容器不方形裁切子视图投影（旧版底部灰方角死角根源），
+        // 卡片 elevation 降到 6、底部留白加大，柔和投影完整落在留白内
+        wrap.setClipChildren(false);
+        wrap.setClipToPadding(false);
         wrap.setVisibility(View.GONE);
 
         FrameLayout card = new FrameLayout(this);
         card.setBackground(cardBackground(16));
         clipRounded(card, 16);
-        card.setElevation(dp(10));
+        card.setElevation(dp(6));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1090,7 +1097,8 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout inputBox = new LinearLayout(this);
         inputBox.setOrientation(LinearLayout.HORIZONTAL);
         inputBox.setGravity(Gravity.CENTER_VERTICAL);
-        inputBox.setBackground(rounded(CHIP_BG, dp(4)));
+        inputBox.setBackground(rounded(CHIP_BG, dp(10)));
+        clipRounded(inputBox, 10);
         searchInput = new EditText(this);
         searchInput.setHint("搜索歌曲 / 歌手");
         searchInput.setHintTextColor(TEXT_SUB);
@@ -1159,10 +1167,11 @@ public class LxActivity extends AppCompatActivity {
         nav.setBackgroundColor(surfaceBarBg());
         nav.setElevation(dp(8));
         nav.setPadding(0, dp(4), 0, dp(4));
-        // 底栏三页签（搜索已移出页签，顶部搜索提交打开搜索结果页）
-        String[] names = {"歌单", "排行榜", "我的"};
-        int[] icons = {NavIconDrawable.ALBUM,
-                NavIconDrawable.CHART, NavIconDrawable.PERSON};
+        // 底栏四页签（搜索已移出页签，顶部搜索提交打开搜索结果页）：
+        // 天扬爱听（原歌单广场改名）/ 排行榜 / 我的歌单 / 我的
+        String[] names = {"天扬爱听", "排行榜", "我的歌单", "我的"};
+        int[] icons = {NavIconDrawable.ALBUM, NavIconDrawable.CHART,
+                NavIconDrawable.HEART, NavIconDrawable.PERSON};
         for (int i = 0; i < names.length; i++) {
             final int index = i + 1; // 页签对应 pages 下标（0 留给搜索结果页）
             LinearLayout tab = new LinearLayout(this);
@@ -1210,6 +1219,9 @@ public class LxActivity extends AppCompatActivity {
                 page = buildBoardPage();
                 break;
             case 3:
+                page = buildMyListsPage();
+                break;
+            case 4:
                 page = buildMyPage();
                 break;
             default:
@@ -1232,7 +1244,7 @@ public class LxActivity extends AppCompatActivity {
         }
         pages[index] = page;
         if (index == 0) applyScriptCountStatus();
-        if (index == 3) refreshDownloadDirUi();
+        if (index == 4) refreshDownloadDirUi();
     }
 
     /** 懒建详情页（歌单/榜单/收藏共用），首次打开时构建并替换占位。 */
@@ -1255,7 +1267,7 @@ public class LxActivity extends AppCompatActivity {
     }
 
     private void showTab(int index) {
-        if (index < 1 || index > 3) index = 1;
+        if (index < 1 || index > 4) index = 1;
         currentTab = index;
         searchOpen = false;
         closeDetail();
@@ -1266,7 +1278,8 @@ public class LxActivity extends AppCompatActivity {
         }
         if (index == 1 && !playlistLoaded) loadPlaylists(true);
         if (index == 2 && !boardLoaded) loadBoards();
-        if (index == 3) refreshMyPage();
+        if (index == 3) refreshMyListsPage();
+        if (index == 4) refreshMyPage();
         View shown = pages[index];
         shown.setAlpha(0f);
         shown.setTranslationY(dp(10));
@@ -1277,8 +1290,8 @@ public class LxActivity extends AppCompatActivity {
 
     /** 底栏选中态（搜索结果页打开时仍高亮其下页签）。 */
     private void refreshTabSelection() {
-        int[] icons = {NavIconDrawable.ALBUM,
-                NavIconDrawable.CHART, NavIconDrawable.PERSON};
+        int[] icons = {NavIconDrawable.ALBUM, NavIconDrawable.CHART,
+                NavIconDrawable.HEART, NavIconDrawable.PERSON};
         for (int i = 0; i < tabIconViews.size() && i < icons.length; i++) {
             boolean selected = i + 1 == currentTab;
             tabIconViews.get(i).setImageDrawable(new NavIconDrawable(
@@ -2206,12 +2219,13 @@ public class LxActivity extends AppCompatActivity {
         searchRow.setVisibility(View.VISIBLE);
         bottomNav.setVisibility(View.VISIBLE);
         detailKind = "";
-        if (currentTab == 3) refreshMyPage();
+        if (currentTab == 3) refreshMyListsPage();
+        if (currentTab == 4) refreshMyPage();
     }
 
     private void loadDetail(boolean firstPage) {
         if ("favorite".equals(detailKind) || "download".equals(detailKind)
-                || "dislike".equals(detailKind)) {
+                || "dislike".equals(detailKind) || "userlist".equals(detailKind)) {
             detailSeq++;
             detailLoading = false;
             detailHasMore = false;
@@ -2227,6 +2241,12 @@ public class LxActivity extends AppCompatActivity {
                 detailStatus.setText(detailSongs.isEmpty()
                         ? "暂无已下载歌曲（歌曲长按菜单里下载）"
                         : "共 " + detailSongs.size() + " 首（点击播放，长按删除下载）");
+            } else if ("userlist".equals(detailKind)) {
+                detailSongs.clear();
+                detailSongs.addAll(loadUserListSongs(detailSource, detailId));
+                detailStatus.setText(detailSongs.isEmpty()
+                        ? "歌单里还没有歌曲（播放页收藏时可加进歌单）"
+                        : "共 " + detailSongs.size() + " 首（长按更多操作）");
             } else {
                 detailSongs.clear();
                 detailSongs.addAll(loadDislikeSongs());
@@ -2417,6 +2437,144 @@ public class LxActivity extends AppCompatActivity {
         String get();
     }
 
+    // ------------------------------------------------------------------ 我的歌单页
+
+    /**
+     * 我的歌单独立页（changes22，底栏第三项）：原设置顶部的我的收藏/
+     * 已下载/本地音乐移来此处，下接用户歌单（播放页收藏新建的 userLists
+     * + 备份导入的官方 lists，love 已同步为收藏不重复列）。点行进详情页
+     * （favorite/download/local/userlist 共用 detail 页）。每次切到本页
+     * refreshMyListsPage 重建用户歌单行与计数，收藏/下载变化即时跟上。
+     */
+    private View buildMyListsPage() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(pageBg());
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(16), dp(4), dp(16), dp(24));
+        page.setClipChildren(false);
+        page.setClipToPadding(false);
+        scroll.addView(page);
+
+        page.addView(sectionTitle("我的歌单"));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(cardBg(), dp(16)));
+        clipRounded(card, 16);
+        card.setElevation(dp(2));
+        card.setPadding(dp(16), dp(8), dp(16), dp(12));
+        favoriteCount = new TextView(this);
+        card.addView(entryRow("我的收藏", favoriteCount,
+                v -> openDetail("favorite", "", "", "我的收藏")));
+        card.addView(divider());
+        downloadCount = new TextView(this);
+        card.addView(entryRow("已下载", downloadCount,
+                v -> openDetail("download", "", "", "已下载")));
+        card.addView(divider());
+        TextView localCount = new TextView(this);
+        localCount.setText("›");
+        card.addView(entryRow("本地音乐", localCount, v -> {
+            if (LxLocalMusic.hasPermission(this)) {
+                openDetail("local", "", "", "本地音乐");
+            } else {
+                toast("需要本地音乐权限才能扫描歌曲");
+                LxLocalMusic.requestPermission(this);
+            }
+        }));
+        page.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        page.addView(sectionTitle("自建歌单"));
+        myListsBox = new LinearLayout(this);
+        myListsBox.setOrientation(LinearLayout.VERTICAL);
+        myListsBox.setClipChildren(false);
+        myListsBox.setClipToPadding(false);
+        page.addView(myListsBox);
+        refreshMyListsPage();
+        return scroll;
+    }
+
+    /** 重建自建歌单行（userLists + 导入 lists）并刷新收藏/下载计数。 */
+    private void refreshMyListsPage() {
+        refreshMyCounts();
+        if (myListsBox == null) return;
+        myListsBox.removeAllViews();
+        List<String[]> rows = new ArrayList<>(); // {key, id, name, count}
+        try {
+            JsonObject root = JsonParser.parseString(
+                    store.read(LxStore.PLAYLISTS, "{}")).getAsJsonObject();
+            collectUserListRows(root, "userLists", "songs", rows);
+            collectUserListRows(root, "lists", "list", rows);
+        } catch (Exception ignored) {
+        }
+        if (rows.isEmpty()) {
+            myListsBox.addView(smallText("暂无自建歌单，播放页点收藏可新建列表并把歌曲加进来"));
+            return;
+        }
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(rounded(cardBg(), dp(16)));
+        clipRounded(card, 16);
+        card.setElevation(dp(2));
+        card.setPadding(dp(16), dp(8), dp(16), dp(12));
+        for (int i = 0; i < rows.size(); i++) {
+            String[] row = rows.get(i);
+            TextView count = new TextView(this);
+            count.setText(row[3] + " 首 ›");
+            final String key = row[0];
+            final String id = row[1];
+            final String name = row[2];
+            card.addView(entryRow(name, count,
+                    v -> openDetail("userlist", key, id, name)));
+            if (i < rows.size() - 1) card.addView(divider());
+        }
+        myListsBox.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void collectUserListRows(JsonObject root, String key, String songsKey,
+                                     List<String[]> rows) {
+        if (!root.has(key) || !root.get(key).isJsonArray()) return;
+        for (JsonElement el : root.getAsJsonArray(key)) {
+            if (!el.isJsonObject()) continue;
+            JsonObject item = el.getAsJsonObject();
+            String id = jsonStr(item, "id");
+            if ("love".equals(id)) continue; // 已同步为「我的收藏」
+            String name = jsonStr(item, "name");
+            if (name.isEmpty()) name = "未命名歌单";
+            int count = item.has(songsKey) && item.get(songsKey).isJsonArray()
+                    ? item.getAsJsonArray(songsKey).size() : 0;
+            rows.add(new String[]{key, id, name, String.valueOf(count)});
+        }
+    }
+
+    /** 用户歌单歌曲：key=userLists（songs）或 lists（list），字段与收藏同构。 */
+    private List<LxSong> loadUserListSongs(String key, String id) {
+        List<LxSong> result = new ArrayList<>();
+        try {
+            JsonObject root = JsonParser.parseString(
+                    store.read(LxStore.PLAYLISTS, "{}")).getAsJsonObject();
+            String songsKey = "lists".equals(key) ? "list" : "songs";
+            if (!root.has(key) || !root.get(key).isJsonArray()) return result;
+            for (JsonElement el : root.getAsJsonArray(key)) {
+                if (!el.isJsonObject()) continue;
+                JsonObject item = el.getAsJsonObject();
+                if (!id.equals(jsonStr(item, "id"))) continue;
+                if (item.has(songsKey) && item.get(songsKey).isJsonArray()) {
+                    for (JsonElement songEl : item.getAsJsonArray(songsKey)) {
+                        if (songEl.isJsonObject()) {
+                            result.add(songFromJson(songEl.getAsJsonObject()));
+                        }
+                    }
+                }
+                break;
+            }
+        } catch (Exception ignored) {
+        }
+        return result;
+    }
+
     private View buildMyPage() {
         ensureWebDav();
         ScrollView scroll = new ScrollView(this);
@@ -2428,26 +2586,24 @@ public class LxActivity extends AppCompatActivity {
         myPageRoot = page;
         scroll.addView(page);
 
-        // ---- 我的歌单（多加功能，保留在顶部） ----
-        page.addView(sectionTitle("我的歌单"));
-        favoriteCount = new TextView(this);
-        page.addView(entryRow("我的收藏", favoriteCount,
-                v -> openDetail("favorite", "", "", "我的收藏")));
-        page.addView(divider());
-        downloadCount = new TextView(this);
-        page.addView(entryRow("已下载", downloadCount,
-                v -> openDetail("download", "", "", "已下载")));
-        page.addView(divider());
-        TextView localCount = new TextView(this);
-        localCount.setText("›");
-        page.addView(entryRow("本地音乐", localCount, v -> {
-            if (LxLocalMusic.hasPermission(this)) {
-                openDetail("local", "", "", "本地音乐");
-            } else {
-                toast("需要本地音乐权限才能扫描歌曲");
-                LxLocalMusic.requestPermission(this);
-            }
-        }));
+        // ---- 音源导入（changes22 移到设置顶部，第一眼可达） ----
+        // 「我的歌单」已移出设置、成底栏独立页（buildMyListsPage）。
+        page.addView(sectionTitle("音源导入"));
+        page.addView(settingLabel("自定义源"));
+        apiSourceList = new LinearLayout(this);
+        apiSourceList.setOrientation(LinearLayout.VERTICAL);
+        page.addView(apiSourceList);
+        Button apiManageBtn = primaryButton("自定义源管理");
+        apiManageBtn.setOnClickListener(v -> showApiSourceManageDialog());
+        page.addView(buttonRow(apiManageBtn));
+        rebuildApiSourceList();
+        page.addView(settingRadio("歌曲来源名称",
+                new String[][]{{"real", "原名"}, {"alias", "别名"}},
+                "common.sourceNameType", "alias",
+                value -> {
+                    refreshSourceChipLabels();
+                    notifySongAdapters();
+                }));
         page.addView(divider());
 
         // ---- 1. 基本设置 ----
@@ -2520,22 +2676,7 @@ public class LxActivity extends AppCompatActivity {
         page.addView(settingRadio("分享方式",
                 new String[][]{{"system", "使用系统分享"}, {"clipboard", "复制到剪贴板"}},
                 "common.shareType", "system", null));
-        // 自定义源（单选列表竖排 + 自定义源管理弹窗）
-        page.addView(settingLabel("自定义源"));
-        apiSourceList = new LinearLayout(this);
-        apiSourceList.setOrientation(LinearLayout.VERTICAL);
-        page.addView(apiSourceList);
-        Button apiManageBtn = primaryButton("自定义源管理");
-        apiManageBtn.setOnClickListener(v -> showApiSourceManageDialog());
-        page.addView(buttonRow(apiManageBtn));
-        rebuildApiSourceList();
-        page.addView(settingRadio("歌曲来源名称",
-                new String[][]{{"real", "原名"}, {"alias", "别名"}},
-                "common.sourceNameType", "alias",
-                value -> {
-                    refreshSourceChipLabels();
-                    notifySongAdapters();
-                }));
+        // 自定义源已移到设置顶部「音源导入」分区（changes22）
         page.addView(divider());
 
         // ---- 2. 播放设置 ----
@@ -4137,7 +4278,8 @@ public class LxActivity extends AppCompatActivity {
         notifySongAdapters();
         refreshSourceChipLabels();
         refreshHeaderButtons();
-        if (favoriteCount == null) return;
+        refreshMyListsPage();
+        if (myPageRoot == null) return;
         refreshMyCounts();
         refreshSleepStatus();
         refreshSettingControls();
@@ -5086,6 +5228,8 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(12), dp(4), dp(12), dp(4));
+        row.setClipChildren(false);
+        row.setClipToPadding(false);
         GridHolder holder = new GridHolder();
         for (int i = 0; i < holder.cells.length; i++) {
             holder.cells[i] = buildPlaylistCard();
@@ -5166,6 +5310,8 @@ public class LxActivity extends AppCompatActivity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(16), dp(5), dp(16), dp(5));
+        row.setClipChildren(false);
+        row.setClipToPadding(false);
         row.setLayoutParams(new AbsListView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         PlaylistHolder holder = new PlaylistHolder();
@@ -5696,6 +5842,9 @@ public class LxActivity extends AppCompatActivity {
                 clipRounded(card, 16);
                 card.setElevation(dp(2));
                 card.setPadding(dp(16), dp(8), dp(16), dp(12));
+                // 卡片投影不被父容器方形裁切露灰方边（changes22 边角清理）
+                page.setClipChildren(false);
+                page.setClipToPadding(false);
                 page.addView(card, new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -6085,6 +6234,7 @@ public class LxActivity extends AppCompatActivity {
         static final int PLAY = 4;
         static final int PAUSE = 5;
         static final int NEXT = 6;
+        static final int HEART = 7;
 
         private final int type;
         private final int sizePx;
@@ -6174,6 +6324,20 @@ public class LxActivity extends AppCompatActivity {
                     canvas.drawRoundRect(new RectF(cx + 5f * u, cy - 7f * u, cx + 8f * u, cy + 7f * u),
                             1.2f * u, 1.2f * u, paint);
                     paint.setStyle(Paint.Style.STROKE);
+                    break;
+                }
+                case HEART: {
+                    Path path = new Path();
+                    path.moveTo(cx, cy + 7f * u);
+                    path.cubicTo(cx - 9f * u, cy + 1f * u, cx - 7.5f * u, cy - 7f * u,
+                            cx - 3.5f * u, cy - 7f * u);
+                    path.cubicTo(cx - 1.2f * u, cy - 7f * u, cx, cy - 5.2f * u, cx, cy - 3.6f * u);
+                    path.cubicTo(cx, cy - 5.2f * u, cx + 1.2f * u, cy - 7f * u,
+                            cx + 3.5f * u, cy - 7f * u);
+                    path.cubicTo(cx + 7.5f * u, cy - 7f * u, cx + 9f * u, cy + 1f * u,
+                            cx, cy + 7f * u);
+                    path.close();
+                    canvas.drawPath(path, paint);
                     break;
                 }
                 default:

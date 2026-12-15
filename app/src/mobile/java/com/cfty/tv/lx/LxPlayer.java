@@ -5,6 +5,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -95,6 +96,8 @@ public class LxPlayer {
     public static final String KEY_LAST_SONG = "player.lastSong";
     public static final String KEY_CACHE_SIZE = "player.cacheSize";
     public static final String KEY_AUDIO_OFFLOAD = "player.isEnableAudioOffload";
+    /** 播放速度（官方同键，0.6~2.0，默认 1）。 */
+    public static final String KEY_PLAYBACK_RATE = "player.playbackRate";
     public static final String KEY_DISLIKE_RULES = "dislike.rules";
     /** lastQueue 最多持久化的歌曲数，防超大歌单把 settings.json 撑爆。 */
     private static final int MAX_PERSIST_QUEUE = 1000;
@@ -127,6 +130,8 @@ public class LxPlayer {
     private boolean prepared;
     private boolean playing;
     private boolean completed;
+    /** 当前播放速度（构造时读 player.playbackRate，切歌/恢复时重新应用）。 */
+    private float playbackRate = 1f;
     /** 代次：每次切歌/新 URL 自增，迟到的 prepare/error 回调据此丢弃。 */
     private int generation;
     private UrlProvider urlProvider;
@@ -158,6 +163,7 @@ public class LxPlayer {
         this.context = context.getApplicationContext();
         // 播放模式持久化：启动时按 player.togglePlayMethod 恢复（无键/非法值保持列表循环）
         mode = settingToMode(store().getSettingString(KEY_TOGGLE_PLAY_METHOD, ""), MODE_LIST_LOOP);
+        playbackRate = clampRate((float) store().getSettingDouble(KEY_PLAYBACK_RATE, 1.0));
     }
 
     public static LxPlayer get(Context context) {
@@ -433,6 +439,45 @@ public class LxPlayer {
                 Log.w(TAG, "seek failed: " + e.getMessage());
             }
         });
+    }
+
+    // ---------- 播放速度 ----------
+
+    /** 当前播放速度（0.6~2.0）。 */
+    public float playbackRate() {
+        return playbackRate;
+    }
+
+    /**
+     * 设置播放速度并持久化（官方 player.playbackRate，范围 0.6~2.0）。
+     * 正在播放时立即应用到 MediaPlayer（PlaybackParams 保音调）；
+     * 暂停/未准备时只记值，恢复播放与切歌 prepared 后自动应用——
+     * 暂停态直接 setPlaybackParams 在部分 ROM 会误触发起播，故不在暂停时下发。
+     */
+    public void setPlaybackRate(float rate) {
+        playbackRate = clampRate(rate);
+        store().putSetting(KEY_PLAYBACK_RATE, (double) playbackRate);
+        runOnMain(() -> {
+            if (playing) applyPlaybackRate();
+        });
+    }
+
+    private static float clampRate(float rate) {
+        if (Float.isNaN(rate) || rate <= 0f) return 1f;
+        return Math.max(0.6f, Math.min(2.0f, rate));
+    }
+
+    /** 把 playbackRate 下发到当前 MediaPlayer（须 prepared 且在播放/刚 start 后调用）。 */
+    private void applyPlaybackRate() {
+        if (player == null || !prepared) return;
+        try {
+            PlaybackParams params = new PlaybackParams();
+            params.setSpeed(playbackRate);
+            params.setPitch(1f);
+            player.setPlaybackParams(params);
+        } catch (Exception e) {
+            Log.w(TAG, "setPlaybackParams failed: " + e.getMessage());
+        }
     }
 
     // ---------- 定时关闭 ----------
@@ -796,6 +841,7 @@ public class LxPlayer {
                 }
                 mp.start();
                 playing = true;
+                applyPlaybackRate();
                 notifyPlayState();
             });
             player.setOnCompletionListener(mp -> {
@@ -842,6 +888,7 @@ public class LxPlayer {
         try {
             player.start();
             playing = true;
+            applyPlaybackRate();
             LxPlayService.start(context);
         } catch (Exception e) {
             notifyError("播放失败：" + e.getMessage());
