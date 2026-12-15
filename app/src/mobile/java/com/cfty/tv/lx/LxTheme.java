@@ -31,7 +31,8 @@ import java.util.List;
  * 其余 14 个官方主题删除。旧存 theme.id 是已删主题时 isValidId 返回
  * false，selectedId()/byId() 一律回退天扬红，不需要迁移步骤。
  * 天扬灰 primary 不用官方浅灰、改天扬红点缀：播放页当前行/指示点等
- * 选中态直接取 primaryColor，暗色下仍是红系，与 accentColor 统一。
+ * 直接取 primaryColor，暗色下仍是红系，与 accentColor 统一；
+ * 开关/分段等选中填充走 selectedBackgroundColor（changes30 白底深字）。
  * 派生色按官方 colorUtils.js 的 RGB_Linear_Shade 线性明暗算法 +
  * utils.js 的步进规则复刻：浅色主题 dark 档每步 -0.1、light 档
  * 每步 +0.2，深色主题（black）反之。
@@ -190,8 +191,8 @@ public class LxTheme {
         /** 三级文字/说明 --label-3。 */
         public int label3Color() { return dark ? argb(140, 235, 235, 245) : argb(140, 60, 60, 67); }
 
-        /** 天扬红 --accent（网易云式正红 #EC4141），只做点缀（选中态/分段器/进度），
-         *  与播放页 ACCENT 同色，全站统一一种红。 */
+        /** 天扬红 --accent（网易云式正红 #EC4141），只做点缀（播放键/当前行/
+         *  收藏/进度等），与播放页 ACCENT 同色，全站统一一种红。 */
         public int accentColor() { return rgb(236, 65, 65); }
 
         /** 天扬红深一档（按下/小字链接）。 */
@@ -205,9 +206,8 @@ public class LxTheme {
 
         /**
          * 普通按钮底色（changes29 老楚定版）：天扬灰下大红按钮铺满太刺眼，
-         * 改深灰底（surface2 一档）+ 白字，天扬红只留给选中态/点缀
-         * （分段器选中段、开关开档、底栏选中、进度/收藏等 accent 不动）；
-         * 天扬红（亮）主题保持红底白字，品牌色不丢。
+         * 改深灰底（surface2 一档）+ 白字；天扬红（亮）主题保持红底白字，
+         * 品牌色不丢。选中态见 selectedBackgroundColor（changes30）。
          */
         public int buttonBackgroundColor() { return dark ? rgb(82, 82, 100) : accentColor(); }
 
@@ -216,6 +216,21 @@ public class LxTheme {
 
         /** 普通按钮字色：两主题都白字（深灰底/红底都压得住）。 */
         public int buttonTextColor() { return rgb(255, 255, 255); }
+
+        /**
+         * 选中态底色（changes30 老楚定版）：天扬灰下开关/分段选中段
+         * 满红太别扭，照大厂深色做法改白底深字，红只留播放键/当前行/
+         * 收藏等点缀；天扬红（亮）主题保持红底白字不变。
+         * 全站选中填充（设置分段/开关、播放页设置 chips 等）统一走这里。
+         */
+        public int selectedBackgroundColor() {
+            return dark ? rgb(245, 245, 247) : accentColor();
+        }
+
+        /** 选中态字色：与 selectedBackgroundColor 配对（天扬灰深字、亮色白字）。 */
+        public int selectedTextColor() {
+            return dark ? rgb(28, 28, 30) : rgb(255, 255, 255);
+        }
 
         public int onPrimaryColor() {
             double luminance = (0.299 * red(primaryColor)

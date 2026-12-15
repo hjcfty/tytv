@@ -102,9 +102,10 @@ import java.util.regex.Pattern;
  * 版式调整（老楚实测后商定，解决左上大标题+右上四图标+底行三按钮
  * 挤压黑胶唱片、唱片上方被切）：顶栏只留左返回键 + 正中间歌名/歌手·
  * 专辑两行居中标题 + 右侧等宽占位保真居中；播放三键下面一行五等分
- * 小图标功能行（定时/音质/收藏/队列/更多，图标+小字标签竖排）替代
- * 原底行三个大按钮，控制行右端队列键去掉留等宽空格；⋯ 菜单去重
- * （已在功能行的不再重复），slider 播放页设置收进 ⋯ 菜单；黑胶尺寸
+ * 小图标功能行（定时/音质/收藏/评论/更多，图标+小字标签竖排，
+ * changes30 评论由 ⋯ 菜单移入）替代原底行三个大按钮，队列在控制行
+ * 右端；⋯ 菜单去重（已在功能行的不再重复、「添加到歌单」已删），
+ * slider 播放页设置收进 ⋯ 菜单；黑胶尺寸
  * 按 pager 实际可用高度动态收放，整盘完整显示不被切。
  *
  * changes11 B 路（老楚改进）：沉浸式全屏（内容延伸到状态栏/导航栏下，
@@ -152,8 +153,6 @@ public class LxPlayActivity extends AppCompatActivity {
     /** 封面请求序号：每次 glideCover +1，迟到的 Glide/取色回调凭序号丢弃。 */
     private int coverSeq = 0;
     private IconView backIcon;
-    private IconView addIcon;
-    private IconView commentIcon;
     // changes13 老楚黑胶风：封面主色浅渐变背景（平滑过渡）+ 三行歌词 + 人性化控制行
     private GradientDrawable bgGradient;
     private int bgTopColor = Color.rgb(206, 228, 246);
@@ -164,14 +163,16 @@ public class LxPlayActivity extends AppCompatActivity {
     private LinearLayout lyricBoxView;
     private final List<TextView> lyricLineViews = new ArrayList<>();
     private int lyricLineCount = 3;
-    // 播放三键下面的四格功能行（定时/音质/收藏/更多；队列已移控制行右端）：
-    // 图标+小字标签竖排，状态刷新见 refreshFuncRow()/refreshTimerIcon()
+    // 播放三键下面的五格功能行（定时/音质/收藏/评论/更多；队列已移控制行右端，
+    // changes30 评论由 ⋯ 菜单移入、收藏右边）：图标+小字标签竖排，
+    // 状态刷新见 refreshFuncRow()/refreshTimerIcon()
     private IconView timerIcon;
     private TextView timerLabelView;
     private IconView qualityIcon;
     private TextView qualityLabelView;
     private IconView favoriteIcon;
     private TextView favoriteLabelView;
+    private IconView commentIcon;
     private IconView queueIcon;
     private IconView funcMoreIcon;
     /** 功能行全部小字标签（主题刷新时统一刷次要色，激活态再由刷新函数覆红）。 */
@@ -526,11 +527,10 @@ public class LxPlayActivity extends AppCompatActivity {
         // 功能行图标/标签先刷基础色，定时/收藏激活红由下方
         // refreshTimerIcon()/refreshFuncRow() 再覆上
         if (qualityIcon != null) qualityIcon.setIconColor(fgMain());
+        if (commentIcon != null) commentIcon.setIconColor(fgMain());
         if (queueIcon != null) queueIcon.setIconColor(fgMain());
         if (funcMoreIcon != null) funcMoreIcon.setIconColor(fgMain());
         for (TextView label : funcLabelViews) label.setTextColor(fgSub());
-        if (addIcon != null) addIcon.setIconColor(fgSub());
-        if (commentIcon != null) commentIcon.setIconColor(fgSub());
         if (modeIcon != null) modeIcon.setIconColor(fgMain());
         refreshTimerIcon();
         refreshDesktopIcon();
@@ -1209,9 +1209,9 @@ public class LxPlayActivity extends AppCompatActivity {
                 new LinearLayout.LayoutParams(0, dp(76), 0.7f));
         playerBox.addView(controls);
 
-        // 功能行：播放三键下面一行四等分小图标格子（图标+小字标签竖排、
-        // 整格可点），顺序定时/音质/收藏/更多（队列在控制行右端），
-        // 桌面歌词/加歌单/评论/设置在 ⋯ 菜单
+        // 功能行：播放三键下面一行五等分小图标格子（图标+小字标签竖排、
+        // 整格可点），顺序定时/音质/收藏/评论/更多（队列在控制行右端，
+        // changes30 评论由 ⋯ 菜单移入收藏右边），桌面歌词/设置在 ⋯ 菜单
         LinearLayout funcRow = new LinearLayout(this);
         funcRow.setOrientation(LinearLayout.HORIZONTAL);
         funcRow.setPadding(0, dp(2), 0, 0);
@@ -1231,6 +1231,10 @@ public class LxPlayActivity extends AppCompatActivity {
         favoriteLabelView = funcLabel("收藏");
         funcRow.addView(funcCell(favoriteIcon, favoriteLabelView, "收藏",
                 v -> showFavoriteSheet()),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        commentIcon = new IconView(this, "comment", fgMain(), dp(22));
+        funcRow.addView(funcCell(commentIcon, funcLabel("评论"), "评论",
+                v -> showComments()),
                 new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         funcMoreIcon = new IconView(this, "more", fgMain(), dp(22));
         funcRow.addView(funcCell(funcMoreIcon, funcLabel("更多"), "更多",
@@ -1831,10 +1835,10 @@ public class LxPlayActivity extends AppCompatActivity {
     }
 
     /**
-     * ⋯ 菜单（功能行「更多」）：只留功能行没有的本壳能力——添加到歌单/
-     * 评论/下载/删除下载/桌面歌词/播放页设置/分享/歌曲信息；播放列表/
-     * 音质切换/定时关闭/收藏已在功能行，不再重复（slider 播放页设置
-     * 原在顶栏，现收进这里）。
+     * ⋯ 菜单（功能行「更多」）：只留功能行没有的本壳能力——下载/删除下载/
+     * 桌面歌词/播放页设置/分享/歌曲信息；播放列表/音质切换/定时关闭/
+     * 收藏/评论已在功能行，不再重复（changes30「添加到歌单」删掉，
+     * 收藏格的收藏窗已覆盖加到歌单；slider 播放页设置原在顶栏，现收进这里）。
      */
     private void showMoreSheet() {
         if (!alive()) return;
@@ -1888,11 +1892,6 @@ public class LxPlayActivity extends AppCompatActivity {
         list.addView(head);
         list.addView(menuDivider());
 
-        list.addView(menuRow("add-music", "添加到歌单", "›", false, v -> showAddToListSheet()));
-        list.addView(menuRow("comment", "评论", "", false, v -> {
-            dismissSheet();
-            showComments();
-        }));
         if (!local) {
             String dlValue = downloading
                     ? (downloadPercent >= 0 ? downloadPercent + "%" : "下载中…")
@@ -2234,7 +2233,7 @@ public class LxPlayActivity extends AppCompatActivity {
         sb.append(key).append("：").append(value).append('\n');
     }
 
-    // ------------------------------------------------------------------ 添加到歌单（官方 MusicAddModal）
+    // ------------------------------------------------------------------ 收藏到（官方 MusicAddModal，功能行收藏格入口）
 
     /**
      * 官方 MusicAddModal：标题「将 X 添加到」+ 我的列表（含收藏）+ 新建列表。
@@ -2595,8 +2594,10 @@ public class LxPlayActivity extends AppCompatActivity {
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(14), dp(8), dp(14), dp(8));
             boolean selected = alignId.equals(currentAlign);
-            chip.setTextColor(selected ? Color.WHITE : LxActivity.TEXT_MAIN);
-            chip.setBackground(rounded(selected ? LxActivity.PRIMARY : LxActivity.CHIP_BG, dp(16)));
+            // changes30 选中态统一：天扬灰白底深字、天扬红红底白字
+            chip.setTextColor(selected ? theme.selectedTextColor() : LxActivity.TEXT_MAIN);
+            chip.setBackground(rounded(selected ? theme.selectedBackgroundColor()
+                    : LxActivity.CHIP_BG, dp(16)));
             chip.setOnClickListener(v -> {
                 store.putSetting("playDetail.style.align", alignId);
                 if (lyricAdapter != null) lyricAdapter.notifyDataSetChanged();
@@ -2627,8 +2628,10 @@ public class LxPlayActivity extends AppCompatActivity {
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(16), dp(8), dp(16), dp(8));
             boolean selected = lines == lyricLineCount;
-            chip.setTextColor(selected ? Color.WHITE : LxActivity.TEXT_MAIN);
-            chip.setBackground(rounded(selected ? LxActivity.PRIMARY : LxActivity.CHIP_BG, dp(16)));
+            // changes30 选中态统一：天扬灰白底深字、天扬红红底白字
+            chip.setTextColor(selected ? theme.selectedTextColor() : LxActivity.TEXT_MAIN);
+            chip.setBackground(rounded(selected ? theme.selectedBackgroundColor()
+                    : LxActivity.CHIP_BG, dp(16)));
             chip.setOnClickListener(v -> {
                 store.putSetting(KEY_LYRIC_LINES, (long) lines);
                 applyLyricLineCount();

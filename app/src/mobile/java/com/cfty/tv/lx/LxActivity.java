@@ -733,6 +733,16 @@ public class LxActivity extends AppCompatActivity {
                 : (theme == null ? Color.WHITE : theme.onPrimaryColor());
     }
 
+    /** 选中态底色（changes30）：天扬灰白底、天扬红红底，见 LxTheme。 */
+    private int selectedBg() {
+        return cachedTheme != null ? cachedTheme.selectedBackgroundColor() : primary();
+    }
+
+    /** 选中态字色（changes30）：与 selectedBg 配对，天扬灰深字、亮色白字。 */
+    private int selectedText() {
+        return cachedTheme != null ? cachedTheme.selectedTextColor() : Color.WHITE;
+    }
+
     /**
      * 把当前主题色写进静态字段（播放页共用）并刷新状态栏；界面其余部分靠重建生效。
      * theme.current() 一次读 settings 派生全部颜色并缓存：原写法每个取色方法都
@@ -3757,7 +3767,8 @@ public class LxActivity extends AppCompatActivity {
 
     /**
      * 胶囊分段选择器（照网页播放器 .seg）：fill 底圆角 8 内衬 2，
-     * 选中段标志红底白字，未选二级灰字。options 为 {value, 文案}，
+     * 选中段走 selectedBg/selectedText（天扬灰白底深字、天扬红红底白字，
+     * changes30），未选二级灰字。options 为 {value, 文案}，
      * refresher 负责按当前值刷选中态并登记进 settingRefreshers 由调用方完成。
      */
     private LinearLayout segControl(String[][] options, List<TextView> segments,
@@ -3792,8 +3803,8 @@ public class LxActivity extends AppCompatActivity {
         for (int i = 0; i < options.length; i++) {
             boolean selected = options[i][0].equals(current);
             TextView segment = segments.get(i);
-            segment.setBackground(selected ? rounded(primary(), dp(6)) : null);
-            segment.setTextColor(selected ? Color.WHITE : TEXT_SUB);
+            segment.setBackground(selected ? rounded(selectedBg(), dp(6)) : null);
+            segment.setTextColor(selected ? selectedText() : TEXT_SUB);
             segment.setAlpha(selected ? 1f : 0.72f);
         }
     }
@@ -6798,8 +6809,8 @@ public class LxActivity extends AppCompatActivity {
             if (!(child instanceof TextView)) continue;
             boolean isSelected = selected != null && selected.equals(child.getTag());
             TextView chip = (TextView) child;
-            chip.setBackground(rounded(isSelected ? primary() : CHIP_BG, dp(4)));
-            chip.setTextColor(isSelected ? onPrimary() : TEXT_MAIN);
+            chip.setBackground(rounded(isSelected ? selectedBg() : CHIP_BG, dp(4)));
+            chip.setTextColor(isSelected ? selectedText() : TEXT_MAIN);
         }
     }
 
