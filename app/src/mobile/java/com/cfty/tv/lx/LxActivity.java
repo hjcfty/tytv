@@ -174,7 +174,6 @@ public class LxActivity extends AppCompatActivity {
     private boolean updatingSettings = false;
     private boolean showAlbumName = false;
     private boolean showInterval = true;
-    private boolean pendingDesktopLyric = false;
 
     private FrameLayout content;
     private View searchRow;
@@ -397,8 +396,6 @@ public class LxActivity extends AppCompatActivity {
     private Button downloadSafClearBtn;
     private TextView downloadAuthHint;
     private Button downloadAuthBtn;
-    /** 桌面歌词悬浮窗关闭/开启时即时刷设置开关（changes32）。 */
-    private final Runnable desktopStateListener = () -> ui(this::refreshSettingControls);
     private final List<Runnable> settingRefreshers = new ArrayList<>();
     private ProgressBar progress;
     /** 已预加载封面 key（url|圆角|尺寸档），防滚动中重复 preload；过大时清空重记。 */
@@ -421,7 +418,6 @@ public class LxActivity extends AppCompatActivity {
         // 恢复队列、自动同步）全部挪到首帧后的 startDeferredInit。
         store = new LxStore(this);
         theme = new LxTheme(this);
-        LxDesktopLyric.addStateListener(desktopStateListener);
         // changes25：字体大小/字体阴影设置已删，字号恒标准倍率、阴影恒关，
         // 旧存值（fontSize/theme.fontShadow/theme.dynamicBg）一律不再读取。
         // changes32：热门/历史搜索默认开启。旧版存量可能存了关，一次性拨回开，
@@ -619,7 +615,7 @@ public class LxActivity extends AppCompatActivity {
         synchronized (initLock) {
             if (engine == null) {
                 if (engineInitDone) {
-                    toast("音源引擎初始化失败，请退出落雪重进");
+                    toast("音源引擎初始化失败，请重新进入");
                 } else {
                     pendingEngineTasks.add(task);
                     toast("音源引擎初始化中，稍后自动继续");
@@ -667,14 +663,6 @@ public class LxActivity extends AppCompatActivity {
         refreshMiniPlayer();
         mainHandler.removeCallbacks(miniTick);
         mainHandler.postDelayed(miniTick, 500);
-        // 从悬浮窗权限设置页回来：已授权则直接打开桌面歌词
-        if (pendingDesktopLyric && LxDesktopLyric.canDraw(this)) {
-            pendingDesktopLyric = false;
-            if (LxDesktopLyric.start(this)) {
-                LxDesktopLyric.refreshSettings(this);
-                toast("桌面歌词已开启");
-            }
-        }
         if (currentTab == 4) refreshMyPage();
         else {
             // 不在设置页也刷一遍已建设置控件：悬浮窗关闭等外部变化回来即对
@@ -697,7 +685,6 @@ public class LxActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        LxDesktopLyric.removeStateListener(desktopStateListener);
         // 注意：不取消 startDeferredInit 的 postDelayed——引擎初始化与排队取链
         // 必须完成（播放不因快速退出落雪而丢），其界面更新有 ui()/alive() 守卫。
         mainHandler.removeCallbacks(miniTick);
@@ -3479,10 +3466,10 @@ public class LxActivity extends AppCompatActivity {
         page.addView(divider());
 
         // ---- 3. 桌面歌词 ----
+        // changes34：开关与播放页「更多」重复，归播放页一处；此处只留外观设置（内核不动）。
+        // 播放速度/歌词行数核对本就只在播放页设置弹层，设置里无重复入口。
         page.addView(sectionTitle("桌面歌词"));
-        page.addView(settingCheckCustom("显示歌词", null,
-                () -> store.getSettingBoolean("desktopLyric.enable", false),
-                checked -> setDesktopLyricEnabled(checked)));
+        page.addView(smallText("开关在播放页「更多」菜单中，此处调整桌面歌词外观。"));
         page.addView(settingCheck("锁定歌词", null,
                 "desktopLyric.isLock", false,
                 checked -> LxDesktopLyric.refreshSettings(this)));
@@ -3554,10 +3541,9 @@ public class LxActivity extends AppCompatActivity {
 
         // ---- 6. 数据同步（官方形态 + 坚果云 WebDAV 多加功能并入） ----
         page.addView(sectionTitle("数据同步"));
-        page.addView(smallText("通过坚果云 WebDAV 同步全量数据：歌单、收藏、音源脚本与全部设置偏好"
-                + "（不含下载的歌曲文件，请用坚果云第三方应用密码）。开启后自动同步："
-                + "打开落雪时拉取云端比对，本地有变化时延时合并自动上传；"
-                + "两边都有变化时不擅自覆盖，等你点「立即同步」选择方向。"));
+        page.addView(smallText("通过坚果云 WebDAV 同步歌单、收藏、音源与设置（不含下载的歌曲文件）。"
+                + "开启后自动同步：打开时拉取云端比对，本地变化后延时上传；"
+                + "两边都有变化时，请点「立即同步」选择方向。请使用坚果云第三方应用密码。"));
         page.addView(settingCheckCustom("启用同步", null,
                 () -> webDav.isAutoSync(),
                 checked -> {
@@ -3622,10 +3608,10 @@ public class LxActivity extends AppCompatActivity {
 
         // ---- 7. 备份与恢复 ----
         page.addView(sectionTitle("备份与恢复"));
-        page.addView(settingLabel("全量备份（音源、歌单列表与设置）"));
-        page.addView(smallText("全量备份含音源、歌单列表（收藏与歌单）与设置，可导出文件后在其它设备恢复；"
-                + "导入也兼容官方/桌面版只含列表的备份文件（lx_list），会自动识别并导入列表。"
-                + "导出直接写入「天扬影视/备份数据」，无权限时改用系统文件选择器。"));
+        page.addView(settingLabel("全量备份"));
+        page.addView(smallText("包含音源、歌单、收藏、设置与同步账号（含应用密码）。"
+                + "导出到「天扬影视/备份数据」，可在其它设备导入恢复；"
+                + "也兼容只含列表的备份文件。请妥善保管备份文件。"));
         Button exportBtn = primaryButton("导出备份");
         exportBtn.setOnClickListener(v -> exportToDownloadDir());
         Button importBtn = primaryButton("导入恢复");
@@ -3634,14 +3620,14 @@ public class LxActivity extends AppCompatActivity {
         page.addView(divider());
 
         // ---- 7.5 目录（changes32 定版：天扬影视/音乐 + 天扬影视/备份数据） ----
-        page.addView(sectionTitle("下载目录"));
+        page.addView(sectionTitle("存储目录"));
         downloadDirText = smallText("");
         page.addView(downloadDirText);
-        downloadAuthHint = smallText("授权「所有文件访问」后，歌曲存到手机根目录"
-                + "「天扬影视/音乐」、备份与索引存到「天扬影视/备份数据」，文件管理器里好找；"
-                + "不授权则存在应用目录，卸载应用时会一起删除。");
+        page.addView(smallText("选择的是总目录：歌曲存入其中的「音乐」，备份与索引存入「备份数据」。"
+                + "未选择时默认使用手机根目录「天扬影视」。"));
+        downloadAuthHint = smallText("未授权「所有文件访问」时，数据保存在应用目录，卸载应用时会一起删除。");
         page.addView(downloadAuthHint);
-        Button selectDirBtn = primaryButton("选择目录");
+        Button selectDirBtn = primaryButton("选择总目录");
         selectDirBtn.setOnClickListener(v -> pickDownloadTree());
         downloadSafClearBtn = primaryButton("清除选择");
         downloadSafClearBtn.setOnClickListener(v -> {
@@ -3655,7 +3641,7 @@ public class LxActivity extends AppCompatActivity {
             } catch (Exception ignored) {
             }
             LxDownload.setSafTreeUri(this, "");
-            toast("已清除选择目录，恢复默认顺序");
+            toast("已恢复默认存储目录");
             refreshDownloadDirUi();
             refreshMyCounts();
         });
@@ -3678,7 +3664,8 @@ public class LxActivity extends AppCompatActivity {
         page.addView(cacheSizeText);
         Button clearCacheBtn = primaryButton("清理缓存");
         clearCacheBtn.setOnClickListener(v -> new RoundedDialogBuilder()
-                .setMessage("再确认一下，你真的要这样做吗？")
+                .setTitle("清理缓存")
+                .setMessage("确定清理资源缓存？")
                 .setPositiveButton("清理缓存", (dialog, which) -> clearResourceCache())
                 .setNegativeButton("取消", null)
                 .show());
@@ -3891,7 +3878,7 @@ public class LxActivity extends AppCompatActivity {
         button.setOnClickListener(v -> new RoundedDialogBuilder()
                 .setTitle(title)
                 .setMessage(help)
-                .setPositiveButton("已了解 👌", null)
+                .setPositiveButton("知道了", null)
                 .show());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(22), dp(22));
         lp.leftMargin = dp(6);
@@ -4151,7 +4138,7 @@ public class LxActivity extends AppCompatActivity {
             GradientDrawable cardBg = rounded(cardBgPressed(), dp(12));
             cardBg.setStroke(1, DIVIDER);
             card.setBackground(cardBg);
-            card.setPadding(dp(10), dp(8), dp(6), dp(8));
+            card.setPadding(dp(10), dp(8), dp(10), dp(8));
             LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             cardLp.topMargin = dp(8);
@@ -4171,13 +4158,6 @@ public class LxActivity extends AppCompatActivity {
             text.setPadding(dp(4), dp(6), 0, dp(6));
             text.setOnClickListener(v -> toggleApiSource(name, !checkBox.isChecked()));
             line1.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            TextView handle = new TextView(this);
-            handle.setText("≡");
-            handle.setTextSize(sp(18));
-            handle.setTextColor(TEXT_SUB);
-            handle.setGravity(Gravity.CENTER);
-            handle.setPadding(dp(10), dp(4), dp(2), dp(4));
-            line1.addView(handle);
             TextView delete = sourceRowButton("×", true, v -> confirmDeleteApiSource(name));
             delete.setTextColor(Color.rgb(220, 53, 69));
             line1.addView(delete);
@@ -4198,12 +4178,11 @@ public class LxActivity extends AppCompatActivity {
             allowText.setTextColor(TEXT_SUB);
             line2.addView(allowText);
             card.addView(line2);
-            // 长按拖动：卡片本体、名称、≡ 把手都可起手（勾选框/× 不抢）
+            // 长按拖动：卡片本体、名称都可起手（勾选框/× 不抢；changes34 去把手标）
             // 名称有点击监听、天然收到完整手势流，DOWN 不消费保短按切换；
-            // 卡片/把手无点击监听，DOWN 必须消费否则收不到后续 MOVE/UP
+            // 卡片无点击监听，DOWN 必须消费否则收不到后续 MOVE/UP
             card.setOnTouchListener(new SourceCardDragTouch(card, true));
             text.setOnTouchListener(new SourceCardDragTouch(card, false));
-            handle.setOnTouchListener(new SourceCardDragTouch(card, true));
             apiSourceList.addView(card, cardLp);
         }
     }
@@ -4360,8 +4339,9 @@ public class LxActivity extends AppCompatActivity {
 
     private void confirmDeleteApiSource(String name) {
         new RoundedDialogBuilder()
-                .setMessage("你真的要移除「" + name + "」吗？")
-                .setPositiveButton("是的", (d, which) -> {
+                .setTitle("删除自定义源")
+                .setMessage("确定删除自定义源「" + name + "」？")
+                .setPositiveButton("删除", (d, which) -> {
                     try {
                         engine.deleteScript(name);
                     } catch (Exception e) {
@@ -4370,7 +4350,7 @@ public class LxActivity extends AppCompatActivity {
                     store.putSetting("common.apiSource", currentApiSource());
                     rebuildApiSourceList();
                 })
-                .setNegativeButton("不不不，点错了", null)
+                .setNegativeButton("取消", null)
                 .show();
     }
 
@@ -4381,7 +4361,7 @@ public class LxActivity extends AppCompatActivity {
             return;
         }
         if (engine.scriptNames().size() > 20) {
-            toast("最多只能同时存在 20 个源哦🤪 想要继续导入的话，请先移除一些旧的源腾出位置吧");
+            toast("自定义源数量已达上限，请先删除不再使用的源");
             return;
         }
         new RoundedDialogBuilder()
@@ -4394,42 +4374,7 @@ public class LxActivity extends AppCompatActivity {
                 .show();
     }
 
-    // ---------- 桌面歌词开关 / 缓存大小 ----------
-
-    private void setDesktopLyricEnabled(boolean checked) {
-        if (!checked) {
-            pendingDesktopLyric = false;
-            LxDesktopLyric.stop(this);
-            toast("桌面歌词已关闭");
-            return;
-        }
-        if (LxDesktopLyric.canDraw(this)) {
-            if (LxDesktopLyric.start(this)) {
-                LxDesktopLyric.refreshSettings(this);
-                toast("桌面歌词已开启");
-            } else {
-                toast("桌面歌词开启失败");
-                refreshSettingControls();
-            }
-            return;
-        }
-        new RoundedDialogBuilder()
-                .setMessage("桌面歌词功能需要在系统权限设置中授予 LX Music 显示悬浮窗口的权限才能使用，"
-                        + "是否去相关界面授予该权限？")
-                .setPositiveButton("去开启", (dialog, which) -> {
-                    pendingDesktopLyric = true;
-                    try {
-                        startActivity(LxDesktopLyric.permissionIntent(this));
-                    } catch (Exception e) {
-                        pendingDesktopLyric = false;
-                        toast("打不开权限设置页");
-                    }
-                    refreshSettingControls();
-                })
-                .setNegativeButton("取消", (dialog, which) -> refreshSettingControls())
-                .setOnCancelListener(dialog -> refreshSettingControls())
-                .show();
-    }
+    // ---------- 缓存大小 ----------
 
     // ---------- 字号（changes25：字体大小设置已删，恒标准倍率） ----------
 
@@ -4457,7 +4402,7 @@ public class LxActivity extends AppCompatActivity {
     private void saveDavUrl(String value) {
         String url = value == null ? "" : value.trim();
         if (!url.isEmpty() && !url.startsWith("http://") && !url.startsWith("https://")) {
-            toast("地址需要以「http://」或「https://」开头！");
+            toast("地址需要以 http:// 或 https:// 开头");
             if (davUrlInput != null) davUrlInput.setText(webDav.getUrl());
             return;
         }
@@ -4490,7 +4435,7 @@ public class LxActivity extends AppCompatActivity {
         if (history.isEmpty()) {
             new RoundedDialogBuilder()
                     .setTitle("连接历史")
-                    .setMessage("这里啥也没有😮")
+                    .setMessage("暂无连接历史")
                     .setPositiveButton("关闭", null)
                     .show();
             return;
@@ -4652,7 +4597,7 @@ public class LxActivity extends AppCompatActivity {
     private void showLogDialog() {
         String log = LxSettingsUi.logText();
         TextView text = new TextView(this);
-        text.setText(log.isEmpty() ? "日志是空的哦~" : log);
+        text.setText(log.isEmpty() ? "暂无日志" : log);
         text.setTextSize(sp(13));
         text.setTextColor(TEXT_MAIN);
         text.setTextIsSelectable(true);
@@ -4682,9 +4627,9 @@ public class LxActivity extends AppCompatActivity {
             boolean access = LxDownload.hasAllFilesAccess();
             // 「修改目录」已删（changes24/27）：旧自定义路径不再决定生效目录，
             // 只在 LxDownload.knownDirs 里保留扫描旧下载索引，歌曲不丢。
-            String kind = saf ? "（选择目录）"
-                    : root ? "（根目录）" : "（应用目录）";
-            downloadDirText.setText("当前下载目录：" + dir + kind
+            String kind = saf ? "（自选总目录）"
+                    : root ? "（默认总目录）" : "（应用目录）";
+            downloadDirText.setText("音乐目录：" + dir + kind
                     + "\n备份数据目录：" + LxDownload.backupDirDisplay(this));
             if (downloadSafClearBtn != null) {
                 downloadSafClearBtn.setVisibility(
@@ -4697,7 +4642,7 @@ public class LxActivity extends AppCompatActivity {
                 downloadAuthBtn.setVisibility(access || saf ? View.GONE : View.VISIBLE);
             }
         } catch (Exception e) {
-            downloadDirText.setText("当前下载目录：读取失败");
+            downloadDirText.setText("音乐目录：读取失败");
         }
     }
 
@@ -4897,7 +4842,7 @@ public class LxActivity extends AppCompatActivity {
             withEngine(() -> importScript(name, script));
             return;
         }
-        if (tryImportScript(name, script)) toast("导入成功 🎉");
+        if (tryImportScript(name, script)) toast("导入成功");
         else toast("自定义源导入失败");
         refreshMyPage();
     }
@@ -5002,9 +4947,9 @@ public class LxActivity extends AppCompatActivity {
                 }
                 getContentResolver().takePersistableUriPermission(tree, flags);
                 LxDownload.setSafTreeUri(this, tree.toString());
-                toast("下载目录已设为：" + LxDownload.effectiveDirDisplay(this));
+                toast("已设置总目录，音乐目录：" + LxDownload.effectiveDirDisplay(this));
             } catch (Exception e) {
-                toast("选择目录失败：" + msg(e));
+                toast("设置总目录失败：" + msg(e));
             }
             refreshDownloadDirUi();
             refreshMyCounts();
@@ -6503,11 +6448,12 @@ public class LxActivity extends AppCompatActivity {
     private TextView sectionTitle(String text) {
         TextView title = new TextView(this);
         title.setText(text);
-        title.setTextSize(sp(13));
+        // changes34：大项标题加粗加大+主文字色，与卡内条目拉开层级
+        title.setTextSize(sp(17));
         title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setTextColor(TEXT_SUB);
+        title.setTextColor(TEXT_MAIN);
         title.setIncludeFontPadding(false);
-        title.setPadding(dp(4), dp(22), 0, dp(8));
+        title.setPadding(dp(4), dp(26), 0, dp(10));
         title.setTag("lx_section");
         return title;
     }

@@ -32,12 +32,13 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 /**
- * 落雪 WebDAV 云同步（默认坚果云）：把 LxStore.exportBackup() 的全量备份 JSON
+ * 落雪 WebDAV 云同步（默认坚果云）：把 LxStore.exportSyncBackup() 的全量备份 JSON
  * 上传/下载到云端固定文件 tytv-lx-backup.json，下载后走 LxStore.importBackup()。
  *
  * 配置（服务器地址/账号/应用密码/自动同步开关/上次同步基线）单独存
- * filesDir/lx/webdav.json，<b>不进全量备份</b>：一是应用密码不会随备份文件
- * 外泄，二是下载云端备份覆盖 settings 时不会把本机同步配置冲掉。
+ * filesDir/lx/webdav.json。本地全量备份含账号密码（changes34 老楚定版，
+ * 换机导入即恢复）；云端同步文件不含——新机须先填账号才能拉云端，
+ * 带密码无用，还可能把本机新密码冲回旧的。
  * 密码为应用私有目录明文存储（与多数 WebDAV 客户端一致），请用坚果云
  * 「第三方应用密码」而非登录密码。
  *
@@ -50,8 +51,8 @@ import okhttp3.ResponseBody;
  *
  * 自动同步（changes33）：启动时 syncIfAuto 拉取比对；本地数据（歌单/收藏/
  * 音源/设置全量）一有变更，经 LxStore 变更监听延时合并后自动 sync()
- * 上传（冲突静默等手动处理）。同步内容即 exportBackup 全量，不含下载的
- * 歌曲文件本身，也不含本机 WebDAV 配置/密码。
+ * 上传（冲突静默等手动处理）。同步内容即 exportSyncBackup 全量，不含下载的
+ * 歌曲文件本身，也不含本机 WebDAV 账号密码。
  *
  * 全部网络操作在单线程后台队列串行执行（多次调用排队，不并发打架），
  * Callback 统一切回主线程回调，回调里可直接更新 UI；本类自身不碰任何 UI。
@@ -63,7 +64,7 @@ public class LxWebDav {
     public static final String DEFAULT_URL = "https://dav.jianguoyun.com/dav/";
     /** 云端备份文件名（固定，位于配置的 WebDAV 目录下）。 */
     public static final String BACKUP_FILE_NAME = "tytv-lx-backup.json";
-    /** 本机配置文件名（LxStore 目录下，不进备份）。 */
+    /** 本机配置文件名（LxStore 目录下；账号进本地全量备份，不进云端同步文件）。 */
     public static final String CONFIG_FILE = "webdav.json";
 
     /** 时间比对容差：服务器 Last-Modified 只有秒级精度，2 秒内视为同一时刻。 */
@@ -399,7 +400,7 @@ public class LxWebDav {
 
     private void doUpload(JsonObject config) throws Exception {
         long localModified = store.lastModified();
-        String backup = store.exportBackup();
+        String backup = store.exportSyncBackup();
         Request request = requestBuilder(fileUrl(config), config)
                 .put(RequestBody.create(backup, JSON_TYPE))
                 .build();

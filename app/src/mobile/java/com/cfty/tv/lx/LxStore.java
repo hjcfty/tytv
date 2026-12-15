@@ -19,7 +19,10 @@ import java.util.Set;
  * 落雪独立数据目录：filesDir/lx/ 下 JSON 文件。
  * playlists.json 歌单对象结构 {"favorites":[...]}（收藏由上层约定，备份按对象原样进出）/
  * favorites.json 收藏歌曲（旧格式兼容）/ sources.json 音源脚本 / settings.json 设置。
- * 本地全量备份 = exportBackup() 打包以上文件；坚果云 WebDAV 同步只需搬运该字符串。
+ * 本地全量备份 = exportBackup() 打包以上文件，并含坚果云同步账号
+ * （changes34 老楚定版：换机导入即恢复账号密码）；云端同步文件走
+ * exportSyncBackup()，不含账号密码——新机须先填账号才能拉云端，
+ * 云端文件带密码无用，还可能把本机新密码冲回旧的。
  */
 public class LxStore {
 
@@ -468,13 +471,24 @@ public class LxStore {
     }
 
     /**
-     * 导出全量备份 JSON 字符串：
+     * 导出全量备份 JSON 字符串（本地备份文件）：
      * {"version":1,"exportedAt":毫秒,"sources":[...],"playlists":{...},
-     *  "favorites":[...],"settings":{...}}
+     *  "favorites":[...],"settings":{...},"webdav":{url,username,password,autoSync}}
      * playlists 为 playlists.json 的对象结构原样（收藏在其中），
      * favorites 段为同一份收藏数组的副本（兼容旧版恢复/人工查看）。
+     * webdav 段含同步账号与应用密码（changes34），备份文件请妥善保管；
+     * 未配置账号时无此段。
      */
     public String exportBackup() {
+        return exportBackup(true);
+    }
+
+    /** 云端同步专用导出：与全量备份同构，但不含同步账号密码（理由见类头）。 */
+    public String exportSyncBackup() {
+        return exportBackup(false);
+    }
+
+    private String exportBackup(boolean includeWebDavAccount) {
         JsonObject root = new JsonObject();
         root.addProperty("version", BACKUP_VERSION);
         root.addProperty("exportedAt", System.currentTimeMillis());
@@ -482,7 +496,72 @@ public class LxStore {
         root.add("playlists", loadPlaylistsRaw());
         root.add("favorites", loadFavoritesArray());
         root.add("settings", loadSettings());
+        if (includeWebDavAccount) {
+            JsonObject account = loadWebDavAccount();
+            if (account != null) root.add("webdav", account);
+        }
         return root.toString();
+    }
+
+    /** 同步账号段：只取地址/账号/应用密码/自动同步开关，不带同步基线（换机无意义）。 */
+    private JsonObject loadWebDavAccount() {
+        JsonObject config = parseObject(read(LxWebDav.CONFIG_FILE, "{}"));
+        if (config == null) return null;
+        String url = strOf(config, "url");
+        String username = strOf(config, "username");
+        String password = strOf(config, "password");
+        if (url.isEmpty() && username.isEmpty() && password.isEmpty()) return null;
+        JsonObject account = new JsonObject();
+        account.addProperty("url", url);
+        account.addProperty("username", username);
+        account.addProperty("password", password);
+        if (config.has("autoSync") && config.get("autoSync").isJsonPrimitive()) {
+            try {
+                account.addProperty("autoSync", config.get("autoSync").getAsBoolean());
+            } catch (Exception ignored) {
+            }
+        }
+        return account;
+    }
+
+    /**
+     * 恢复同步账号段到 webdav.json：只覆盖账号四项，本机同步基线
+     * （lastSyncAt/lastCloudModified/lastLocalModified）同账号时保留、
+     * 换了账号/地址时清除（旧基线对应旧账号云端文件，留着会误判同步方向）。
+     * 段无效/全空返回 false，不动现有配置。
+     */
+    private boolean importWebDavAccount(JsonObject account) {
+        if (account == null) return false;
+        boolean hasUrl = account.has("url") && account.get("url").isJsonPrimitive();
+        boolean hasUser = account.has("username") && account.get("username").isJsonPrimitive();
+        boolean hasPass = account.has("password") && account.get("password").isJsonPrimitive();
+        if (!hasUrl && !hasUser && !hasPass) return false;
+        String url = strOf(account, "url");
+        String username = strOf(account, "username");
+        if (url.isEmpty() && username.isEmpty() && strOf(account, "password").isEmpty()) {
+            return false;
+        }
+        JsonObject config = parseObject(read(LxWebDav.CONFIG_FILE, "{}"));
+        if (config == null) config = new JsonObject();
+        String oldUrl = strOf(config, "url");
+        String oldUser = strOf(config, "username");
+        boolean sameAccount = username.equals(oldUser)
+                && (url.isEmpty() || oldUrl.isEmpty() || url.equals(oldUrl));
+        if (hasUrl && !url.isEmpty()) config.addProperty("url", url);
+        if (hasUser) config.addProperty("username", username);
+        if (hasPass) config.addProperty("password", strOf(account, "password"));
+        if (account.has("autoSync") && account.get("autoSync").isJsonPrimitive()) {
+            try {
+                config.addProperty("autoSync", account.get("autoSync").getAsBoolean());
+            } catch (Exception ignored) {
+            }
+        }
+        if (!sameAccount) {
+            config.remove("lastSyncAt");
+            config.remove("lastCloudModified");
+            config.remove("lastLocalModified");
+        }
+        return write(LxWebDav.CONFIG_FILE, config.toString());
     }
 
     /** 导出列表备份（官方「导出列表」）：只含歌单/收藏，不含音源与设置。 */
@@ -519,6 +598,10 @@ public class LxStore {
         if (root.has("settings") && root.get("settings").isJsonObject()) {
             any = true;
             ok &= saveSettings(root.getAsJsonObject("settings"));
+        }
+        // 同步账号段（changes34 本地全量备份才有；云端同步文件无此段，不冲本机账号）
+        if (root.has("webdav") && root.get("webdav").isJsonObject()) {
+            if (importWebDavAccount(root.getAsJsonObject("webdav"))) any = true;
         }
         return any && ok;
     }

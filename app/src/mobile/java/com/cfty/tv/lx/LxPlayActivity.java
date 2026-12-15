@@ -1980,7 +1980,7 @@ public class LxPlayActivity extends AppCompatActivity {
 
         if (queue.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("播放列表为空\n先去搜索或歌单里点一首歌吧");
+            empty.setText("播放列表为空");
             empty.setTextSize(14);
             empty.setTextColor(theme.secondaryFontColor());
             empty.setGravity(Gravity.CENTER);
