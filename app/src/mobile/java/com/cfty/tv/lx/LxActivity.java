@@ -3530,15 +3530,15 @@ public class LxActivity extends AppCompatActivity {
         page.addView(lyricColors);
         page.addView(settingSlider("歌词字体大小", "desktopLyric.style.fontSize", 180, 100, 500, 2));
         page.addView(settingSlider("窗口百分比宽度", "desktopLyric.width", 100, 10, 100, 1));
-        page.addView(settingSlider("最大行数", "desktopLyric.maxLineNum", 5, 1, 8, 1));
+        page.addView(settingSlider("最大行数", "desktopLyric.maxLineNum", 3, 1, 8, 1));
         page.addView(settingSlider("歌词字体透明度", "desktopLyric.style.opacity", 100, 10, 100, 2));
         page.addView(settingRadio("歌词水平对齐方式",
                 new String[][]{{"left", "居左"}, {"center", "居中"}, {"right", "居右"}},
-                "desktopLyric.textPosition.x", "left",
+                "desktopLyric.textPosition.x", "center",
                 value -> LxDesktopLyric.refreshSettings(this)));
         page.addView(settingRadio("歌词垂直对齐方式",
                 new String[][]{{"top", "居顶"}, {"center", "居中"}, {"bottom", "居底"}},
-                "desktopLyric.textPosition.y", "top",
+                "desktopLyric.textPosition.y", "center",
                 value -> LxDesktopLyric.refreshSettings(this)));
         page.addView(divider());
 

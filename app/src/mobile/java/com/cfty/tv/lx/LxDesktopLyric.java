@@ -140,10 +140,10 @@ public class LxDesktopLyric extends Service {
     private int settingShadowColor = parseLyricColor(DEFAULT_SHADOW_COLOR, 0x99000000);
     private int settingFontSize = 180;
     private int settingWidth = 100;
-    private int settingMaxLineNum = 5;
+    private int settingMaxLineNum = 3;
     private int settingOpacity = 100;
-    private String settingTextX = "left";
-    private String settingTextY = "top";
+    private String settingTextX = "center";
+    private String settingTextY = "center";
     private boolean hasSettingPosition;
     private int settingPositionX;
     private int settingPositionY;
@@ -396,12 +396,12 @@ public class LxDesktopLyric extends Service {
                 store.getSettingString(KEY_SHADOW_COLOR, DEFAULT_SHADOW_COLOR), 0x99000000);
         settingFontSize = clamp(store.getSettingInt(KEY_FONT_SIZE, 180), 100, 500);
         settingWidth = clamp(store.getSettingInt(KEY_WIDTH, 100), 10, 100);
-        settingMaxLineNum = clamp(store.getSettingInt(KEY_MAX_LINE_NUM, 5), 1, 8);
+        settingMaxLineNum = clamp(store.getSettingInt(KEY_MAX_LINE_NUM, 3), 1, 8);
         settingOpacity = clamp(store.getSettingInt(KEY_OPACITY, 100), 10, 100);
-        settingTextX = normalizeAlign(store.getSettingString(KEY_TEXT_X, "left"),
-                "left", "center", "right");
-        settingTextY = normalizeAlign(store.getSettingString(KEY_TEXT_Y, "top"),
-                "top", "center", "bottom");
+        settingTextX = normalizeAlign(store.getSettingString(KEY_TEXT_X, "center"),
+                "center", "left", "right");
+        settingTextY = normalizeAlign(store.getSettingString(KEY_TEXT_Y, "center"),
+                "center", "top", "bottom");
 
         // 位置：settings 有就用 settings；没有则迁移旧 SharedPreferences（迁完删旧键，
         // 免得以后备份恢复清掉 settings 位置后旧位置又冒出来）；都没有则用默认位置
