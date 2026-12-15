@@ -26,17 +26,7 @@
         android:title="@string/nav_app"
         android:visible="true" />
 
-    <item
-        android:id="@+id/following"
-        android:icon="@drawable/ic_nav_following"
-        android:title="@string/nav_following"
-        android:visible="false" />
 
-    <item
-        android:id="@+id/lab"
-        android:icon="@drawable/ic_nav_lab"
-        android:title="@string/app_lab"
-        android:visible="false" />
 
     <item
         android:id="@+id/setting"

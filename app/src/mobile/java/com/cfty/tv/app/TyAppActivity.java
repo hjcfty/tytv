@@ -143,6 +143,22 @@ public class TyAppActivity extends Activity {
         listBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(listBox);
 
+        LinearLayout followCard = new LinearLayout(this);
+        followCard.setOrientation(LinearLayout.VERTICAL);
+        followCard.setBackground(cardBg());
+        followCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout.LayoutParams fcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        fcp.topMargin = dp(18);
+        followCard.addView(text("追更", 18, Color.WHITE, true));
+        TextView ftip = text("底栏五格已满，追更入口移到应用页。", 13, 0xFFBBBBBB, false);
+        ftip.setPadding(0, dp(6), 0, dp(14));
+        followCard.addView(ftip);
+        followCard.addView(button("打开追更", v -> {
+            try { startActivity(new Intent().setClassName(this, "com.fongmi.android.tv.ui.activity.FollowingActivity")); }
+            catch (Exception e) { Toast.makeText(this, "追更未启用", Toast.LENGTH_SHORT).show(); }
+        }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        root.addView(followCard, fcp);
+
         TextView more = text("更多功能以后往这里加", 13, 0xFF888888, false);
         more.setGravity(Gravity.CENTER);
         more.setPadding(0, dp(24), 0, 0);
@@ -264,7 +280,10 @@ public class TyAppActivity extends Activity {
     private void handleIncoming(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
-        if (Intent.ACTION_SEND.equals(action)) {
+        if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (streams != null && !streams.isEmpty()) readAndConfirm(streams);
+        } else if (Intent.ACTION_SEND.equals(action)) {
             Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (stream != null) {
                 List<Uri> uris = new ArrayList<>();
