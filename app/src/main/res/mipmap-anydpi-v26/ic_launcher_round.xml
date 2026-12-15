@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- 天扬影视图标：老楚原图 logo 位图前景（changes35，替代手绘矢量字母）；
-     原图 88% 缩放居中、边缘羽化融合同色橙底，字母完整落在安全区内不裁切。 -->
+     原图字母层缩小居中（字母宽约占画布 56%，约 60dp），完整落在 66dp 安全区内不越界（changes36，真机反馈 88% 越界后收缩）。 -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground_img" />
