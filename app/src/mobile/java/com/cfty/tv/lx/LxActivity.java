@@ -4195,7 +4195,7 @@ public class LxActivity extends AppCompatActivity {
             line1.addView(sourceRowButton("↓", idx < names.size() - 1,
                     v -> moveApiSource(name, 1)));
             TextView delete = sourceRowButton("×", true, v -> confirmDeleteApiSource(name));
-            delete.setTextColor(Color.rgb(220, 53, 69));
+            delete.setTextColor(primary()); // 天扬灰白、天扬红红（控件色）
             line1.addView(delete);
             card.addView(line1);
             apiSourceList.addView(card, cardLp);
@@ -4375,7 +4375,7 @@ public class LxActivity extends AppCompatActivity {
             TextView delete = new TextView(this);
             delete.setText("×");
             delete.setTextSize(sp(20));
-            delete.setTextColor(Color.rgb(220, 53, 69));
+            delete.setTextColor(primary()); // 天扬灰白、天扬红红（控件色）
             delete.setPadding(dp(10), 0, dp(2), 0);
             delete.setOnClickListener(v -> {
                 List<String> next = davHistory();
