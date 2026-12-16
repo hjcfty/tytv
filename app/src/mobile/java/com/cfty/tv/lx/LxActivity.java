@@ -3642,12 +3642,13 @@ public class LxActivity extends AppCompatActivity {
         page.addView(sectionTitle("备份与恢复"));
         page.addView(settingLabel("全量备份"));
         page.addView(smallText("包含音源、歌单、收藏、设置与同步账号（含应用密码）。"
-                + "导出到「天扬影视/备份数据」，可在其它设备导入恢复；"
+                + "导出到「天扬影视/备份数据」；点「导入恢复」直接读取该目录的 "
+                + "lx-backup.json 自动恢复，找不到才手动选文件，"
                 + "也兼容只含列表的备份文件。请妥善保管备份文件。"));
         Button exportBtn = primaryButton("导出备份");
         exportBtn.setOnClickListener(v -> exportToDownloadDir());
         Button importBtn = primaryButton("导入恢复");
-        importBtn.setOnClickListener(v -> pickFile(REQ_BACKUP_IMPORT));
+        importBtn.setOnClickListener(v -> restoreFromBackupDir());
         page.addView(buttonRow(exportBtn, importBtn));
         page.addView(divider());
 
@@ -4585,6 +4586,46 @@ public class LxActivity extends AppCompatActivity {
         }).start();
     }
 
+    /**
+     * 一键导入恢复：直接读备份目录固定文件 lx-backup.json（天扬影视/备份数据，
+     * SAF 时选择目录/备份数据，与导出对称）自动恢复，不用手动选文件；
+     * 找不到才提示并回退文件选择器（兼容其它设备拷来的备份）。
+     */
+    private void restoreFromBackupDir() {
+        final String themeBefore = theme.currentId();
+        final String displayPath = LxDownload.backupDirDisplay(this) + "/lx-backup.json";
+        new Thread(() -> {
+            try {
+                String json = LxDownload.readTextFromBackupDir(
+                        getApplicationContext(), "lx-backup.json");
+                if (json == null) {
+                    ui(() -> {
+                        toastLong("未找到备份文件 " + displayPath + "，请手动选择");
+                        pickFile(REQ_BACKUP_IMPORT);
+                    });
+                    return;
+                }
+                restoreBackupJson(json, themeBefore);
+            } catch (Exception e) {
+                ui(() -> toast("恢复失败：" + msg(e)));
+            }
+        }).start();
+    }
+
+    /** 恢复备份 json（后台线程调用）：一键恢复与手动选文件共用。 */
+    private void restoreBackupJson(String json, String themeBefore) {
+        // importBackup 自动识别全量备份与只含列表的官方/桌面版文件
+        boolean ok = store.importBackup(json);
+        ui(() -> {
+            if (!ok) {
+                toast("备份恢复失败：文件格式不正确");
+                return;
+            }
+            toast("备份已恢复");
+            afterExternalDataChanged(themeBefore);
+        });
+    }
+
     private void toastLong(String text) {
         if (!alive()) return;
         Toast.makeText(getApplicationContext(), text, Toast.LENGTH_LONG).show();
@@ -4932,16 +4973,7 @@ public class LxActivity extends AppCompatActivity {
                         if (in == null) throw new Exception("打不开文件");
                         json = readAll(in);
                     }
-                    // importBackup 自动识别全量备份与只含列表的官方/桌面版文件
-                    boolean ok = store.importBackup(json);
-                    ui(() -> {
-                        if (!ok) {
-                            toast("备份恢复失败：文件格式不正确");
-                            return;
-                        }
-                        toast("备份已恢复");
-                        afterExternalDataChanged(themeBefore);
-                    });
+                    restoreBackupJson(json, themeBefore);
                 } catch (Exception e) {
                     ui(() -> toast("恢复失败：" + msg(e)));
                 }
