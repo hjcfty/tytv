@@ -53,6 +53,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 应用页：以后新功能都往这里加。顶部横向标签切换功能区，首个标签本地源导入（py/js/html 文件/目录/粘贴/分享）。
@@ -801,10 +803,36 @@ public class TyAppActivity extends Activity {
             }
             String msg = error;
             runOnUiThread(() -> {
+                if (msg == null) syncHomeAfterEdit(item, name, newKey);
                 toast(msg == null ? "已修改，点列表行即可使用" : msg);
                 refreshList();
             });
         }).start();
+    }
+
+    /**
+     * 改的正是当前站源时，同步壳子记着的「上次站源 key」与当前 home 临时站，
+     * 否则退出重开按旧 key 在清单里找不到，跳回接口站。只改名称也同步显示名。
+     */
+    private void syncHomeAfterEdit(LocalItem item, String name, String newKey) {
+        try {
+            Site home = VodConfig.get().getHome();
+            if (home != null && item.key.equals(home.getKey())) {
+                home.setKey(newKey);
+                home.setName(name);
+                Server.get().start();
+                String url = UrlUtil.convert("file://" + DIR + "/" + newKey + "/" + item.file);
+                if ("html".equals(item.type)) home.setHomePage(url);
+                else home.setApi(url);
+                VodConfig.get().setHome(home);
+            } else if (VodConfig.get().getConfig() != null
+                    && item.key.equals(VodConfig.get().getConfig().getHome())
+                    && VodConfig.get().getConfig().getId() != 0) {
+                VodConfig.get().getConfig().setHome(newKey);
+                VodConfig.get().getConfig().save();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     // ---------- 删除 / 清空 ----------
@@ -956,7 +984,10 @@ public class TyAppActivity extends Activity {
                 return;
             }
             String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
-            if (!TextUtils.isEmpty(shared)) confirmImport(single("分享导入", shared, "分享文本"));
+            if (!TextUtils.isEmpty(shared)) {
+                String inner = extractSourceName(shared, "py");
+                confirmImport(single(inner.isEmpty() ? "分享导入" : inner, shared, "分享文本"));
+            }
         } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
             readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(intent.getData())));
         }
@@ -976,7 +1007,7 @@ public class TyAppActivity extends Activity {
                     String name = displayName(uri);
                     if (name.contains(".") && !isSourceFile(name)) continue;
                     String code = readUri(uri);
-                    if (!TextUtils.isEmpty(code)) pendings.add(new Pending(stripExt(name), code, name));
+                    if (!TextUtils.isEmpty(code)) pendings.add(new Pending(resolveName(stripExt(name), code, typeOfFile(name)), code, name));
                 } catch (Exception ignored) {
                 }
             }
@@ -1026,6 +1057,69 @@ public class TyAppActivity extends Activity {
         return n.isEmpty() ? "本地源" : n;
     }
 
+    /**
+     * 文件名是正常名字（如微信真打开传的原文件名）就用文件名，不改；
+     * 只有哈希码/临时名（微信分享转存生成）才读源自带名顶掉，读不到保留原名。
+     * 导入窗里名称仍可改。
+     */
+    private static String resolveName(String fileName, String code, String type) {
+        if (!isHashName(fileName)) return fileName;
+        String inner = extractSourceName(code, type);
+        return TextUtils.isEmpty(inner) ? fileName : inner;
+    }
+
+    /** 哈希码/临时名判断：长十六进制、UUID、微信 mmexport/wx_ 临时名。正常中文/短英文名不算。 */
+    private static boolean isHashName(String name) {
+        if (TextUtils.isEmpty(name)) return true;
+        String n = name.trim();
+        if (n.matches("(?i)[0-9a-f]{16,}")) return true;
+        if (n.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) return true;
+        if (n.matches("(?i)(mmexport|wx_camera|wxfile|microMsg)[_\\-]?\\d+")) return true;
+        // 纯数字长串（时间戳类临时名）
+        return n.matches("\\d{13,}");
+    }
+
+    /** 从源代码里读自带名：py 注释/getName、js rule title、html title。读不到返回空。 */
+    private static String extractSourceName(String code, String type) {
+        if (TextUtils.isEmpty(code)) return "";
+        String head = code.length() > 8000 ? code.substring(0, 8000) : code;
+        String[] patterns;
+        if ("html".equals(type)) {
+            patterns = new String[]{"(?is)<title[^>]*>\\s*([^<]{1,40}?)\\s*</title>"};
+        } else if ("js".equals(type)) {
+            patterns = new String[]{
+                    "(?im)^\\s*//\\s*(?:名称|源名|name|title)\\s*[:：]\\s*(.+)$",
+                    "(?i)\\btitle\\s*[:=]\\s*['\"]([^'\"]{1,40})['\"]",
+                    "(?i)\\bname\\s*[:=]\\s*['\"]([^'\"]{1,40})['\"]"};
+        } else {
+            patterns = new String[]{
+                    "(?im)^\\s*#\\s*(?:名称|源名|name|title)\\s*[:：]\\s*(.+)$",
+                    "(?s)def\\s+getName\\s*\\([^)]*\\)\\s*:\\s*return\\s*['\"]([^'\"]{1,40})['\"]",
+                    "(?im)^\\s*#\\s*([\\u4e00-\\u9fa5][\\u4e00-\\u9fa5A-Za-z0-9_\\-]{1,19})\\s*$"};
+        }
+        for (String regex : patterns) {
+            Matcher m = Pattern.compile(regex).matcher(head);
+            if (m.find()) {
+                String name = cleanSourceName(m.group(1));
+                if (!name.isEmpty()) return name;
+            }
+        }
+        return "";
+    }
+
+    private static String cleanSourceName(String raw) {
+        if (raw == null) return "";
+        String name = raw.trim().replaceAll("^[\"'“”‘’\\s]+|[\"'“”‘’\\s]+$", "");
+        // 去掉注释尾巴与版本号尾巴
+        name = name.replaceAll("[\\s\\-—|/]+(?:by\\s|作者|版本|version|v\\d).*$", "").trim();
+        if (name.length() > 30) name = name.substring(0, 30).trim();
+        if (name.isEmpty() || isHashName(name)) return "";
+        if (name.contains("http") || name.contains("{") || name.contains("}")
+                || name.contains(";") || name.contains("<") || name.contains(">")) return "";
+        if (name.contains("仅供") || name.contains("版权") || name.contains("请勿") || name.contains("学习交流")) return "";
+        return name;
+    }
+
     private void pasteDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -1064,8 +1158,12 @@ public class TyAppActivity extends Activity {
                 return false;
             }
             String name = nameInput.getText().toString().trim();
+            if (name.isEmpty()) {
+                String inner = extractSourceName(code, pasteType[0]);
+                name = inner.isEmpty() ? "粘贴源" : inner;
+            }
             List<Pending> list = new ArrayList<>();
-            list.add(new Pending(name.isEmpty() ? "粘贴源" : name, code, "粘贴内容." + pasteType[0], pasteType[0]));
+            list.add(new Pending(name, code, "粘贴内容." + pasteType[0], pasteType[0]));
             confirmImport(list);
             return true;
         });
@@ -1153,13 +1251,13 @@ public class TyAppActivity extends Activity {
      *                    两者重名都自动加后缀，不覆盖。
      */
     private void doImport(List<Pending> pendings, String explicitKey) {
+        List<LocalItem> added = new ArrayList<>();
         new Thread(() -> {
             int count = 0;
             synchronized (LOCK) {
                 try {
                     List<LocalItem> local = loadLocal();
                     Set<String> used = usedKeys(local);
-                    List<LocalItem> added = new ArrayList<>();
                     for (Pending p : pendings) {
                         String base = explicitKey != null ? explicitKey : "local_" + sanitize(p.name);
                         String key = uniqueKey(base, used);
@@ -1180,8 +1278,15 @@ public class TyAppActivity extends Activity {
             }
             int done = count;
             runOnUiThread(() -> {
-                toast(done == 1 ? "导入成功，点列表行即可使用" : "导入成功 " + done + " 个，点列表行即可使用");
-                refreshList();
+                // 所有入口（文件/粘贴/分享/打开方式）单个导入保存后立刻切到新源，
+                // 不再停在旧站源要手动点列表；批量导入留在列表方便继续管理。
+                if (done == 1 && added.size() == 1) {
+                    toast("导入成功，已切换到「" + added.get(0).name + "」");
+                    useLocal(added.get(0));
+                } else {
+                    toast("导入成功 " + done + " 个，点列表行即可使用");
+                    refreshList();
+                }
             });
         }).start();
     }
