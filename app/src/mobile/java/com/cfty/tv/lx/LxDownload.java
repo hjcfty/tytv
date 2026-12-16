@@ -332,6 +332,45 @@ public class LxDownload {
         return target.getAbsolutePath();
     }
 
+    /**
+     * 从备份目录读文本，与 writeTextToBackupDir 对称：SAF 生效时读选择目录
+     * 「备份数据」子夹（子夹建失败时导出曾回退写选择目录根，读时根目录同名
+     * 文件也认）；否则读 backupDir（天扬影视/备份数据，无权限回退应用目录，
+     * 回退目录没有时定版路径有文件也认，兼容其它设备/爱听导出的备份）。
+     * 文件不存在返回 null（调用方提示后回退手动选文件），读失败抛异常。
+     */
+    public static String readTextFromBackupDir(Context context, String fileName)
+            throws Exception {
+        cacheContext(context);
+        if (isSafActive(context)) {
+            Uri backup = safSubdir(context, BACKUP_DIR_NAME, false);
+            Uri doc = backup == null ? null : safFindChildIn(context, backup, fileName);
+            if (doc == null) doc = safFindChild(context, fileName);
+            if (doc == null) return null;
+            try (InputStream in = context.getContentResolver().openInputStream(doc)) {
+                if (in == null) throw new Exception("打不开备份文件");
+                return new String(readAllBytes(in), StandardCharsets.UTF_8);
+            }
+        }
+        File target = new File(backupDir(context), fileName);
+        if (!target.isFile()) {
+            File fixed = new File(defaultBackupDir(), fileName);
+            if (fixed.isFile()) target = fixed;
+            else return null;
+        }
+        try (InputStream in = new FileInputStream(target)) {
+            return new String(readAllBytes(in), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static byte[] readAllBytes(InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int n;
+        while ((n = in.read(buffer)) >= 0) out.write(buffer, 0, n);
+        return out.toByteArray();
+    }
+
     /** SAF 基目录（选择目录本身）文档 uri。 */
     private static Uri safRootDoc(Context context) {
         Uri tree = safTreeUri(context);
