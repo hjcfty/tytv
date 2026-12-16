@@ -624,8 +624,9 @@ public class VodConfig extends BaseConfig {
                 JSONObject obj = array.optJSONObject(i);
                 if (obj == null || !key.equals(obj.optString("key"))) continue;
                 String file = obj.optString("file");
-                if (TextUtils.isEmpty(file)) return null;
-                if (!new File(new File(Path.root("TV/TyLocalPy"), key), file).isFile()) return null;
+                String onlineUrl = obj.optString("url");
+                if (TextUtils.isEmpty(file) && TextUtils.isEmpty(onlineUrl)) return null;
+                if (TextUtils.isEmpty(onlineUrl) && !new File(new File(Path.root("TV/TyLocalPy"), key), file).isFile()) return null;
                 String type = obj.optString("type");
                 String lower = file.toLowerCase(Locale.ROOT);
                 if (!"py".equals(type) && !"js".equals(type) && !"html".equals(type)) {
@@ -635,8 +636,14 @@ public class VodConfig extends BaseConfig {
                 site.setKey(key);
                 site.setName(TextUtils.isEmpty(obj.optString("name")) ? key : obj.optString("name"));
                 site.setType(3);
-                Server.get().start();
-                String url = UrlUtil.convert("file://TV/TyLocalPy/" + key + "/" + file);
+                // 在线引用：api/homePage 直接写直链实时拉取；本地源转本地服务器地址。
+                String url;
+                if (!TextUtils.isEmpty(onlineUrl)) {
+                    url = onlineUrl;
+                } else {
+                    Server.get().start();
+                    url = UrlUtil.convert("file://TV/TyLocalPy/" + key + "/" + file);
+                }
                 if ("html".equals(type)) {
                     site.setApi("csp_Builtin");
                     site.setHomePage(url);
