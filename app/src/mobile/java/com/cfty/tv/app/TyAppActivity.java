@@ -50,6 +50,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.FileInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -57,10 +58,13 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -119,6 +123,8 @@ public class TyAppActivity extends Activity {
         String api = "";
         String ext = "";
         String playUrl = "";
+        /** 本地源文件内容哈希（防重判定），旧清单没有时首次查重复自动补算存回。 */
+        String hash = "";
 
         LocalItem(String key, String name, String file) {
             this(key, name, file, typeOfFile(file));
@@ -154,6 +160,12 @@ public class TyAppActivity extends Activity {
         /** 勾选清单里是否可选（本地 json 相对路径拼不出地址时不可选）。 */
         boolean selectable = true;
         String note;
+        /** 防重指纹：h:+内容哈希 / u:+直链 / a:+采集 api，勾选清单生成前算好。 */
+        String fingerprint;
+        /** 与已有源重复（勾选清单标「已存在」默认不勾）。 */
+        boolean exists;
+        /** 单个导入选覆盖时要替换的已有源 key。 */
+        String overwriteKey;
 
         Pending(String name, String code, String source) {
             this(name, code, source, typeOfFile(source));
@@ -216,6 +228,7 @@ public class TyAppActivity extends Activity {
                 item.api = api;
                 item.ext = obj.optString("ext");
                 item.playUrl = obj.optString("playUrl");
+                item.hash = obj.optString("hash");
                 out.add(item);
             }
         } catch (Exception ignored) {
@@ -235,6 +248,7 @@ public class TyAppActivity extends Activity {
             if (!TextUtils.isEmpty(item.api)) obj.put("api", item.api);
             if (!TextUtils.isEmpty(item.ext)) obj.put("ext", item.ext);
             if (!TextUtils.isEmpty(item.playUrl)) obj.put("playUrl", item.playUrl);
+            if (!TextUtils.isEmpty(item.hash)) obj.put("hash", item.hash);
             array.put(obj);
         }
         Path.write(registryFile(), array.toString().getBytes(StandardCharsets.UTF_8));
@@ -260,6 +274,110 @@ public class TyAppActivity extends Activity {
         Set<String> used = new HashSet<>();
         for (LocalItem item : list) used.add(item.key);
         return used;
+    }
+
+    // ---------- 防重指纹 ----------
+
+    private static String sha256(byte[] data) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String hashFile(File file) {
+        try (InputStream in = new FileInputStream(file)) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : md.digest()) sb.append(String.format(Locale.ROOT, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String hashUri(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return "";
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : md.digest()) sb.append(String.format(Locale.ROOT, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 已有源指纹：采集按 api、在线引用按直链、本地文件按内容哈希（缺哈希现算）。 */
+    private static String itemFingerprint(LocalItem item) {
+        if ("caiji".equals(item.type) && !TextUtils.isEmpty(item.api)) return "a:" + item.api.trim();
+        if (!TextUtils.isEmpty(item.url)) return "u:" + item.url.trim();
+        if (!TextUtils.isEmpty(item.hash)) return "h:" + item.hash;
+        File file = new File(new File(localDir(), item.key), item.file);
+        if (file.isFile()) {
+            String hash = hashFile(file);
+            if (!hash.isEmpty()) {
+                item.hash = hash;
+                return "h:" + hash;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 已有源指纹集（key 为指纹、value 为源名）。旧清单本地源缺哈希时现算并补存回，
+     * 之后防重/查重复不用再读几百个源文件。须在后台线程调用。
+     */
+    private Map<String, String> existingFingerprints() {
+        Map<String, String> map = new LinkedHashMap<>();
+        synchronized (LOCK) {
+            List<LocalItem> local = loadLocal();
+            boolean backfilled = false;
+            for (LocalItem item : local) {
+                boolean hadHash = !TextUtils.isEmpty(item.hash);
+                String fp = itemFingerprint(item);
+                if (!hadHash && !TextUtils.isEmpty(item.hash)) backfilled = true;
+                if (!fp.isEmpty() && !map.containsKey(fp)) map.put(fp, item.name);
+            }
+            if (backfilled) {
+                try {
+                    saveLocal(local);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return map;
+    }
+
+    /**
+     * 待导入源指纹：采集按 api、在线引用/网络下载按直链（下载前没内容可算哈希，
+     * 先按直链防重）、文件/粘贴/分享按内容哈希，同内容不同 key/名称也判重复。
+     * 改过一小部分代码的同源哈希不同，判不出，属已知局限。
+     */
+    private String pendingFingerprint(Pending pending) {
+        if (!TextUtils.isEmpty(pending.fingerprint)) return pending.fingerprint;
+        String fp = "";
+        if ("caiji".equals(pending.type) && !TextUtils.isEmpty(pending.api)) fp = "a:" + pending.api.trim();
+        else if (!TextUtils.isEmpty(pending.url)) fp = "u:" + pending.url.trim();
+        else if (!TextUtils.isEmpty(pending.downloadLink)) fp = "u:" + pending.downloadLink.trim();
+        else if (pending.uri != null) {
+            String hash = hashUri(pending.uri);
+            if (!hash.isEmpty()) fp = "h:" + hash;
+        } else if (!TextUtils.isEmpty(pending.code)) {
+            fp = "h:" + sha256(pending.code.getBytes(StandardCharsets.UTF_8));
+        }
+        pending.fingerprint = fp;
+        return fp;
     }
 
     // ---------- 生命周期 ----------
@@ -449,6 +567,7 @@ public class TyAppActivity extends Activity {
                         + "目录导入：选整个文件夹，递归批量导入。\n"
                         + "粘贴导入：把源代码直接粘贴进来。\n"
                         + "网络导入：粘贴带 .py/.js/.html 后缀的直链（一行一个可批量），可下载存本地，也可在线引用不下载。不支持短链。\n"
+                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址），重复的标「已存在」默认不勾；筛选标签行右侧「查重复」可清理已导入的重复源。\n"
                         + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html 与采集站勾选导入，csp_ 的 jar 源跳过。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
@@ -654,6 +773,182 @@ public class TyAppActivity extends Activity {
             LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
             if (i > 0) chipLp.leftMargin = dp(8);
             filterRow.addView(chip, chipLp);
+        }
+        // 查重复放筛选标签行右侧：标签最多 5 类占不满一行，不占新行、不挤按钮。
+        View spacer = new View(this);
+        filterRow.addView(spacer, new LinearLayout.LayoutParams(0, dp(32), 1));
+        TextView dedup = text("查重复", 12, 0xFFDDDDDD, false);
+        dedup.setGravity(Gravity.CENTER);
+        dedup.setPadding(dp(14), 0, dp(14), 0);
+        dedup.setBackground(rounded(CARD, 12));
+        dedup.setOnClickListener(v -> checkDuplicates());
+        LinearLayout.LayoutParams dedupLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        dedupLp.leftMargin = dp(8);
+        filterRow.addView(dedup, dedupLp);
+    }
+
+    /** 查重复：按内容哈希/直链/采集 api 分组，每组保留一个，其余勾选删除。 */
+    private void checkDuplicates() {
+        if (items.isEmpty()) {
+            toast("还没有导入本地源");
+            return;
+        }
+        toast("正在查重复…");
+        new Thread(() -> {
+            List<LocalItem> duplicates = new ArrayList<>();
+            int[] groupCount = {0};
+            synchronized (LOCK) {
+                List<LocalItem> local = loadLocal();
+                boolean backfilled = false;
+                Map<String, List<LocalItem>> groups = new LinkedHashMap<>();
+                for (LocalItem item : local) {
+                    boolean hadHash = !TextUtils.isEmpty(item.hash);
+                    String fp = itemFingerprint(item);
+                    if (!hadHash && !TextUtils.isEmpty(item.hash)) backfilled = true;
+                    if (fp.isEmpty()) continue;
+                    List<LocalItem> group = groups.get(fp);
+                    if (group == null) {
+                        group = new ArrayList<>();
+                        groups.put(fp, group);
+                    }
+                    group.add(item);
+                }
+                if (backfilled) {
+                    try {
+                        saveLocal(local);
+                    } catch (Exception ignored) {
+                    }
+                }
+                for (List<LocalItem> group : groups.values()) {
+                    if (group.size() > 1) {
+                        groupCount[0]++;
+                        // 每组保留第一个，其余进删除勾选清单。
+                        duplicates.addAll(group.subList(1, group.size()));
+                    }
+                }
+            }
+            runOnUiThread(() -> {
+                if (duplicates.isEmpty()) toast("没有重复源");
+                else showDuplicateDialog(duplicates, groupCount[0]);
+            });
+        }).start();
+    }
+
+    /** 重复源删除勾选：默认全勾多余的，可取消个别，确认后批量删除。 */
+    private void showDuplicateDialog(List<LocalItem> duplicates, int groupCount) {
+        boolean[] checked = new boolean[duplicates.size()];
+        java.util.Arrays.fill(checked, true);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(rounded(0xFF2E2E3A, 20));
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
+        TextView title = text("", 18, Color.WHITE, true);
+        box.addView(title);
+        TextView noteText = text("共 " + groupCount + " 组重复，每组保留一个，以下 " + duplicates.size() + " 个为多余的重复源", 13, 0xFFAAAAAA, false);
+        noteText.setPadding(0, dp(6), 0, 0);
+        box.addView(noteText);
+        ListView listView = new ListView(this);
+        listView.setDivider(null);
+        listView.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        int listHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.46f);
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight);
+        listLp.topMargin = dp(8);
+        box.addView(listView, listLp);
+        Runnable updateTitle = () -> {
+            int count = 0;
+            for (boolean b : checked) if (b) count++;
+            title.setText("重复源（已选 " + count + "/" + duplicates.size() + "）");
+        };
+        BaseAdapter adapter = new BaseAdapter() {
+            @Override public int getCount() { return duplicates.size(); }
+            @Override public Object getItem(int position) { return duplicates.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row;
+                CheckBox check;
+                TextView nameText;
+                TextView tagText;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof Object[]) {
+                    row = (LinearLayout) convertView;
+                    Object[] holder = (Object[]) convertView.getTag();
+                    check = (CheckBox) holder[0];
+                    nameText = (TextView) holder[1];
+                    tagText = (TextView) holder[2];
+                } else {
+                    row = new LinearLayout(TyAppActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(6), dp(8), dp(6), dp(8));
+                    check = new CheckBox(TyAppActivity.this);
+                    check.setClickable(false);
+                    check.setFocusable(false);
+                    row.addView(check);
+                    nameText = text("", 15, Color.WHITE, false);
+                    nameText.setSingleLine(true);
+                    nameText.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                    nameLp.leftMargin = dp(8);
+                    row.addView(nameText, nameLp);
+                    tagText = text("", 11, 0xFFBBBBBB, false);
+                    tagText.setGravity(Gravity.CENTER);
+                    tagText.setPadding(dp(8), dp(3), dp(8), dp(3));
+                    tagText.setBackground(rounded(CARD, 8));
+                    row.addView(tagText);
+                    row.setTag(new Object[]{check, nameText, tagText});
+                }
+                LocalItem item = duplicates.get(position);
+                check.setChecked(checked[position]);
+                nameText.setText(item.name);
+                tagText.setText(typeLabel(item.type));
+                return row;
+            }
+        };
+        listView.setAdapter(adapter);
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            checked[position] = !checked[position];
+            adapter.notifyDataSetChanged();
+            updateTitle.run();
+        });
+        updateTitle.run();
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout buttonRow = new LinearLayout(this);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        buttonLp.topMargin = dp(14);
+        Button cancel = new Button(this);
+        cancel.setText("取消");
+        cancel.setTextColor(Color.WHITE);
+        cancel.setTextSize(15);
+        cancel.setAllCaps(false);
+        cancel.setBackground(rounded(CARD, 12));
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(48), 1);
+        half.rightMargin = dp(6);
+        buttonRow.addView(cancel, half);
+        Button positive = button("删除所选", v -> {
+            List<LocalItem> targets = new ArrayList<>();
+            for (int i = 0; i < duplicates.size(); i++) if (checked[i]) targets.add(duplicates.get(i));
+            if (targets.isEmpty()) {
+                toast("还没勾选要删除的重复源");
+                return;
+            }
+            if (holder[0] != null) holder[0].dismiss();
+            deleteItems(targets);
+        });
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(48), 1);
+        half2.leftMargin = dp(6);
+        buttonRow.addView(positive, half2);
+        box.addView(buttonRow, buttonLp);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+        holder[0] = dialog;
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
     }
 
@@ -1752,11 +2047,27 @@ public class TyAppActivity extends Activity {
      * 几百个源也只渲染屏幕内行，不卡。不可选的源（本地 json 相对路径）灰显不可勾。
      */
     private void showChecklist(List<Pending> pendings, String note, ChecklistCallback callback) {
+        // 导入前筛选重复：与已有源及本批前面的源比指纹，重复标「已存在」默认不勾。
+        // 算哈希读文件放后台，几百个小源文件几秒内，算完再弹勾选清单。
+        toast("正在筛选重复源…");
+        new Thread(() -> {
+            Map<String, String> existing = existingFingerprints();
+            Set<String> seen = new HashSet<>(existing.keySet());
+            for (Pending pending : pendings) {
+                String fp = pendingFingerprint(pending);
+                pending.exists = pending.selectable && !fp.isEmpty() && seen.contains(fp);
+                if (!fp.isEmpty()) seen.add(fp);
+            }
+            runOnUiThread(() -> showChecklistDialog(pendings, note, callback));
+        }).start();
+    }
+
+    private void showChecklistDialog(List<Pending> pendings, String note, ChecklistCallback callback) {
         boolean[] checked = new boolean[pendings.size()];
         int selectableCount = 0;
         for (int i = 0; i < pendings.size(); i++) {
-            checked[i] = pendings.get(i).selectable;
-            if (checked[i]) selectableCount++;
+            checked[i] = pendings.get(i).selectable && !pendings.get(i).exists;
+            if (pendings.get(i).selectable) selectableCount++;
         }
         final int totalSelectable = selectableCount;
 
@@ -1802,12 +2113,15 @@ public class TyAppActivity extends Activity {
                 CheckBox check;
                 TextView nameText;
                 TextView tagText;
-                if (convertView instanceof LinearLayout && convertView.getTag() instanceof Object[]) {
+                TextView existsText;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof Object[]
+                        && ((Object[]) convertView.getTag()).length == 4) {
                     row = (LinearLayout) convertView;
                     Object[] holder = (Object[]) convertView.getTag();
                     check = (CheckBox) holder[0];
                     nameText = (TextView) holder[1];
                     tagText = (TextView) holder[2];
+                    existsText = (TextView) holder[3];
                 } else {
                     row = new LinearLayout(TyAppActivity.this);
                     row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1823,12 +2137,15 @@ public class TyAppActivity extends Activity {
                     LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
                     nameLp.leftMargin = dp(8);
                     row.addView(nameText, nameLp);
+                    existsText = text("已存在", 12, 0xFF999999, false);
+                    existsText.setPadding(dp(6), 0, dp(6), 0);
+                    row.addView(existsText);
                     tagText = text("", 11, 0xFFBBBBBB, false);
                     tagText.setGravity(Gravity.CENTER);
                     tagText.setPadding(dp(8), dp(3), dp(8), dp(3));
                     tagText.setBackground(rounded(CARD, 8));
                     row.addView(tagText);
-                    row.setTag(new Object[]{check, nameText, tagText});
+                    row.setTag(new Object[]{check, nameText, tagText, existsText});
                 }
                 Pending item = pendings.get(position);
                 check.setChecked(checked[position]);
@@ -1836,7 +2153,8 @@ public class TyAppActivity extends Activity {
                 String label = item.name + (item.noSpider ? "（警告：没发现 class Spider）" : "")
                         + (TextUtils.isEmpty(item.note) ? "" : "（" + item.note + "）");
                 nameText.setText(label);
-                nameText.setTextColor(item.selectable ? Color.WHITE : 0xFF777777);
+                nameText.setTextColor(item.selectable && !item.exists ? Color.WHITE : 0xFF999999);
+                existsText.setVisibility(item.exists ? View.VISIBLE : View.GONE);
                 tagText.setText(typeLabel(item.type));
                 return row;
             }
@@ -1910,8 +2228,41 @@ public class TyAppActivity extends Activity {
         }
     }
 
-    /** 单个导入：名称/key 可改（默认 local_<名>），重名 key 保存时自动加后缀。 */
+    /** 单个导入先查重复：与已有源同指纹弹窗提示是否覆盖，不覆盖就取消导入。 */
     private void confirmSingle(Pending pending) {
+        new Thread(() -> {
+            String fp = pendingFingerprint(pending);
+            String[] dupKey = {null};
+            String[] dupName = {null};
+            if (!fp.isEmpty()) {
+                synchronized (LOCK) {
+                    for (LocalItem item : loadLocal()) {
+                        if (fp.equals(itemFingerprint(item))) {
+                            dupKey[0] = item.key;
+                            dupName[0] = item.name;
+                            break;
+                        }
+                    }
+                }
+            }
+            runOnUiThread(() -> {
+                if (dupKey[0] == null) {
+                    confirmSingleDialog(pending);
+                    return;
+                }
+                showRoundedDialog("该源已存在",
+                        text("「" + dupName[0] + "」已存在，是否覆盖？覆盖后旧源被新源替换。", 15, 0xFFDDDDDD, false),
+                        "覆盖", () -> {
+                            pending.overwriteKey = dupKey[0];
+                            confirmSingleDialog(pending);
+                            return true;
+                        });
+            });
+        }).start();
+    }
+
+    /** 单个导入：名称/key 可改（默认 local_<名>），重名 key 保存时自动加后缀。 */
+    private void confirmSingleDialog(Pending pending) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
@@ -1996,6 +2347,13 @@ public class TyAppActivity extends Activity {
             synchronized (LOCK) {
                 try {
                     List<LocalItem> local = loadLocal();
+                    // 单个导入选覆盖：先移除旧源（文件目录一并删），新源顶替。
+                    for (Pending p : pendings) {
+                        if (!TextUtils.isEmpty(p.overwriteKey)) {
+                            local.removeIf(i -> i.key.equals(p.overwriteKey));
+                            deleteRecursive(new File(localDir(), p.overwriteKey));
+                        }
+                    }
                     Set<String> used = usedKeys(local);
                     for (Pending p : pendings) {
                         String base = explicitKey != null ? explicitKey
@@ -2020,7 +2378,9 @@ public class TyAppActivity extends Activity {
                                 : writeCode(file, p.code);
                         if (!written) continue;
                         used.add(key);
-                        added.add(new LocalItem(key, p.name, fileName, p.type));
+                        LocalItem localItem = new LocalItem(key, p.name, fileName, p.type);
+                        localItem.hash = hashFile(file);
+                        added.add(localItem);
                         count++;
                     }
                     local.addAll(0, added);
