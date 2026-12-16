@@ -567,8 +567,8 @@ public class TyAppActivity extends Activity {
                         + "目录导入：选整个文件夹，递归批量导入。\n"
                         + "粘贴导入：把源代码直接粘贴进来。\n"
                         + "网络导入：粘贴带 .py/.js/.html 后缀的直链（一行一个可批量），可下载存本地，也可在线引用不下载。不支持短链。\n"
-                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址），重复的标「已存在」默认不勾；筛选标签行右侧「查重复」可清理已导入的重复源。\n"
-                        + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html 与采集站勾选导入，csp_ 的 jar 源跳过。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。"));
+                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址），重复的标「已存在」默认不勾；「已导入本地源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
+                        + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html、采集站与 csp_cfty 网页站（ext 网址抽成 html 源，不用 jar）勾选导入，其它 csp_ 的 jar 源跳过。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
         card.addView(cardTitle, cardTitleLp);
@@ -600,7 +600,20 @@ public class TyAppActivity extends Activity {
         headLp.topMargin = dp(22);
         headLp.bottomMargin = dp(10);
         countText = text("已导入本地源", 16, Color.WHITE, true);
+        countText.setSingleLine(true);
+        countText.setEllipsize(TextUtils.TruncateAt.END);
         headRow.addView(countText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        // 查重复放「已导入本地源」行、清空左边：灰底白字小按钮与筛选标签同款，
+        // 标签全出时不被挤出右边截断；红色只留清空这个危险操作。
+        TextView dedup = text("查重复", 12, Color.WHITE, false);
+        dedup.setGravity(Gravity.CENTER);
+        dedup.setSingleLine(true);
+        dedup.setPadding(dp(14), 0, dp(14), 0);
+        dedup.setBackground(rounded(CARD, 12));
+        dedup.setOnClickListener(v -> checkDuplicates());
+        LinearLayout.LayoutParams dedupLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        dedupLp.rightMargin = dp(4);
+        headRow.addView(dedup, dedupLp);
         TextView clear = text("清空", 14, RED, true);
         clear.setPadding(dp(10), dp(6), dp(2), dp(6));
         clear.setOnClickListener(v -> confirmClearAll());
@@ -774,17 +787,6 @@ public class TyAppActivity extends Activity {
             if (i > 0) chipLp.leftMargin = dp(8);
             filterRow.addView(chip, chipLp);
         }
-        // 查重复放筛选标签行右侧：标签最多 5 类占不满一行，不占新行、不挤按钮。
-        View spacer = new View(this);
-        filterRow.addView(spacer, new LinearLayout.LayoutParams(0, dp(32), 1));
-        TextView dedup = text("查重复", 12, 0xFFDDDDDD, false);
-        dedup.setGravity(Gravity.CENTER);
-        dedup.setPadding(dp(14), 0, dp(14), 0);
-        dedup.setBackground(rounded(CARD, 12));
-        dedup.setOnClickListener(v -> checkDuplicates());
-        LinearLayout.LayoutParams dedupLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-        dedupLp.leftMargin = dp(8);
-        filterRow.addView(dedup, dedupLp);
     }
 
     /** 查重复：按内容哈希/直链/采集 api 分组，每组保留一个，其余勾选删除。 */
@@ -1462,9 +1464,9 @@ public class TyAppActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
-            String note = skipped[0] > 0 ? "跳过 csp_ 等不支持的源 " + skipped[0] + " 个（jar 源不导入）" : null;
+            String note = skipped[0] > 0 ? "跳过 csp_ jar 源/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
             runOnUiThread(() -> {
-                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站源" : "没读到文件内容");
+                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站源" : "没读到文件内容");
                 else confirmImport(pendings, note, fromJson[0]);
             });
         }).start();
@@ -1485,7 +1487,11 @@ public class TyAppActivity extends Activity {
     }
 
     /**
-     * json 抽源：只抽 py/js/html（按 api 后缀）与采集站（type 1），csp_ 的 jar 源跳过计数。
+     * json 抽源：抽 py/js/html（按 api 后缀）、采集站（type 1）与 csp_cfty 网页站
+     * （ext 就是网页地址，壳子自带 WebHome 不用 jar，抽成 html 源，ext 无 .html
+     * 后缀也抽），其它 csp_ 的 jar 源跳过计数。在线 js 只认 cat：带 dependence
+     * 外挂库字段、或 api/ext 含 drpy 字样的 drpy js 跳过计数（本地 js 文件导入
+     * 不走这里、不筛；网络直链在线引用无字段上下文也不筛，免误杀）。
      * 相对路径按 json 地址目录拼真实直链；baseUrl 为空（本地 json）时相对路径拼不出，
      * 该源进勾选清单但不可选。抽出的源仅在线引用，不下载。
      */
@@ -1500,34 +1506,58 @@ public class TyAppActivity extends Activity {
             String key = obj.optString("key").trim();
             String name = obj.optString("name").trim();
             int siteType = obj.optInt("type", 3);
-            if (api.isEmpty() || api.startsWith("csp_")) {
-                skipped[0]++;
-                continue;
-            }
-            String path = api;
-            int q = path.indexOf('?');
-            if (q >= 0) path = path.substring(0, q);
-            String lower = path.toLowerCase(Locale.ROOT);
-            String type;
-            if (siteType == 1) type = "caiji";
-            else if (lower.endsWith(".py")) type = "py";
-            else if (lower.endsWith(".js")) type = "js";
-            else if (lower.endsWith(".html") || lower.endsWith(".htm")) type = "html";
-            else {
-                skipped[0]++;
-                continue;
-            }
-            String resolved = resolveApiUrl(api, baseUrl);
-            if (TextUtils.isEmpty(name)) name = TextUtils.isEmpty(key) ? stripExt(fileNameOfUrl(api)) : key;
-            Pending pending = new Pending(name, "", resolved == null ? api : resolved, type);
-            pending.key = TextUtils.isEmpty(key) ? null : key;
             Object extObj = obj.opt("ext");
-            if (extObj instanceof JSONObject || extObj instanceof JSONArray) pending.ext = extObj.toString();
-            else if (extObj != null) pending.ext = String.valueOf(extObj);
-            // ext 里的相对路径同样按 json 基准拼（对象型 ext 原样保留，壳子自行解析）。
-            if (!TextUtils.isEmpty(pending.ext) && !pending.ext.startsWith("{") && !pending.ext.startsWith("[")) {
-                String resolvedExt = resolveApiUrl(pending.ext, baseUrl);
-                if (resolvedExt != null) pending.ext = resolvedExt;
+            String extText = extObj instanceof JSONObject || extObj instanceof JSONArray ? extObj.toString()
+                    : extObj == null || JSONObject.NULL.equals(extObj) ? "" : String.valueOf(extObj).trim();
+            // csp_cfty 例外不跳：ext 是网页地址（相对路径/完整网址、无后缀都算），
+            // 抽成 html 在线引用（type=html、url=ext 拼好的直链，防重按直链）。
+            boolean cfty = "csp_cfty".equalsIgnoreCase(api);
+            if (api.isEmpty() || (api.startsWith("csp_") && !cfty)) {
+                skipped[0]++;
+                continue;
+            }
+            String type;
+            String sourceUrl = api;
+            if (cfty) {
+                if (extText.isEmpty() || extText.startsWith("{") || extText.startsWith("[")) {
+                    skipped[0]++;
+                    continue;
+                }
+                type = "html";
+                sourceUrl = extText;
+            } else if (siteType == 1) {
+                type = "caiji";
+            } else {
+                String path = api;
+                int q = path.indexOf('?');
+                if (q >= 0) path = path.substring(0, q);
+                String lower = path.toLowerCase(Locale.ROOT);
+                if (lower.endsWith(".py")) type = "py";
+                else if (lower.endsWith(".js")) type = "js";
+                else if (lower.endsWith(".html") || lower.endsWith(".htm")) type = "html";
+                else {
+                    skipped[0]++;
+                    continue;
+                }
+                // 在线 js 只认 cat：drpy js 带外挂库（dependence / drpy 引擎）壳子跑不了，跳过报数。
+                if ("js".equals(type) && isDrpyJs(obj, api, extText)) {
+                    skipped[0]++;
+                    continue;
+                }
+            }
+            String resolved = resolveApiUrl(sourceUrl, baseUrl);
+            if (TextUtils.isEmpty(name)) name = TextUtils.isEmpty(key) ? stripExt(fileNameOfUrl(resolved == null ? sourceUrl : resolved)) : key;
+            Pending pending = new Pending(name, "", resolved == null ? sourceUrl : resolved, type);
+            pending.key = TextUtils.isEmpty(key) ? null : key;
+            if (!cfty) {
+                // cfty 的 ext 已用作 html 直链，不再塞 pending.ext，免 WebHome 把网址当 ext 参数。
+                if (extObj instanceof JSONObject || extObj instanceof JSONArray) pending.ext = extObj.toString();
+                else if (extObj != null && !JSONObject.NULL.equals(extObj)) pending.ext = extText;
+                // ext 里的相对路径同样按 json 基准拼（对象型 ext 原样保留，壳子自行解析）。
+                if (!TextUtils.isEmpty(pending.ext) && !pending.ext.startsWith("{") && !pending.ext.startsWith("[")) {
+                    String resolvedExt = resolveApiUrl(pending.ext, baseUrl);
+                    if (resolvedExt != null) pending.ext = resolvedExt;
+                }
             }
             pending.playUrl = obj.optString("playUrl");
             if (resolved == null) {
@@ -1540,6 +1570,26 @@ public class TyAppActivity extends Activity {
             }
             out.add(pending);
         }
+    }
+
+    /**
+     * drpy js 判定（仅 json 抽源的在线 js）：dependence 外挂库字段非空，
+     * 或 api/ext 含 drpy 字样（api 是 drpy 引擎、ext 指向 drpy 库等）。
+     * cat js 直链即脚本、无外挂库，放行。
+     */
+    private static boolean isDrpyJs(JSONObject obj, String api, String extText) {
+        if (hasDependence(obj.opt("dependence"))) return true;
+        return api.toLowerCase(Locale.ROOT).contains("drpy")
+                || (!TextUtils.isEmpty(extText) && extText.toLowerCase(Locale.ROOT).contains("drpy"));
+    }
+
+    /** dependence 非空判定：字符串/数组/对象三种写法都认，空串、[]、{}、null 不算。 */
+    private static boolean hasDependence(Object dependence) {
+        if (dependence == null || JSONObject.NULL.equals(dependence)) return false;
+        if (dependence instanceof JSONArray) return ((JSONArray) dependence).length() > 0;
+        if (dependence instanceof JSONObject) return ((JSONObject) dependence).length() > 0;
+        String text = String.valueOf(dependence).trim();
+        return !text.isEmpty() && !"[]".equals(text) && !"{}".equals(text) && !"null".equalsIgnoreCase(text);
     }
 
     /** api 是直链原样用；相对路径按 json 地址目录拼；本地 json 无基准返回 null。 */
@@ -1735,7 +1785,7 @@ public class TyAppActivity extends Activity {
         final AlertDialog[] holder = new AlertDialog[1];
         String[][] modes = {
                 {"下载导入", "下载导入说明", "把源文件下载到 TV/TyLocalPy 存本地，之后离线也能用；源作者更新了不会自动跟上，需要重新导入。只支持带 .py/.js/.html 后缀的直链，一行一个可批量下载，导入前可勾选。json 接口地址不走下载导入。"},
-                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。支持带 .py/.js/.html 后缀的直链（一行一个可批量）和 json 接口地址抽源，导入前可勾选。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。"},
+                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。支持带 .py/.js/.html 后缀的直链（一行一个可批量）和 json 接口地址抽源，导入前可勾选。json 抽源含 csp_cfty 网页站（ext 网址抽成 html 源）；在线 js 只认 cat，drpy js（带 dependence 外挂库或 api/ext 含 drpy）跳过。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。"},
         };
         for (int i = 0; i < modes.length; i++) {
             boolean online = i == 1;
@@ -1855,7 +1905,7 @@ public class TyAppActivity extends Activity {
                     }
                 }
             }
-            String note = skipped[0] > 0 ? "跳过 csp_ 等不支持的源 " + skipped[0] + " 个（jar 源不导入）" : null;
+            String note = skipped[0] > 0 ? "跳过 csp_ jar 源/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
             int total = pendings.size() + skipped[0] + failed.size();
             runOnUiThread(() -> {
                 if (pendings.isEmpty()) {
