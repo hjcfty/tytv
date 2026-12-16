@@ -24,10 +24,13 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.os.Handler;
 import android.os.Looper;
+import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -89,7 +92,7 @@ public class TyAppActivity extends Activity {
     private EditText searchInput;
     private List<LocalItem> items = new ArrayList<>();
     private String filterType = "all";
-    private final TextView[] filterBtns = new TextView[4];
+    private LinearLayout filterRow;
     private boolean selectMode;
     private final Set<String> selected = new HashSet<>();
     private LinearLayout selectBar;
@@ -112,6 +115,10 @@ public class TyAppActivity extends Activity {
         String type;
         /** 在线引用直链：非空时不下载存本地，api/homePage 直接写直链实时拉取。 */
         String url = "";
+        /** 采集站（type=caiji）原配置 api/ext/playUrl，照作者 json 复制进清单。 */
+        String api = "";
+        String ext = "";
+        String playUrl = "";
 
         LocalItem(String key, String name, String file) {
             this(key, name, file, typeOfFile(file));
@@ -137,6 +144,16 @@ public class TyAppActivity extends Activity {
         Uri uri;
         /** py 源没发现 class Spider（读文件头/流式扫描时判定）。 */
         boolean noSpider;
+        /** json 抽源的原 key/ext/playUrl/api（采集站），导入时保留原 key（重名加后缀）。 */
+        String key;
+        String api;
+        String ext;
+        String playUrl;
+        /** 网络批量下载导入的直链：勾选确认后才下载，没勾的不拉取。 */
+        String downloadLink;
+        /** 勾选清单里是否可选（本地 json 相对路径拼不出地址时不可选）。 */
+        boolean selectable = true;
+        String note;
 
         Pending(String name, String code, String source) {
             this(name, code, source, typeOfFile(source));
@@ -151,7 +168,7 @@ public class TyAppActivity extends Activity {
     }
 
     private static boolean isSupportedType(String type) {
-        return "py".equals(type) || "js".equals(type) || "html".equals(type);
+        return "py".equals(type) || "js".equals(type) || "html".equals(type) || "caiji".equals(type);
     }
 
     private static String typeOfFile(String file) {
@@ -166,7 +183,7 @@ public class TyAppActivity extends Activity {
     }
 
     private static String typeLabel(String type) {
-        return "js".equals(type) ? "JS" : "html".equals(type) ? "HTML" : "PY";
+        return "js".equals(type) ? "JS" : "html".equals(type) ? "HTML" : "caiji".equals(type) ? "采集" : "PY";
     }
 
     private static File localDir() {
@@ -192,9 +209,13 @@ public class TyAppActivity extends Activity {
                 String name = obj.optString("name");
                 String file = obj.optString("file");
                 String url = obj.optString("url");
-                if (TextUtils.isEmpty(key) || (TextUtils.isEmpty(file) && TextUtils.isEmpty(url))) continue;
+                String api = obj.optString("api");
+                if (TextUtils.isEmpty(key) || (TextUtils.isEmpty(file) && TextUtils.isEmpty(url) && TextUtils.isEmpty(api))) continue;
                 LocalItem item = new LocalItem(key, TextUtils.isEmpty(name) ? key : name, file, obj.optString("type"));
                 item.url = url;
+                item.api = api;
+                item.ext = obj.optString("ext");
+                item.playUrl = obj.optString("playUrl");
                 out.add(item);
             }
         } catch (Exception ignored) {
@@ -211,6 +232,9 @@ public class TyAppActivity extends Activity {
             obj.put("file", item.file);
             obj.put("type", item.type);
             if (!TextUtils.isEmpty(item.url)) obj.put("url", item.url);
+            if (!TextUtils.isEmpty(item.api)) obj.put("api", item.api);
+            if (!TextUtils.isEmpty(item.ext)) obj.put("ext", item.ext);
+            if (!TextUtils.isEmpty(item.playUrl)) obj.put("playUrl", item.playUrl);
             array.put(obj);
         }
         Path.write(registryFile(), array.toString().getBytes(StandardCharsets.UTF_8));
@@ -424,7 +448,8 @@ public class TyAppActivity extends Activity {
                         + "文件导入：选单个或多个源文件。\n"
                         + "目录导入：选整个文件夹，递归批量导入。\n"
                         + "粘贴导入：把源代码直接粘贴进来。\n"
-                        + "网络导入：粘贴带 .py/.js/.html 后缀的直链（一行一个可批量），可下载存本地，也可在线引用不下载。不支持短链。"));
+                        + "网络导入：粘贴带 .py/.js/.html 后缀的直链（一行一个可批量），可下载存本地，也可在线引用不下载。不支持短链。\n"
+                        + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html 与采集站勾选导入，csp_ 的 jar 源跳过。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
         card.addView(cardTitle, cardTitleLp);
@@ -480,27 +505,11 @@ public class TyAppActivity extends Activity {
         searchLp.bottomMargin = dp(8);
         localPage.addView(searchInput, searchLp);
 
-        // 筛选标签：全部/py/js/html，小字号；以后名称自带标签再往后加。
-        LinearLayout filterRow = new LinearLayout(this);
+        // 筛选标签动态显示：没导入源不显示，有哪种源才出哪种标签（全部/py/js/html/采集），
+        // 在 renderList 里按实际存在的类型重建。
+        filterRow = new LinearLayout(this);
         filterRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] filterNames = {"全部", "py", "js", "html"};
-        String[] filterTypes = {"all", "py", "js", "html"};
-        for (int i = 0; i < filterNames.length; i++) {
-            String type = filterTypes[i];
-            TextView chip = text(filterNames[i], 12, Color.WHITE, false);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(14), 0, dp(14), 0);
-            paintTab(chip, i == 0);
-            filterBtns[i] = chip;
-            chip.setOnClickListener(v -> {
-                filterType = type;
-                for (int j = 0; j < filterTypes.length; j++) paintTab(filterBtns[j], filterTypes[j].equals(type));
-                renderList();
-            });
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-            if (i > 0) chipLp.leftMargin = dp(8);
-            filterRow.addView(chip, chipLp);
-        }
+        filterRow.setVisibility(View.GONE);
         LinearLayout.LayoutParams filterLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         filterLp.bottomMargin = dp(12);
         localPage.addView(filterRow, filterLp);
@@ -613,8 +622,44 @@ public class TyAppActivity extends Activity {
         return shown;
     }
 
+    /** 筛选标签按实际存在的源类型动态出现；没源整行隐藏，当前筛选类型没了自动回全部。 */
+    private void rebuildFilterChips() {
+        if (filterRow == null) return;
+        String[] order = {"py", "js", "html", "caiji"};
+        List<String> present = new ArrayList<>();
+        for (String t : order) {
+            for (LocalItem item : items) if (t.equals(item.type)) { present.add(t); break; }
+        }
+        if (items.isEmpty() || present.isEmpty()) {
+            filterRow.setVisibility(View.GONE);
+            filterType = "all";
+            return;
+        }
+        if (!"all".equals(filterType) && !present.contains(filterType)) filterType = "all";
+        filterRow.setVisibility(View.VISIBLE);
+        filterRow.removeAllViews();
+        List<String> types = new ArrayList<>();
+        types.add("all");
+        types.addAll(present);
+        for (int i = 0; i < types.size(); i++) {
+            String type = types.get(i);
+            TextView chip = text("all".equals(type) ? "全部" : "caiji".equals(type) ? "采集" : type, 12, Color.WHITE, false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(14), 0, dp(14), 0);
+            paintTab(chip, type.equals(filterType));
+            chip.setOnClickListener(v -> {
+                filterType = type;
+                renderList();
+            });
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+            if (i > 0) chipLp.leftMargin = dp(8);
+            filterRow.addView(chip, chipLp);
+        }
+    }
+
     private void renderList() {
         if (listBox == null) return;
+        rebuildFilterChips();
         listBox.removeAllViews();
         List<LocalItem> shown = shownItems();
         boolean filtered = shown.size() != items.size();
@@ -647,7 +692,7 @@ public class TyAppActivity extends Activity {
             }
             // 列表不显示 key（修改弹窗里仍可看可改），行变矮一屏显示更多源。
             String label = item.name + " (" + typeLabel(item.type) + ")"
-                    + (TextUtils.isEmpty(item.url) ? "" : " · 在线引用");
+                    + (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) ? "" : " · 在线引用");
             row.addView(text(label, 16, Color.WHITE, false),
                     new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             if (!selectMode) {
@@ -737,7 +782,7 @@ public class TyAppActivity extends Activity {
      */
     private void useLocal(LocalItem item) {
         File file = new File(new File(localDir(), item.key), item.file);
-        if (TextUtils.isEmpty(item.url) && !file.isFile()) {
+        if (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !file.isFile()) {
             toast("源文件不存在了：" + item.file);
             refreshList();
             return;
@@ -759,6 +804,24 @@ public class TyAppActivity extends Activity {
         Site site = new Site();
         site.setKey(item.key);
         site.setName(item.name);
+        if ("caiji".equals(item.type)) {
+            // 采集站照原配置：type 1 + api/ext/playUrl，点开按采集接口加载。
+            site.setType(1);
+            site.setApi(item.api);
+            if (!TextUtils.isEmpty(item.ext)) site.setExt(item.ext);
+            if (!TextUtils.isEmpty(item.playUrl)) site.setPlayUrl(item.playUrl);
+            site.setStyle(Style.rect());
+            site.setSearchable(1);
+            site.setQuickSearch(1);
+            site.setChangeable(1);
+            VodConfig.get().setHome(site);
+            Intent caijiIntent = new Intent(this, HomeActivity.class);
+            caijiIntent.putExtra(HomeActivity.EXTRA_NAV_POSITION, 0);
+            caijiIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(caijiIntent);
+            finish();
+            return;
+        }
         site.setType(3);
         // 必须经 UrlUtil.convert 把 file:// 转成本地服务器 http://127.0.0.1:port/file/...：
         // PyLoader/JsLoader 只下载 http 脚本，直塞 file:// 会把地址当源码解析失败变空站；
@@ -780,6 +843,7 @@ public class TyAppActivity extends Activity {
             // py/js 都是 type3，api 指向 .py/.js 脚本地址，BaseLoader 按后缀分发。
             site.setApi(url);
         }
+        if (!TextUtils.isEmpty(item.ext)) site.setExt(item.ext);
         site.setStyle(Style.rect());
         site.setSearchable(1);
         site.setQuickSearch(1);
@@ -798,10 +862,10 @@ public class TyAppActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
-        box.addView(value((TextUtils.isEmpty(item.url) ? "本地" : "在线引用 ") + item.type));
-        if (!TextUtils.isEmpty(item.url)) {
-            box.addView(label("直链"));
-            box.addView(value(item.url));
+        box.addView(value((TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) ? "本地" : "在线引用 ") + typeLabel(item.type)));
+        if (!TextUtils.isEmpty(item.url) || !TextUtils.isEmpty(item.api)) {
+            box.addView(label("caiji".equals(item.type) ? "采集接口" : "直链"));
+            box.addView(value(TextUtils.isEmpty(item.api) ? item.url : item.api));
         }
         box.addView(label("名称"));
         EditText nameInput = input("源名称");
@@ -842,7 +906,7 @@ public class TyAppActivity extends Activity {
                     }
                     if (target == null) error = "这个源已经不在列表里了";
                     if (error == null) {
-                        if (!newKey.equals(target.key) && !TextUtils.isEmpty(target.url)) {
+                        if (!newKey.equals(target.key) && (!TextUtils.isEmpty(target.url) || "caiji".equals(target.type))) {
                             // 在线引用没有源文件目录，只改清单 key。
                             target.key = newKey;
                         } else if (!newKey.equals(target.key)) {
@@ -882,15 +946,19 @@ public class TyAppActivity extends Activity {
             if (home != null && item.key.equals(home.getKey())) {
                 home.setKey(newKey);
                 home.setName(name);
-                String url;
-                if (!TextUtils.isEmpty(item.url)) {
-                    url = item.url;
+                if ("caiji".equals(item.type)) {
+                    home.setApi(item.api);
                 } else {
-                    Server.get().start();
-                    url = UrlUtil.convert("file://" + DIR + "/" + newKey + "/" + item.file);
+                    String url;
+                    if (!TextUtils.isEmpty(item.url)) {
+                        url = item.url;
+                    } else {
+                        Server.get().start();
+                        url = UrlUtil.convert("file://" + DIR + "/" + newKey + "/" + item.file);
+                    }
+                    if ("html".equals(item.type)) home.setHomePage(url);
+                    else home.setApi(url);
                 }
-                if ("html".equals(item.type)) home.setHomePage(url);
-                else home.setApi(url);
                 VodConfig.get().setHome(home);
             } else if (VodConfig.get().getConfig() != null
                     && item.key.equals(VodConfig.get().getConfig().getHome())
@@ -1071,9 +1139,20 @@ public class TyAppActivity extends Activity {
     private void readAndConfirm(List<Uri> uris) {
         new Thread(() -> {
             List<Pending> pendings = new ArrayList<>();
+            int[] skipped = {0};
+            boolean[] fromJson = {false};
             for (Uri uri : uris) {
                 try {
                     String name = displayName(uri);
+                    if (name.toLowerCase(Locale.ROOT).endsWith(".json")) {
+                        // 本地 json 抽源：相对路径拼不出服务器地址的源不可选，写直链的才可选。
+                        String jsonText = readAllText(uri);
+                        if (!TextUtils.isEmpty(jsonText)) {
+                            parseJsonSources(jsonText, null, pendings, skipped);
+                            fromJson[0] = true;
+                        }
+                        continue;
+                    }
                     if (name.contains(".") && !isSourceFile(name)) continue;
                     // 只读文件头定名称、流式扫 class Spider，源码不全堆内存：
                     // 几百个源批量导入也只攒名称/类型/Uri 等小信息，保存时逐个流式拷贝，
@@ -1088,11 +1167,95 @@ public class TyAppActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
+            String note = skipped[0] > 0 ? "跳过 csp_ 等不支持的源 " + skipped[0] + " 个（jar 源不导入）" : null;
             runOnUiThread(() -> {
-                if (pendings.isEmpty()) toast("没读到文件内容");
-                else confirmImport(pendings);
+                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站源" : "没读到文件内容");
+                else confirmImport(pendings, note, fromJson[0]);
             });
         }).start();
+    }
+
+    private String readAllText(Uri uri) throws Exception {
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            if (in == null) return "";
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > 5 * 1024 * 1024) throw new Exception("json 超过 5MB");
+            }
+            return out.toString(StandardCharsets.UTF_8.name());
+        }
+    }
+
+    /**
+     * json 抽源：只抽 py/js/html（按 api 后缀）与采集站（type 1），csp_ 的 jar 源跳过计数。
+     * 相对路径按 json 地址目录拼真实直链；baseUrl 为空（本地 json）时相对路径拼不出，
+     * 该源进勾选清单但不可选。抽出的源仅在线引用，不下载。
+     */
+    private void parseJsonSources(String jsonText, String baseUrl, List<Pending> out, int[] skipped) throws Exception {
+        JSONObject root = new JSONObject(jsonText);
+        JSONArray sites = root.optJSONArray("sites");
+        if (sites == null) throw new Exception("json 里没有 sites 站源列表");
+        for (int i = 0; i < sites.length(); i++) {
+            JSONObject obj = sites.optJSONObject(i);
+            if (obj == null) continue;
+            String api = obj.optString("api").trim();
+            String key = obj.optString("key").trim();
+            String name = obj.optString("name").trim();
+            int siteType = obj.optInt("type", 3);
+            if (api.isEmpty() || api.startsWith("csp_")) {
+                skipped[0]++;
+                continue;
+            }
+            String path = api;
+            int q = path.indexOf('?');
+            if (q >= 0) path = path.substring(0, q);
+            String lower = path.toLowerCase(Locale.ROOT);
+            String type;
+            if (siteType == 1) type = "caiji";
+            else if (lower.endsWith(".py")) type = "py";
+            else if (lower.endsWith(".js")) type = "js";
+            else if (lower.endsWith(".html") || lower.endsWith(".htm")) type = "html";
+            else {
+                skipped[0]++;
+                continue;
+            }
+            String resolved = resolveApiUrl(api, baseUrl);
+            if (TextUtils.isEmpty(name)) name = TextUtils.isEmpty(key) ? stripExt(fileNameOfUrl(api)) : key;
+            Pending pending = new Pending(name, "", resolved == null ? api : resolved, type);
+            pending.key = TextUtils.isEmpty(key) ? null : key;
+            Object extObj = obj.opt("ext");
+            if (extObj instanceof JSONObject || extObj instanceof JSONArray) pending.ext = extObj.toString();
+            else if (extObj != null) pending.ext = String.valueOf(extObj);
+            // ext 里的相对路径同样按 json 基准拼（对象型 ext 原样保留，壳子自行解析）。
+            if (!TextUtils.isEmpty(pending.ext) && !pending.ext.startsWith("{") && !pending.ext.startsWith("[")) {
+                String resolvedExt = resolveApiUrl(pending.ext, baseUrl);
+                if (resolvedExt != null) pending.ext = resolvedExt;
+            }
+            pending.playUrl = obj.optString("playUrl");
+            if (resolved == null) {
+                pending.selectable = false;
+                pending.note = "相对路径无服务器地址，不可选";
+            } else if ("caiji".equals(type)) {
+                pending.api = resolved;
+            } else {
+                pending.url = resolved;
+            }
+            out.add(pending);
+        }
+    }
+
+    /** api 是直链原样用；相对路径按 json 地址目录拼；本地 json 无基准返回 null。 */
+    private static String resolveApiUrl(String api, String baseUrl) {
+        if (api.startsWith("http://") || api.startsWith("https://")) return api;
+        if (TextUtils.isEmpty(baseUrl)) return null;
+        try {
+            return new URL(new URL(baseUrl), api).toString();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 流式读文件：只留前 8KB 文件头（定名称够用），同时扫有没有 class Spider，不把全文堆内存。 */
@@ -1268,7 +1431,7 @@ public class TyAppActivity extends Activity {
     private void networkDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        EditText linkInput = input("粘贴带 .py/.js/.html 后缀的直链，一行一个可批量，如 https://…/xx.py");
+        EditText linkInput = input("粘贴带 .py/.js/.html 后缀的直链或 json 接口地址，一行一个可批量");
         linkInput.setMinLines(3);
         linkInput.setGravity(Gravity.TOP);
         // 限高：批量粘贴再多链接也不撑满弹窗，框内滚动，按钮固定可见。
@@ -1276,8 +1439,8 @@ public class TyAppActivity extends Activity {
 
         final AlertDialog[] holder = new AlertDialog[1];
         String[][] modes = {
-                {"下载导入", "下载导入说明", "把源文件下载到 TV/TyLocalPy 存本地，之后离线也能用；源作者更新了不会自动跟上，需要重新导入。只支持带 .py/.js/.html 后缀的直链，一行一个可批量下载。"},
-                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。只支持带 .py/.js/.html 后缀的直链，一行一个可批量引用。"},
+                {"下载导入", "下载导入说明", "把源文件下载到 TV/TyLocalPy 存本地，之后离线也能用；源作者更新了不会自动跟上，需要重新导入。只支持带 .py/.js/.html 后缀的直链，一行一个可批量下载，导入前可勾选。json 接口地址不走下载导入。"},
+                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。支持带 .py/.js/.html 后缀的直链（一行一个可批量）和 json 接口地址抽源，导入前可勾选。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。"},
         };
         for (int i = 0; i < modes.length; i++) {
             boolean online = i == 1;
@@ -1293,7 +1456,7 @@ public class TyAppActivity extends Activity {
                     if (!link.isEmpty()) links.add(link);
                 }
                 if (links.isEmpty()) {
-                    toast("先粘贴带 .py/.js/.html 后缀的直链，一行一个");
+                    toast("先粘贴带后缀的直链或 json 接口地址，一行一个");
                     return;
                 }
                 if (holder[0] != null) holder[0].dismiss();
@@ -1320,41 +1483,33 @@ public class TyAppActivity extends Activity {
     }
 
     /**
-     * 网络导入（只支持带 .py/.js/.html 后缀的直链，不支持短链，省得选错类型打不开）：
-     * 一行一个可批量。在线引用不访问链接、直接把直链写进配置，跟随上游；
-     * 下载导入并发 5 个下载、失效短超时跳过，全部下完清单只写一次。
-     * 批量完成报总数/成功/失败，失败链接可查看。单个走确认窗可改名称/key。
+     * 网络导入：带 .py/.js/.html 后缀的直链（一行一个可批量）+ json 接口地址抽源。
+     * 批量先出勾选清单（默认全选），没勾的不下载、不拉取；下载导入并发 5 个、
+     * 失效短超时跳过，全部下完清单只写一次。在线引用不访问直链、直接写配置跟随上游。
+     * json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。
+     * 批量完成报总数/成功/失败/跳过，失败链接可查看。单个直链走确认窗可改名称/key。
      */
     private void startNetworkImport(List<String> links, boolean online) {
-        List<String> valid = new ArrayList<>();
+        List<String> sourceLinks = new ArrayList<>();
+        List<String> jsonLinks = new ArrayList<>();
         List<String> failed = new ArrayList<>();
         for (String link : links) {
-            if ((link.startsWith("http://") || link.startsWith("https://")) && isSourceFile(fileNameOfUrl(link))) {
-                valid.add(link);
-            } else {
-                failed.add(link + "（不是带 .py/.js/.html 后缀的直链，不支持短链）");
-            }
+            String fileName = fileNameOfUrl(link);
+            boolean http = link.startsWith("http://") || link.startsWith("https://");
+            if (http && fileName.toLowerCase(Locale.ROOT).endsWith(".json")) jsonLinks.add(link);
+            else if (http && isSourceFile(fileName)) sourceLinks.add(link);
+            else failed.add(link + "（不是带 .py/.js/.html 后缀的直链或 json 接口地址，不支持短链）");
         }
-        if (valid.isEmpty()) {
-            toast("没有可用的直链：只支持带 .py/.js/.html 后缀的直链，不支持短链");
+        if (!jsonLinks.isEmpty() && !online) {
+            toast("json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。请点「在线引用」");
             return;
         }
-        if (online) {
-            List<Pending> pendings = new ArrayList<>();
-            for (String link : valid) {
-                String fileName = fileNameOfUrl(link);
-                String name = stripExt(fileName);
-                if (name.isEmpty() || isHashName(name) || "本地源".equals(name)) name = "在线源";
-                Pending pending = new Pending(name, "", link, typeOfFile(fileName));
-                pending.url = link;
-                pendings.add(pending);
-            }
-            if (pendings.size() == 1 && failed.isEmpty()) confirmImport(pendings);
-            else doImport(pendings, null, links.size(), failed);
+        if (sourceLinks.isEmpty() && jsonLinks.isEmpty()) {
+            toast("没有可用的链接：只支持带 .py/.js/.html 后缀的直链或 json 接口地址，不支持短链");
             return;
         }
-        if (valid.size() == 1 && failed.isEmpty()) {
-            String link = valid.get(0);
+        if (!online && sourceLinks.size() == 1 && failed.isEmpty()) {
+            String link = sourceLinks.get(0);
             toast("正在下载…");
             new Thread(() -> {
                 try {
@@ -1368,17 +1523,77 @@ public class TyAppActivity extends Activity {
             }).start();
             return;
         }
-        toast("正在批量下载 " + valid.size() + " 个源…");
+        if (!online) {
+            // 下载导入批量：先勾选，确认后只下载勾中的。
+            List<Pending> pendings = new ArrayList<>();
+            for (String link : sourceLinks) {
+                String fileName = fileNameOfUrl(link);
+                String name = stripExt(fileName);
+                if (name.isEmpty() || isHashName(name) || "本地源".equals(name)) name = "在线源";
+                Pending pending = new Pending(name, "", link, typeOfFile(fileName));
+                pending.downloadLink = link;
+                pendings.add(pending);
+            }
+            showChecklist(pendings, null, selected -> downloadSelected(selected, selected.size() + failed.size(), failed));
+            return;
+        }
+        // 在线引用：直链直接成待导入项；json 只拉 json 本身抽源，不批量拉源文件。
+        if (jsonLinks.isEmpty() && sourceLinks.size() == 1 && failed.isEmpty()) {
+            List<Pending> list = new ArrayList<>();
+            list.add(onlinePending(sourceLinks.get(0)));
+            confirmImport(list);
+            return;
+        }
+        toast(jsonLinks.isEmpty() ? "正在整理…" : "正在拉取 json 抽源…");
+        new Thread(() -> {
+            List<Pending> pendings = new ArrayList<>();
+            int[] skipped = {0};
+            for (String link : sourceLinks) pendings.add(onlinePending(link));
+            for (String jsonLink : jsonLinks) {
+                try {
+                    String[] fetched = fetchUrl(jsonLink, 10000, 15000);
+                    // 相对路径按 json 最终地址目录拼（跟跳转后的真实地址）。
+                    parseJsonSources(fetched[2], fetched[0], pendings, skipped);
+                } catch (Exception e) {
+                    synchronized (failed) {
+                        failed.add(jsonLink + "（json 拉取/解析失败：" + e.getMessage() + "）");
+                    }
+                }
+            }
+            String note = skipped[0] > 0 ? "跳过 csp_ 等不支持的源 " + skipped[0] + " 个（jar 源不导入）" : null;
+            int total = pendings.size() + skipped[0] + failed.size();
+            runOnUiThread(() -> {
+                if (pendings.isEmpty()) {
+                    toast("没抽到可导入的源" + (note == null ? "" : "，" + note));
+                    return;
+                }
+                showChecklist(pendings, note, selected -> doImport(selected, null, total - (pendings.size() - selected.size()), failed, note));
+            });
+        }).start();
+    }
+
+    private Pending onlinePending(String link) {
+        String fileName = fileNameOfUrl(link);
+        String name = stripExt(fileName);
+        if (name.isEmpty() || isHashName(name) || "本地源".equals(name)) name = "在线源";
+        Pending pending = new Pending(name, "", link, typeOfFile(fileName));
+        pending.url = link;
+        return pending;
+    }
+
+    /** 勾选确认后只下载勾中的源（并发 5、失效短超时跳过），下完清单只写一次。 */
+    private void downloadSelected(List<Pending> selected, int total, List<String> failed) {
+        toast("正在批量下载 " + selected.size() + " 个源…");
         new Thread(() -> {
             ExecutorService pool = Executors.newFixedThreadPool(5);
             List<Future<Pending>> futures = new ArrayList<>();
-            for (String link : valid) {
+            for (Pending item : selected) {
                 futures.add(pool.submit(() -> {
                     try {
-                        return downloadPending(link, 8000, 10000);
+                        return downloadPending(item.downloadLink, 8000, 10000);
                     } catch (Exception e) {
                         synchronized (failed) {
-                            failed.add(link + "（" + e.getMessage() + "）");
+                            failed.add(item.downloadLink + "（" + e.getMessage() + "）");
                         }
                         return null;
                     }
@@ -1393,7 +1608,7 @@ public class TyAppActivity extends Activity {
                 }
             }
             pool.shutdown();
-            runOnUiThread(() -> doImport(pendings, null, links.size(), failed));
+            runOnUiThread(() -> doImport(pendings, null, total, failed, null));
         }).start();
     }
 
@@ -1519,8 +1734,180 @@ public class TyAppActivity extends Activity {
     // ---------- 导入确认 ----------
 
     private void confirmImport(List<Pending> pendings) {
-        if (pendings.size() == 1) confirmSingle(pendings.get(0));
-        else confirmBatch(pendings);
+        confirmImport(pendings, null, false);
+    }
+
+    private void confirmImport(List<Pending> pendings, String note, boolean forceChecklist) {
+        if (pendings.size() == 1 && !forceChecklist && pendings.get(0).selectable) confirmSingle(pendings.get(0));
+        else confirmBatch(pendings, note);
+    }
+
+    private interface ChecklistCallback {
+        void onSelected(List<Pending> selected);
+    }
+
+    /**
+     * 导入前勾选清单（文件夹批量/网络批量/json 抽源共用）：默认全选，可全选/全不选，
+     * 标题显示已选/总数，每行勾选框+源名+类型标签。ListView 行回收虚拟滚动，
+     * 几百个源也只渲染屏幕内行，不卡。不可选的源（本地 json 相对路径）灰显不可勾。
+     */
+    private void showChecklist(List<Pending> pendings, String note, ChecklistCallback callback) {
+        boolean[] checked = new boolean[pendings.size()];
+        int selectableCount = 0;
+        for (int i = 0; i < pendings.size(); i++) {
+            checked[i] = pendings.get(i).selectable;
+            if (checked[i]) selectableCount++;
+        }
+        final int totalSelectable = selectableCount;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(rounded(0xFF2E2E3A, 20));
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
+        TextView title = text("", 18, Color.WHITE, true);
+        box.addView(title);
+        if (!TextUtils.isEmpty(note)) {
+            TextView noteText = text(note, 13, 0xFFAAAAAA, false);
+            noteText.setPadding(0, dp(6), 0, 0);
+            box.addView(noteText);
+        }
+        LinearLayout toggleRow = new LinearLayout(this);
+        toggleRow.setOrientation(LinearLayout.HORIZONTAL);
+        toggleRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        toggleLp.topMargin = dp(10);
+        box.addView(toggleRow, toggleLp);
+
+        ListView listView = new ListView(this);
+        listView.setDivider(null);
+        listView.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        int listHeight = (int) (getResources().getDisplayMetrics().heightPixels * 0.46f);
+        LinearLayout.LayoutParams listLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, listHeight);
+        listLp.topMargin = dp(8);
+        box.addView(listView, listLp);
+
+        Runnable updateTitle = () -> {
+            int count = 0;
+            for (boolean b : checked) if (b) count++;
+            title.setText("选择要导入的源（已选 " + count + "/" + totalSelectable + "）");
+        };
+
+        BaseAdapter adapter = new BaseAdapter() {
+            @Override public int getCount() { return pendings.size(); }
+            @Override public Object getItem(int position) { return pendings.get(position); }
+            @Override public long getItemId(int position) { return position; }
+            @Override public boolean isEnabled(int position) { return pendings.get(position).selectable; }
+            @Override public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout row;
+                CheckBox check;
+                TextView nameText;
+                TextView tagText;
+                if (convertView instanceof LinearLayout && convertView.getTag() instanceof Object[]) {
+                    row = (LinearLayout) convertView;
+                    Object[] holder = (Object[]) convertView.getTag();
+                    check = (CheckBox) holder[0];
+                    nameText = (TextView) holder[1];
+                    tagText = (TextView) holder[2];
+                } else {
+                    row = new LinearLayout(TyAppActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(6), dp(8), dp(6), dp(8));
+                    check = new CheckBox(TyAppActivity.this);
+                    check.setClickable(false);
+                    check.setFocusable(false);
+                    row.addView(check);
+                    nameText = text("", 15, Color.WHITE, false);
+                    nameText.setSingleLine(true);
+                    nameText.setEllipsize(TextUtils.TruncateAt.END);
+                    LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                    nameLp.leftMargin = dp(8);
+                    row.addView(nameText, nameLp);
+                    tagText = text("", 11, 0xFFBBBBBB, false);
+                    tagText.setGravity(Gravity.CENTER);
+                    tagText.setPadding(dp(8), dp(3), dp(8), dp(3));
+                    tagText.setBackground(rounded(CARD, 8));
+                    row.addView(tagText);
+                    row.setTag(new Object[]{check, nameText, tagText});
+                }
+                Pending item = pendings.get(position);
+                check.setChecked(checked[position]);
+                check.setEnabled(item.selectable);
+                String label = item.name + (item.noSpider ? "（警告：没发现 class Spider）" : "")
+                        + (TextUtils.isEmpty(item.note) ? "" : "（" + item.note + "）");
+                nameText.setText(label);
+                nameText.setTextColor(item.selectable ? Color.WHITE : 0xFF777777);
+                tagText.setText(typeLabel(item.type));
+                return row;
+            }
+        };
+        listView.setAdapter(adapter);
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            if (!pendings.get(position).selectable) return;
+            checked[position] = !checked[position];
+            adapter.notifyDataSetChanged();
+            updateTitle.run();
+        });
+
+        TextView selectAll = text("全选", 14, 0xFFDDDDDD, false);
+        selectAll.setPadding(dp(4), dp(6), dp(16), dp(6));
+        selectAll.setOnClickListener(v -> {
+            for (int i = 0; i < pendings.size(); i++) checked[i] = pendings.get(i).selectable;
+            adapter.notifyDataSetChanged();
+            updateTitle.run();
+        });
+        toggleRow.addView(selectAll);
+        TextView selectNone = text("全不选", 14, 0xFFDDDDDD, false);
+        selectNone.setPadding(dp(4), dp(6), dp(16), dp(6));
+        selectNone.setOnClickListener(v -> {
+            for (int i = 0; i < checked.length; i++) checked[i] = false;
+            adapter.notifyDataSetChanged();
+            updateTitle.run();
+        });
+        toggleRow.addView(selectNone);
+        updateTitle.run();
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        LinearLayout buttonRow = new LinearLayout(this);
+        buttonRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        buttonLp.topMargin = dp(14);
+        Button cancel = new Button(this);
+        cancel.setText("取消");
+        cancel.setTextColor(Color.WHITE);
+        cancel.setTextSize(15);
+        cancel.setAllCaps(false);
+        cancel.setBackground(rounded(CARD, 12));
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(48), 1);
+        half.rightMargin = dp(6);
+        buttonRow.addView(cancel, half);
+        Button positive = button("导入所选", v -> {
+            List<Pending> selected = new ArrayList<>();
+            for (int i = 0; i < pendings.size(); i++) if (checked[i]) selected.add(pendings.get(i));
+            if (selected.isEmpty()) {
+                toast("还没勾选要导入的源");
+                return;
+            }
+            if (holder[0] != null) holder[0].dismiss();
+            callback.onSelected(selected);
+        });
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(48), 1);
+        half2.leftMargin = dp(6);
+        buttonRow.addView(positive, half2);
+        box.addView(buttonRow, buttonLp);
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
+        holder[0] = dialog;
+        dialog.show();
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+            window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     /** 单个导入：名称/key 可改（默认 local_<名>），重名 key 保存时自动加后缀。 */
@@ -1529,7 +1916,7 @@ public class TyAppActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
         // 类型按直链/文件后缀自动识别，不再手动选（短链已不支持，选错打不开）。
-        box.addView(value((pending.url != null ? "在线引用 " : "本地") + pending.type));
+        box.addView(value((pending.url != null || "caiji".equals(pending.type) ? "在线引用 " : "本地") + typeLabel(pending.type)));
         box.addView(label("名称"));
         EditText nameInput = input("源名称");
         nameInput.setSingleLine(true);
@@ -1538,10 +1925,10 @@ public class TyAppActivity extends Activity {
         box.addView(label("key（重名自动加后缀，不覆盖已有源）"));
         EditText keyInput = input("key");
         keyInput.setSingleLine(true);
-        keyInput.setText("local_" + sanitize(pending.name));
+        keyInput.setText(TextUtils.isEmpty(pending.key) ? "local_" + sanitize(pending.name) : pending.key);
         box.addView(keyInput);
-        box.addView(label(pending.url != null ? "直链" : "脚本文件"));
-        box.addView(value(pending.source));
+        box.addView(label("caiji".equals(pending.type) ? "采集接口" : pending.url != null ? "直链" : "脚本文件"));
+        box.addView(value(TextUtils.isEmpty(pending.api) ? pending.source : pending.api));
         if (pending.url == null && pending.noSpider) {
             TextView warn = text("警告：没发现 class Spider，可能不是影视源", 13, RED, false);
             warn.setPadding(0, dp(12), 0, 0);
@@ -1563,25 +1950,9 @@ public class TyAppActivity extends Activity {
         });
     }
 
-    /** 批量汇总确认：全部自动生成 key，重名加后缀不覆盖。 */
-    private void confirmBatch(List<Pending> pendings) {
-        int warnCount = 0;
-        StringBuilder msg = new StringBuilder();
-        for (Pending p : pendings) {
-            msg.append("· ").append(p.name);
-            if (p.noSpider) {
-                msg.append("（警告：没发现 class Spider）");
-                warnCount++;
-            }
-            msg.append("\n");
-        }
-        msg.append("\n共 ").append(pendings.size()).append(" 个本地源，重名 key 自动加后缀，不覆盖已有源。");
-        if (warnCount > 0) msg.append("\n其中 ").append(warnCount).append(" 个没发现 class Spider，可能不是影视源。");
-        TextView body = text(msg.toString(), 14, 0xFFDDDDDD, false);
-        showRoundedDialog("导入自定义站源", body, "导入", () -> {
-            doImport(pendings, null);
-            return true;
-        });
+    /** 批量导入前勾选：默认全选，不喜欢的勾掉，只导入勾着的，重名 key 自动加后缀不覆盖。 */
+    private void confirmBatch(List<Pending> pendings, String note) {
+        showChecklist(pendings, note, selected -> doImport(selected, null, selected.size(), new ArrayList<>(), note));
     }
 
     private TextView label(String s) {
@@ -1615,6 +1986,10 @@ public class TyAppActivity extends Activity {
      * @param reportTotal >=0 时为批量网络导入：完成报总数/成功/失败，失败链接弹窗可看，留在列表。
      */
     private void doImport(List<Pending> pendings, String explicitKey, int reportTotal, List<String> failed) {
+        doImport(pendings, explicitKey, reportTotal, failed, null);
+    }
+
+    private void doImport(List<Pending> pendings, String explicitKey, int reportTotal, List<String> failed, String note) {
         List<LocalItem> added = new ArrayList<>();
         new Thread(() -> {
             int count = 0;
@@ -1623,12 +1998,16 @@ public class TyAppActivity extends Activity {
                     List<LocalItem> local = loadLocal();
                     Set<String> used = usedKeys(local);
                     for (Pending p : pendings) {
-                        String base = explicitKey != null ? explicitKey : "local_" + sanitize(p.name);
+                        String base = explicitKey != null ? explicitKey
+                                : !TextUtils.isEmpty(p.key) ? p.key : "local_" + sanitize(p.name);
                         String key = uniqueKey(base, used);
-                        if (p.url != null) {
-                            // 在线引用：不下载、不写源文件，清单只记直链。
+                        if (p.url != null || "caiji".equals(p.type)) {
+                            // 在线引用/采集站：不下载、不写源文件，清单记直链或原采集配置。
                             LocalItem item = new LocalItem(key, p.name, "", p.type);
-                            item.url = p.url;
+                            item.url = p.url == null ? "" : p.url;
+                            item.api = p.api == null ? "" : p.api;
+                            item.ext = p.ext == null ? "" : p.ext;
+                            item.playUrl = p.playUrl == null ? "" : p.playUrl;
                             used.add(key);
                             added.add(item);
                             count++;
@@ -1656,16 +2035,21 @@ public class TyAppActivity extends Activity {
             runOnUiThread(() -> {
                 if (reportTotal >= 0) {
                     int failCount = failed == null ? 0 : failed.size();
-                    String msg = "共 " + reportTotal + " 个源，成功导入 " + done + " 个，失败 " + failCount + " 个";
+                    String msg = "共 " + reportTotal + " 个源，成功导入 " + done + " 个，失败 " + failCount + " 个"
+                            + (TextUtils.isEmpty(note) ? "" : "，" + note);
                     toast(msg);
                     refreshList();
-                    if (failCount > 0) {
-                        StringBuilder body = new StringBuilder(msg).append("\n\n失败的链接：\n");
-                        for (String f : failed) body.append("· ").append(f).append("\n");
-                        showInfoDialog("网络导入结果", body.toString());
+                    if (failCount > 0 || !TextUtils.isEmpty(note)) {
+                        StringBuilder body = new StringBuilder(msg);
+                        if (failCount > 0) {
+                            body.append("\n\n失败的链接：\n");
+                            for (String f : failed) body.append("· ").append(f).append("\n");
+                        }
+                        showInfoDialog("导入结果", body.toString());
                     }
                     return;
                 }
+                if (!TextUtils.isEmpty(note)) toast(note);
                 // 所有入口（文件/粘贴/分享/打开方式）单个导入保存后立刻切到新源，
                 // 不再停在旧站源要手动点列表；批量导入留在列表方便继续管理。
                 if (done == 1 && added.size() == 1) {
