@@ -48,7 +48,9 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -57,6 +59,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -91,8 +96,6 @@ public class TyAppActivity extends Activity {
     private TextView selectCount;
     private ScrollView pageScroll;
     private LinearLayout fabBox;
-    /** 回顶/到底悬浮按钮阈值：当前筛选结果超过 40 个源滑动才出现，少于不触发。 */
-    private boolean fabAllowed;
     private final Handler fabHandler = new Handler(Looper.getMainLooper());
     private final Runnable hideFab = () -> { if (fabBox != null) fabBox.setVisibility(View.GONE); };
 
@@ -129,6 +132,11 @@ public class TyAppActivity extends Activity {
         String type;
         /** 在线引用直链，非空时 code 为空、不写源文件。 */
         String url;
+        /** 文件/目录批量导入的来源 Uri：只攒名称/key/类型等小信息，源码不全堆内存，
+            保存时逐个流式拷贝。非空时 code 为空。 */
+        Uri uri;
+        /** py 源没发现 class Spider（读文件头/流式扫描时判定）。 */
+        boolean noSpider;
 
         Pending(String name, String code, String source) {
             this(name, code, source, typeOfFile(source));
@@ -416,7 +424,7 @@ public class TyAppActivity extends Activity {
                         + "文件导入：选单个或多个源文件。\n"
                         + "目录导入：选整个文件夹，递归批量导入。\n"
                         + "粘贴导入：把源代码直接粘贴进来。\n"
-                        + "网络导入：粘贴源的直链/短链，可下载存本地，也可在线引用不下载。"));
+                        + "网络导入：粘贴带 .py/.js/.html 后缀的直链（一行一个可批量），可下载存本地，也可在线引用不下载。不支持短链。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
         card.addView(cardTitle, cardTitleLp);
@@ -530,7 +538,7 @@ public class TyAppActivity extends Activity {
         localPage.addView(listBox);
 
         // 页内悬浮回顶/到底：只是本页控件，不申请系统悬浮窗权限。
-        // 当前筛选结果超过 40 个源时滑动才出现，停下约 1.5 秒自动隐藏；不超过 40 不触发。
+        // 滑过 3 屏才出现（在顶部回顶没用、还挡修改/删除），停下约 1.5 秒自动隐藏。
         FrameLayout frame = new FrameLayout(this);
         frame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         fabBox = new LinearLayout(this);
@@ -550,8 +558,10 @@ public class TyAppActivity extends Activity {
         fabLp.bottomMargin = dp(28);
         frame.addView(fabBox, fabLp);
         scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
-            if (!fabAllowed) {
+            int screen = v.getHeight();
+            if (screen <= 0 || y <= screen * 3) {
                 fabBox.setVisibility(View.GONE);
+                fabHandler.removeCallbacks(hideFab);
                 return;
             }
             fabBox.setVisibility(View.VISIBLE);
@@ -607,8 +617,6 @@ public class TyAppActivity extends Activity {
         if (listBox == null) return;
         listBox.removeAllViews();
         List<LocalItem> shown = shownItems();
-        fabAllowed = shown.size() > 40;
-        if (!fabAllowed && fabBox != null) fabBox.setVisibility(View.GONE);
         boolean filtered = shown.size() != items.size();
         countText.setText(filtered
                 ? "已导入本地源（" + shown.size() + " / " + items.size() + "）"
@@ -1045,7 +1053,9 @@ public class TyAppActivity extends Activity {
             String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (!TextUtils.isEmpty(shared)) {
                 String inner = extractSourceName(shared, "py");
-                confirmImport(single(inner.isEmpty() ? "分享导入" : inner, shared, "分享文本"));
+                List<Pending> list = single(inner.isEmpty() ? "分享导入" : inner, shared, "分享文本");
+                list.get(0).noSpider = !shared.contains("class Spider");
+                confirmImport(list);
             }
         } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
             readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(intent.getData())));
@@ -1065,8 +1075,16 @@ public class TyAppActivity extends Activity {
                 try {
                     String name = displayName(uri);
                     if (name.contains(".") && !isSourceFile(name)) continue;
-                    String code = readUri(uri);
-                    if (!TextUtils.isEmpty(code)) pendings.add(new Pending(resolveName(stripExt(name), code, typeOfFile(name)), code, name));
+                    // 只读文件头定名称、流式扫 class Spider，源码不全堆内存：
+                    // 几百个源批量导入也只攒名称/类型/Uri 等小信息，保存时逐个流式拷贝，
+                    // 清单最后只写一次，提速且不爆内存。
+                    String[] headAndSpider = readHeadAndScan(uri);
+                    if (TextUtils.isEmpty(headAndSpider[0].trim())) continue;
+                    String type = typeOfFile(name);
+                    Pending pending = new Pending(resolveName(stripExt(name), headAndSpider[0], type), "", name, type);
+                    pending.uri = uri;
+                    pending.noSpider = "py".equals(type) && !"1".equals(headAndSpider[1]);
+                    pendings.add(pending);
                 } catch (Exception ignored) {
                 }
             }
@@ -1075,6 +1093,43 @@ public class TyAppActivity extends Activity {
                 else confirmImport(pendings);
             });
         }).start();
+    }
+
+    /** 流式读文件：只留前 8KB 文件头（定名称够用），同时扫有没有 class Spider，不把全文堆内存。 */
+    private String[] readHeadAndScan(Uri uri) throws Exception {
+        StringBuilder head = new StringBuilder();
+        boolean hasSpider = false;
+        String tail = "";
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return new String[]{"", "0"};
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                String chunk = new String(buf, 0, n, StandardCharsets.UTF_8);
+                if (head.length() < 8192) head.append(chunk, 0, Math.min(chunk.length(), 8192 - head.length()));
+                if (!hasSpider && (tail + chunk).contains("class Spider")) hasSpider = true;
+                tail = chunk.length() > 16 ? chunk.substring(chunk.length() - 16) : chunk;
+            }
+        }
+        return new String[]{head.toString(), hasSpider ? "1" : "0"};
+    }
+
+    /** 保存时把来源文件流式拷贝到本地源目录，不把源码全文读进内存。 */
+    private boolean copyUriTo(Uri uri, File target) {
+        try {
+            File parent = target.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 OutputStream out = new FileOutputStream(target)) {
+                if (in == null) return false;
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            return target.isFile() && target.length() > 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private String displayName(Uri uri) {
@@ -1092,17 +1147,6 @@ public class TyAppActivity extends Activity {
             if (slash >= 0) name = name.substring(slash + 1);
         }
         return TextUtils.isEmpty(name) ? "本地源" : name;
-    }
-
-    private String readUri(Uri uri) throws Exception {
-        try (InputStream in = getContentResolver().openInputStream(uri);
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            if (in == null) return "";
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return out.toString(StandardCharsets.UTF_8.name());
-        }
     }
 
     private String stripExt(String name) {
@@ -1220,18 +1264,20 @@ public class TyAppActivity extends Activity {
         holder[0] = showBox(title, text(body, 14, 0xFFDDDDDD, false), row);
     }
 
-    /** 网络导入：粘贴直链/短链，二选一——下载导入存本地，或在线引用不下载。 */
+    /** 网络导入：粘贴带后缀直链（一行一个可批量），二选一——下载导入存本地，或在线引用不下载。不支持短链。 */
     private void networkDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        EditText linkInput = input("粘贴源直链/短链，如 https://…/xx.py");
-        linkInput.setSingleLine(true);
-        box.addView(linkInput);
+        EditText linkInput = input("粘贴带 .py/.js/.html 后缀的直链，一行一个可批量，如 https://…/xx.py");
+        linkInput.setMinLines(3);
+        linkInput.setGravity(Gravity.TOP);
+        // 限高：批量粘贴再多链接也不撑满弹窗，框内滚动，按钮固定可见。
+        box.addView(linkInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
 
         final AlertDialog[] holder = new AlertDialog[1];
         String[][] modes = {
-                {"下载导入", "下载导入说明", "把源文件下载到 TV/TyLocalPy 存本地，之后离线也能用；源作者更新了不会自动跟上，需要重新导入。短链会自动跟跳转下载。"},
-                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。"},
+                {"下载导入", "下载导入说明", "把源文件下载到 TV/TyLocalPy 存本地，之后离线也能用；源作者更新了不会自动跟上，需要重新导入。只支持带 .py/.js/.html 后缀的直链，一行一个可批量下载。"},
+                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。只支持带 .py/.js/.html 后缀的直链，一行一个可批量引用。"},
         };
         for (int i = 0; i < modes.length; i++) {
             boolean online = i == 1;
@@ -1241,13 +1287,17 @@ public class TyAppActivity extends Activity {
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rowLp.topMargin = dp(14);
             Button b = button(modes[i][0], v -> {
-                String link = linkInput.getText().toString().trim();
-                if (!link.startsWith("http://") && !link.startsWith("https://")) {
-                    toast("先粘贴 http/https 开头的直链或短链");
+                List<String> links = new ArrayList<>();
+                for (String line : linkInput.getText().toString().split("\\s+")) {
+                    String link = line.trim();
+                    if (!link.isEmpty()) links.add(link);
+                }
+                if (links.isEmpty()) {
+                    toast("先粘贴带 .py/.js/.html 后缀的直链，一行一个");
                     return;
                 }
                 if (holder[0] != null) holder[0].dismiss();
-                startNetworkImport(link, online);
+                startNetworkImport(links, online);
             });
             row.addView(b, new LinearLayout.LayoutParams(0, dp(48), 1));
             row.addView(helpMark(modes[i][1], modes[i][2]));
@@ -1269,38 +1319,95 @@ public class TyAppActivity extends Activity {
         holder[0] = showBox("网络导入", box, cancelRow);
     }
 
-    private void startNetworkImport(String link, boolean online) {
-        if (online) {
-            // 不下载：名称/类型按链接文件名猜，短链没后缀默认 py，确认窗里可改名称/key/类型。
-            String fileName = fileNameOfUrl(link);
-            String type = isSourceFile(fileName) ? typeOfFile(fileName) : "py";
-            String name = stripExt(fileName);
-            if (name.isEmpty() || isHashName(name) || "本地源".equals(name)) name = "在线源";
-            Pending pending = new Pending(name, "", link, type);
-            pending.url = link;
-            List<Pending> list = new ArrayList<>();
-            list.add(pending);
-            confirmImport(list);
+    /**
+     * 网络导入（只支持带 .py/.js/.html 后缀的直链，不支持短链，省得选错类型打不开）：
+     * 一行一个可批量。在线引用不访问链接、直接把直链写进配置，跟随上游；
+     * 下载导入并发 5 个下载、失效短超时跳过，全部下完清单只写一次。
+     * 批量完成报总数/成功/失败，失败链接可查看。单个走确认窗可改名称/key。
+     */
+    private void startNetworkImport(List<String> links, boolean online) {
+        List<String> valid = new ArrayList<>();
+        List<String> failed = new ArrayList<>();
+        for (String link : links) {
+            if ((link.startsWith("http://") || link.startsWith("https://")) && isSourceFile(fileNameOfUrl(link))) {
+                valid.add(link);
+            } else {
+                failed.add(link + "（不是带 .py/.js/.html 后缀的直链，不支持短链）");
+            }
+        }
+        if (valid.isEmpty()) {
+            toast("没有可用的直链：只支持带 .py/.js/.html 后缀的直链，不支持短链");
             return;
         }
-        toast("正在下载…");
-        new Thread(() -> {
-            try {
-                String[] fetched = fetchUrl(link);
-                String fileName = fetched[1];
-                if (TextUtils.isEmpty(fileName)) fileName = fileNameOfUrl(fetched[0]);
-                String code = fetched[2];
-                if (TextUtils.isEmpty(code.trim())) throw new Exception("下载到的内容是空的");
-                String type = isSourceFile(fileName) ? typeOfFile(fileName) : sniffType(code);
-                String name = resolveName(stripExt(fileName), code, type);
-                Pending pending = new Pending(name, code, TextUtils.isEmpty(fileName) ? link : fileName, type);
-                List<Pending> list = new ArrayList<>();
-                list.add(pending);
-                runOnUiThread(() -> confirmImport(list));
-            } catch (Exception e) {
-                runOnUiThread(() -> toast("下载失败：" + e.getMessage()));
+        if (online) {
+            List<Pending> pendings = new ArrayList<>();
+            for (String link : valid) {
+                String fileName = fileNameOfUrl(link);
+                String name = stripExt(fileName);
+                if (name.isEmpty() || isHashName(name) || "本地源".equals(name)) name = "在线源";
+                Pending pending = new Pending(name, "", link, typeOfFile(fileName));
+                pending.url = link;
+                pendings.add(pending);
             }
+            if (pendings.size() == 1 && failed.isEmpty()) confirmImport(pendings);
+            else doImport(pendings, null, links.size(), failed);
+            return;
+        }
+        if (valid.size() == 1 && failed.isEmpty()) {
+            String link = valid.get(0);
+            toast("正在下载…");
+            new Thread(() -> {
+                try {
+                    Pending pending = downloadPending(link, 15000, 20000);
+                    List<Pending> list = new ArrayList<>();
+                    list.add(pending);
+                    runOnUiThread(() -> confirmImport(list));
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("下载失败：" + e.getMessage()));
+                }
+            }).start();
+            return;
+        }
+        toast("正在批量下载 " + valid.size() + " 个源…");
+        new Thread(() -> {
+            ExecutorService pool = Executors.newFixedThreadPool(5);
+            List<Future<Pending>> futures = new ArrayList<>();
+            for (String link : valid) {
+                futures.add(pool.submit(() -> {
+                    try {
+                        return downloadPending(link, 8000, 10000);
+                    } catch (Exception e) {
+                        synchronized (failed) {
+                            failed.add(link + "（" + e.getMessage() + "）");
+                        }
+                        return null;
+                    }
+                }));
+            }
+            List<Pending> pendings = new ArrayList<>();
+            for (Future<Pending> future : futures) {
+                try {
+                    Pending pending = future.get();
+                    if (pending != null) pendings.add(pending);
+                } catch (Exception ignored) {
+                }
+            }
+            pool.shutdown();
+            runOnUiThread(() -> doImport(pendings, null, links.size(), failed));
         }).start();
+    }
+
+    private Pending downloadPending(String link, int connectTimeout, int readTimeout) throws Exception {
+        String[] fetched = fetchUrl(link, connectTimeout, readTimeout);
+        String fileName = fetched[1];
+        if (TextUtils.isEmpty(fileName) || !isSourceFile(fileName)) fileName = fileNameOfUrl(link);
+        String code = fetched[2];
+        if (TextUtils.isEmpty(code.trim())) throw new Exception("下载到的内容是空的");
+        String type = typeOfFile(fileName);
+        String name = resolveName(stripExt(fileName), code, type);
+        Pending pending = new Pending(name, code, fileName, type);
+        pending.noSpider = "py".equals(type) && !code.contains("class Spider");
+        return pending;
     }
 
     private static String fileNameOfUrl(String link) {
@@ -1314,22 +1421,14 @@ public class TyAppActivity extends Activity {
         }
     }
 
-    private static String sniffType(String code) {
-        String head = code.length() > 4000 ? code.substring(0, 4000) : code;
-        if (head.contains("class Spider")) return "py";
-        String lower = head.toLowerCase(Locale.ROOT);
-        if (lower.contains("<html") || lower.contains("<!doctype")) return "html";
-        return "js";
-    }
-
-    /** 下载直链/短链，跟跳转（含 http↔https），返回 {最终地址, Content-Disposition 文件名, 内容}。 */
-    private String[] fetchUrl(String link) throws Exception {
+    /** 下载带后缀直链（服务器跳转照跟），返回 {最终地址, Content-Disposition 文件名, 内容}。 */
+    private String[] fetchUrl(String link, int connectTimeout, int readTimeout) throws Exception {
         String current = link;
         for (int hop = 0; hop < 6; hop++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(20000);
+            conn.setConnectTimeout(connectTimeout);
+            conn.setReadTimeout(readTimeout);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -1391,9 +1490,10 @@ public class TyAppActivity extends Activity {
         typeLp.topMargin = dp(12);
         box.addView(typeRow, typeLp);
         EditText codeInput = input("把源代码粘贴到这里");
-        codeInput.setMinLines(6);
         codeInput.setGravity(Gravity.TOP);
-        LinearLayout.LayoutParams codeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        codeInput.setVerticalScrollBarEnabled(true);
+        // 限高滚动：长源码只在框内滚动，不撑满弹窗，底部按钮固定可见。
+        LinearLayout.LayoutParams codeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
         codeLp.topMargin = dp(12);
         box.addView(codeInput, codeLp);
         showRoundedDialog("粘贴导入", box, "下一步", () -> {
@@ -1408,7 +1508,9 @@ public class TyAppActivity extends Activity {
                 name = inner.isEmpty() ? "粘贴源" : inner;
             }
             List<Pending> list = new ArrayList<>();
-            list.add(new Pending(name, code, "粘贴内容." + pasteType[0], pasteType[0]));
+            Pending pending = new Pending(name, code, "粘贴内容." + pasteType[0], pasteType[0]);
+            pending.noSpider = "py".equals(pasteType[0]) && !code.contains("class Spider");
+            list.add(pending);
             confirmImport(list);
             return true;
         });
@@ -1426,30 +1528,8 @@ public class TyAppActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
-        TextView typeValue = value((pending.url != null ? "在线引用 " : "本地") + pending.type);
-        box.addView(typeValue);
-        if (pending.url != null) {
-            // 在线引用没下载内容，短链猜不出类型时在这里改。
-            LinearLayout typeRow = new LinearLayout(this);
-            typeRow.setOrientation(LinearLayout.HORIZONTAL);
-            String[] typeNames = {"py", "js", "html"};
-            TextView[] typeBtns = new TextView[typeNames.length];
-            for (int i = 0; i < typeNames.length; i++) {
-                String t = typeNames[i];
-                typeBtns[i] = tabButton(t, t.equals(pending.type));
-                typeBtns[i].setOnClickListener(v -> {
-                    pending.type = t;
-                    typeValue.setText("在线引用 " + t);
-                    for (int j = 0; j < typeNames.length; j++) paintTab(typeBtns[j], typeNames[j].equals(t));
-                });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
-                if (i > 0) lp.leftMargin = dp(8);
-                typeRow.addView(typeBtns[i], lp);
-            }
-            LinearLayout.LayoutParams typeLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            typeLp.topMargin = dp(10);
-            box.addView(typeRow, typeLp);
-        }
+        // 类型按直链/文件后缀自动识别，不再手动选（短链已不支持，选错打不开）。
+        box.addView(value((pending.url != null ? "在线引用 " : "本地") + pending.type));
         box.addView(label("名称"));
         EditText nameInput = input("源名称");
         nameInput.setSingleLine(true);
@@ -1462,7 +1542,7 @@ public class TyAppActivity extends Activity {
         box.addView(keyInput);
         box.addView(label(pending.url != null ? "直链" : "脚本文件"));
         box.addView(value(pending.source));
-        if (pending.url == null && "py".equals(pending.type) && !pending.code.contains("class Spider")) {
+        if (pending.url == null && pending.noSpider) {
             TextView warn = text("警告：没发现 class Spider，可能不是影视源", 13, RED, false);
             warn.setPadding(0, dp(12), 0, 0);
             box.addView(warn);
@@ -1489,7 +1569,7 @@ public class TyAppActivity extends Activity {
         StringBuilder msg = new StringBuilder();
         for (Pending p : pendings) {
             msg.append("· ").append(p.name);
-            if ("py".equals(p.type) && !p.code.contains("class Spider")) {
+            if (p.noSpider) {
                 msg.append("（警告：没发现 class Spider）");
                 warnCount++;
             }
@@ -1514,11 +1594,27 @@ public class TyAppActivity extends Activity {
         return text(s, 15, Color.WHITE, false);
     }
 
+    private boolean writeCode(File file, String code) {
+        try {
+            Path.write(file, code.getBytes(StandardCharsets.UTF_8));
+            return file.isFile();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /**
      * @param explicitKey 单个导入时用户填的 key；批量传 null 按 local_<名> 自动生成。
      *                    两者重名都自动加后缀，不覆盖。
      */
     private void doImport(List<Pending> pendings, String explicitKey) {
+        doImport(pendings, explicitKey, -1, null);
+    }
+
+    /**
+     * @param reportTotal >=0 时为批量网络导入：完成报总数/成功/失败，失败链接弹窗可看，留在列表。
+     */
+    private void doImport(List<Pending> pendings, String explicitKey, int reportTotal, List<String> failed) {
         List<LocalItem> added = new ArrayList<>();
         new Thread(() -> {
             int count = 0;
@@ -1540,13 +1636,16 @@ public class TyAppActivity extends Activity {
                         }
                         String fileName = sanitize(p.name) + extOfType(p.type);
                         File file = new File(new File(localDir(), key), fileName);
-                        Path.write(file, p.code.getBytes(StandardCharsets.UTF_8));
-                        if (!file.isFile()) continue;
+                        boolean written = p.uri != null
+                                ? copyUriTo(p.uri, file)
+                                : writeCode(file, p.code);
+                        if (!written) continue;
                         used.add(key);
                         added.add(new LocalItem(key, p.name, fileName, p.type));
                         count++;
                     }
                     local.addAll(0, added);
+                    // 批量也只在全部处理完写一次清单，不逐个读写 json。
                     saveLocal(local);
                 } catch (Exception e) {
                     runOnUiThread(() -> toast("导入失败：" + e.getMessage()));
@@ -1555,6 +1654,18 @@ public class TyAppActivity extends Activity {
             }
             int done = count;
             runOnUiThread(() -> {
+                if (reportTotal >= 0) {
+                    int failCount = failed == null ? 0 : failed.size();
+                    String msg = "共 " + reportTotal + " 个源，成功导入 " + done + " 个，失败 " + failCount + " 个";
+                    toast(msg);
+                    refreshList();
+                    if (failCount > 0) {
+                        StringBuilder body = new StringBuilder(msg).append("\n\n失败的链接：\n");
+                        for (String f : failed) body.append("· ").append(f).append("\n");
+                        showInfoDialog("网络导入结果", body.toString());
+                    }
+                    return;
+                }
                 // 所有入口（文件/粘贴/分享/打开方式）单个导入保存后立刻切到新源，
                 // 不再停在旧站源要手动点列表；批量导入留在列表方便继续管理。
                 if (done == 1 && added.size() == 1) {
