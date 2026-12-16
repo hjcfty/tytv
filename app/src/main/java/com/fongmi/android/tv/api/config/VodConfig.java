@@ -625,9 +625,25 @@ public class VodConfig extends BaseConfig {
                 if (obj == null || !key.equals(obj.optString("key"))) continue;
                 String file = obj.optString("file");
                 String onlineUrl = obj.optString("url");
-                if (TextUtils.isEmpty(file) && TextUtils.isEmpty(onlineUrl)) return null;
-                if (TextUtils.isEmpty(onlineUrl) && !new File(new File(Path.root("TV/TyLocalPy"), key), file).isFile()) return null;
+                String api = obj.optString("api");
+                if (TextUtils.isEmpty(file) && TextUtils.isEmpty(onlineUrl) && TextUtils.isEmpty(api)) return null;
                 String type = obj.optString("type");
+                if ("caiji".equals(type)) {
+                    // 采集站照原配置重建：type 1 + api/ext/playUrl。
+                    Site caiji = new Site();
+                    caiji.setKey(key);
+                    caiji.setName(TextUtils.isEmpty(obj.optString("name")) ? key : obj.optString("name"));
+                    caiji.setType(1);
+                    caiji.setApi(api);
+                    if (!TextUtils.isEmpty(obj.optString("ext"))) caiji.setExt(obj.optString("ext"));
+                    if (!TextUtils.isEmpty(obj.optString("playUrl"))) caiji.setPlayUrl(obj.optString("playUrl"));
+                    caiji.setStyle(Style.rect());
+                    caiji.setSearchable(1);
+                    caiji.setQuickSearch(1);
+                    caiji.setChangeable(1);
+                    return caiji;
+                }
+                if (TextUtils.isEmpty(onlineUrl) && !new File(new File(Path.root("TV/TyLocalPy"), key), file).isFile()) return null;
                 String lower = file.toLowerCase(Locale.ROOT);
                 if (!"py".equals(type) && !"js".equals(type) && !"html".equals(type)) {
                     type = lower.endsWith(".js") ? "js" : lower.endsWith(".html") || lower.endsWith(".htm") ? "html" : "py";
@@ -650,6 +666,7 @@ public class VodConfig extends BaseConfig {
                 } else {
                     site.setApi(url);
                 }
+                if (!TextUtils.isEmpty(obj.optString("ext"))) site.setExt(obj.optString("ext"));
                 site.setStyle(Style.rect());
                 site.setSearchable(1);
                 site.setQuickSearch(1);
