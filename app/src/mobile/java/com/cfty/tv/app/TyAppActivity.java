@@ -10,6 +10,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
@@ -17,6 +18,7 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -89,6 +91,8 @@ public class TyAppActivity extends Activity {
     private TextView selectCount;
     private ScrollView pageScroll;
     private LinearLayout fabBox;
+    /** 回顶/到底悬浮按钮阈值：当前筛选结果超过 40 个源滑动才出现，少于不触发。 */
+    private boolean fabAllowed;
     private final Handler fabHandler = new Handler(Looper.getMainLooper());
     private final Runnable hideFab = () -> { if (fabBox != null) fabBox.setVisibility(View.GONE); };
 
@@ -231,6 +235,7 @@ public class TyAppActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        registerBackCallback();
         applyBarColors();
         buildUi();
         migrateOldInjected();
@@ -389,8 +394,9 @@ public class TyAppActivity extends Activity {
         scroll.addView(root);
 
         TextView title = text("天扬应用", 26, Color.WHITE, true);
+        title.setGravity(Gravity.CENTER);
         title.setPadding(0, 0, 0, dp(16));
-        root.addView(title);
+        root.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 暂无其他功能，不摆空的「更多功能」标签；以后加新功能再恢复顶部横向标签。
         final LinearLayout localPage = new LinearLayout(this);
@@ -423,11 +429,11 @@ public class TyAppActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             if (r > 0) {
                 LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rowLp.topMargin = dp(10);
+                rowLp.topMargin = dp(8);
                 row.setLayoutParams(rowLp);
             }
             for (int i = 0; i < labels[r].length; i++) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
                 if (i > 0) lp.leftMargin = dp(10);
                 row.addView(button(labels[r][i], clicks[r][i]), lp);
             }
@@ -524,7 +530,7 @@ public class TyAppActivity extends Activity {
         localPage.addView(listBox);
 
         // 页内悬浮回顶/到底：只是本页控件，不申请系统悬浮窗权限。
-        // 滑动时出现，停下约 1.5 秒自动隐藏。
+        // 当前筛选结果超过 40 个源时滑动才出现，停下约 1.5 秒自动隐藏；不超过 40 不触发。
         FrameLayout frame = new FrameLayout(this);
         frame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         fabBox = new LinearLayout(this);
@@ -544,6 +550,10 @@ public class TyAppActivity extends Activity {
         fabLp.bottomMargin = dp(28);
         frame.addView(fabBox, fabLp);
         scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            if (!fabAllowed) {
+                fabBox.setVisibility(View.GONE);
+                return;
+            }
             fabBox.setVisibility(View.VISIBLE);
             fabHandler.removeCallbacks(hideFab);
             fabHandler.postDelayed(hideFab, 1500);
@@ -597,6 +607,8 @@ public class TyAppActivity extends Activity {
         if (listBox == null) return;
         listBox.removeAllViews();
         List<LocalItem> shown = shownItems();
+        fabAllowed = shown.size() > 40;
+        if (!fabAllowed && fabBox != null) fabBox.setVisibility(View.GONE);
         boolean filtered = shown.size() != items.size();
         countText.setText(filtered
                 ? "已导入本地源（" + shown.size() + " / " + items.size() + "）"
@@ -617,21 +629,19 @@ public class TyAppActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setBackground(rounded(selectMode && checked ? 0xFF4A2E35 : CARD, 14));
-            row.setPadding(dp(16), dp(12), dp(10), dp(12));
+            row.setPadding(dp(16), dp(10), dp(10), dp(10));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = dp(10);
+            lp.bottomMargin = dp(8);
             if (selectMode) {
                 TextView check = text(checked ? "☑" : "☐", 18, checked ? RED : 0xFF999999, false);
                 check.setPadding(0, 0, dp(12), 0);
                 row.addView(check);
             }
-            LinearLayout nameBox = new LinearLayout(this);
-            nameBox.setOrientation(LinearLayout.VERTICAL);
-            nameBox.addView(text(item.name + " (" + typeLabel(item.type) + ")", 16, Color.WHITE, false));
-            TextView keyText = text(item.key + (TextUtils.isEmpty(item.url) ? "" : " · 在线引用"), 12, 0xFF999999, false);
-            keyText.setPadding(0, dp(2), 0, 0);
-            nameBox.addView(keyText);
-            row.addView(nameBox, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            // 列表不显示 key（修改弹窗里仍可看可改），行变矮一屏显示更多源。
+            String label = item.name + " (" + typeLabel(item.type) + ")"
+                    + (TextUtils.isEmpty(item.url) ? "" : " · 在线引用");
+            row.addView(text(label, 16, Color.WHITE, false),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             if (!selectMode) {
                 TextView edit = text("修改", 14, 0xFFBBBBBB, false);
                 edit.setPadding(dp(10), dp(6), dp(2), dp(6));
@@ -688,6 +698,26 @@ public class TyAppActivity extends Activity {
     public void onBackPressed() {
         if (selectMode) exitSelectMode();
         else super.onBackPressed();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK && selectMode) {
+            exitSelectMode();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    /** Android 13+ 预测性返回可能绕过 onBackPressed，注册回调兜底：多选时返回先取消多选。 */
+    private void registerBackCallback() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                () -> {
+                    if (selectMode) exitSelectMode();
+                    else finish();
+                });
     }
 
     /**
