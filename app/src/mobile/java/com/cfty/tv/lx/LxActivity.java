@@ -6438,8 +6438,9 @@ public class LxActivity extends AppCompatActivity {
     }
 
     /**
-     * 设置页分组折叠卡（changes57，老楚定版）：每大项一行卡片带箭头，
-     * 默认全收起，点标题行展开子项、再点收起（箭头 ›/⌄ 跟随）。
+     * 设置页分组折叠卡（changes57 老楚定版，changes58 改单开手风琴）：
+     * 每大项一行卡片带箭头，默认全收起；展开一项时上一项自动收回，
+     * 点当前已展开项可手动收回、允许全部收起（箭头 ›/⌄ 跟随）。
      * 分区顺序/条目/控件一个不动，只换容器呈现；品牌标识不折叠。
      */
     private void groupSettingsCards(LinearLayout page) {
@@ -6449,6 +6450,9 @@ public class LxActivity extends AppCompatActivity {
         page.setClipChildren(false);
         page.setClipToPadding(false);
         LinearLayout body = null;
+        // 单开手风琴：登记全部折叠体与箭头，展开一项时收回其余项
+        List<LinearLayout> foldBodies = new ArrayList<>();
+        List<TextView> foldArrows = new ArrayList<>();
         for (View child : children) {
             if ("lx_section".equals(child.getTag())) {
                 TextView title = (TextView) child;
@@ -6483,9 +6487,19 @@ public class LxActivity extends AppCompatActivity {
                 body.setPadding(dp(16), 0, dp(16), dp(12));
                 body.setVisibility(View.GONE);
                 card.addView(body);
+                foldBodies.add(body);
+                foldArrows.add(arrow);
                 final LinearLayout bodyRef = body;
                 header.setOnClickListener(v -> {
                     boolean expand = bodyRef.getVisibility() != View.VISIBLE;
+                    if (expand) {
+                        for (int i = 0; i < foldBodies.size(); i++) {
+                            if (foldBodies.get(i) != bodyRef) {
+                                foldBodies.get(i).setVisibility(View.GONE);
+                                foldArrows.get(i).setText("\u203a");
+                            }
+                        }
+                    }
                     bodyRef.setVisibility(expand ? View.VISIBLE : View.GONE);
                     arrow.setText(expand ? "\u2304" : "\u203a");
                 });
