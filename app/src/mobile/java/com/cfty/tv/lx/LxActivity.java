@@ -6438,42 +6438,72 @@ public class LxActivity extends AppCompatActivity {
     }
 
     /**
-     * 设置页分组卡片化（照网页播放器 .set-block）：把「我的」页已建好的子视图
-     * 按分区标题切段，每段收进一张圆角 16 近白卡（柔和投影、内边距 16），
-     * 段内原有分割线保留为极淡行分隔，段首尾多余分割线去掉。
-     * 分区顺序/条目/控件一个不动，只换容器呈现。
+     * 设置页分组折叠卡（changes57，老楚定版）：每大项一行卡片带箭头，
+     * 默认全收起，点标题行展开子项、再点收起（箭头 ›/⌄ 跟随）。
+     * 分区顺序/条目/控件一个不动，只换容器呈现；品牌标识不折叠。
      */
     private void groupSettingsCards(LinearLayout page) {
         List<View> children = new ArrayList<>();
         for (int i = 0; i < page.getChildCount(); i++) children.add(page.getChildAt(i));
         page.removeAllViews();
-        LinearLayout card = null;
+        page.setClipChildren(false);
+        page.setClipToPadding(false);
+        LinearLayout body = null;
         for (View child : children) {
             if ("lx_section".equals(child.getTag())) {
-                page.addView(child);
-                card = new LinearLayout(this);
+                TextView title = (TextView) child;
+                title.setTag(null);
+                title.setPadding(0, 0, 0, 0);
+                LinearLayout card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setBackground(rounded(cardBg(), dp(16)));
                 clipRounded(card, 16);
                 card.setElevation(dp(2));
-                card.setPadding(dp(16), dp(8), dp(16), dp(12));
-                // 卡片投影不被父容器方形裁切露灰方边（changes22 边角清理）
-                page.setClipChildren(false);
-                page.setClipToPadding(false);
-                page.addView(card, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-            } else if (card != null) {
-                card.addView(child);
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+                cardLp.topMargin = dp(12);
+                page.addView(card, cardLp);
+                LinearLayout header = new LinearLayout(this);
+                header.setOrientation(LinearLayout.HORIZONTAL);
+                header.setGravity(Gravity.CENTER_VERTICAL);
+                header.setPadding(dp(16), dp(16), dp(16), dp(16));
+                header.setClickable(true);
+                header.addView(title, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                TextView arrow = new TextView(this);
+                arrow.setText("\u203a");
+                arrow.setTextSize(sp(20));
+                arrow.setTextColor(TEXT_MAIN);
+                arrow.setIncludeFontPadding(false);
+                header.addView(arrow);
+                card.addView(header);
+                body = new LinearLayout(this);
+                body.setOrientation(LinearLayout.VERTICAL);
+                body.setPadding(dp(16), 0, dp(16), dp(12));
+                body.setVisibility(View.GONE);
+                card.addView(body);
+                final LinearLayout bodyRef = body;
+                header.setOnClickListener(v -> {
+                    boolean expand = bodyRef.getVisibility() != View.VISIBLE;
+                    bodyRef.setVisibility(expand ? View.VISIBLE : View.GONE);
+                    arrow.setText(expand ? "\u2304" : "\u203a");
+                });
+            } else if (body != null) {
+                body.addView(child);
             } else {
                 page.addView(child);
             }
         }
-        // 去掉每张卡首尾的分割线（1px 高的纯色 View）
+        // 去掉每张卡正文首尾的分割线（1px 高的纯色 View）
         for (int i = 0; i < page.getChildCount(); i++) {
             View v = page.getChildAt(i);
             if (!(v instanceof LinearLayout)) continue;
-            LinearLayout c = (LinearLayout) v;
+            LinearLayout card = (LinearLayout) v;
+            if (card.getChildCount() < 2) continue;
+            View second = card.getChildAt(1);
+            if (!(second instanceof LinearLayout)) continue;
+            LinearLayout c = (LinearLayout) second;
             while (c.getChildCount() > 0 && isHairline(c.getChildAt(0))) {
                 c.removeViewAt(0);
             }
