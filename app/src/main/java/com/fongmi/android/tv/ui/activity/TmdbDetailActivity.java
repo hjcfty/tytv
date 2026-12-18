@@ -231,6 +231,36 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import android.content.ComponentName;
+import androidx.lifecycle.Lifecycle;
+import androidx.lifecycle.ViewModelProvider;
+import androidx.media3.common.Player;
+import com.fongmi.android.tv.bean.EpisodePositionCache;
+import com.fongmi.android.tv.bean.FlagPreferenceCache;
+import com.fongmi.android.tv.bean.Sub;
+import com.fongmi.android.tv.bean.TmdbSeasonProgress;
+import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.playback.PlaybackEventCollector;
+import com.fongmi.android.tv.playback.PlaybackOrientation;
+import com.fongmi.android.tv.player.IntroSkipKinds;
+import com.fongmi.android.tv.service.IntroSkipService;
+import com.fongmi.android.tv.setting.BackgroundPlaybackPolicy;
+import com.fongmi.android.tv.ui.adapter.EpisodeAdapter;
+import com.fongmi.android.tv.ui.custom.EpisodeTitlePopup;
+import com.fongmi.android.tv.ui.dialog.SubtitleDialog;
+import com.fongmi.android.tv.ui.dialog.SubtitleManualSearchDialog;
+import com.fongmi.android.tv.ui.helper.PipExitDecision;
+import com.fongmi.android.tv.ui.helper.TmdbDetailLabels;
+import com.fongmi.android.tv.history.TmdbSeasonSourceAggregator;
+import com.fongmi.android.tv.plugin.PluginController;
+import com.fongmi.android.tv.plugin.PluginHostEvents;
+import com.github.catvod.utils.Trans;
+import com.google.gson.JsonArray;
+import org.greenrobot.eventbus.Subscribe;
+import org.greenrobot.eventbus.ThreadMode;
+import java.util.function.Consumer;
+import java.lang.reflect.Proxy;
+import java.util.concurrent.ExecutorCompletionService;
 
 public class TmdbDetailActivity extends PlaybackActivity implements TrackDialog.Listener, Clock.Callback, PlayerGesture.Listener, SubtitlePlaybackSession.Host, TmdbDetailHost, PluginSurface.ImmersiveAware {
 

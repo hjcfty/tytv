@@ -233,6 +233,25 @@ import com.fongmi.android.tv.utils.Traffic;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
+import com.fongmi.android.tv.ui.helper.TouchOptimizationHelper;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.view.Window;
+import android.view.animation.LinearInterpolator;
+import android.widget.FrameLayout;
+import androidx.coordinatorlayout.widget.CoordinatorLayout;
+import androidx.palette.graphics.Palette;
+import com.fongmi.android.tv.player.karaoke.KaraokePitchTrackGenerator;
+import com.fongmi.android.tv.player.karaoke.KaraokeResult;
+import com.fongmi.android.tv.player.lyrics.AudioPlaylistStore;
+import com.fongmi.android.tv.player.lyrics.LyricsLine;
+import com.fongmi.android.tv.player.lyrics.LyricsRepository;
+import com.fongmi.android.tv.player.lut.LutSetting;
+import com.fongmi.android.tv.setting.LyricsSetting;
+import com.fongmi.android.tv.ui.custom.AudioPlayerBackgroundDrawable;
+import com.fongmi.android.tv.ui.custom.KaraokeResultView;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
 
 public class VideoActivity extends PlaybackActivity implements CustomKeyDownVod.Listener, TrackDialog.Listener, ArrayAdapter.OnClickListener, FlagAdapter.OnClickListener, EpisodeAdapter.OnClickListener, QualityAdapter.OnClickListener, QuickAdapter.OnClickListener, ParseAdapter.OnClickListener, Clock.Callback, SubtitlePlaybackSession.Host, com.fongmi.android.tv.ui.host.TmdbDetailHost, ControlDialog.Listener, CastDialog.Listener, com.fongmi.android.tv.ui.novel.NovelReaderHost {
     /**

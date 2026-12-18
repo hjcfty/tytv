@@ -17,7 +17,6 @@ import android.os.UserManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
-import androidx.work.Configuration;
 import androidx.work.WorkManager;
 
 import com.fongmi.android.tv.bean.Device;
@@ -278,7 +277,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
     private void cancelFollowingWork() throws Exception {
         Context workContext = followingWorkContext();
         if (!WorkManager.isInitialized()) {
-            WorkManager.initialize(workContext, new Configuration.Builder().build());
+            WorkManager.initialize(workContext, new androidx.work.Configuration.Builder().build());
         }
         WorkManager manager = WorkManager.getInstance(workContext);
         manager.cancelUniqueWork("webhtv.following.periodic").getResult().get();
