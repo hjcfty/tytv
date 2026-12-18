@@ -82,23 +82,49 @@ public class SiteApi {
     @NonNull
     private static Result homeContentRaw(@NonNull Site site) throws Exception {
         if (isSpider(site)) {
-            Spider spider = site.recent().spider();
-            boolean crash = Prefers.getBoolean("crash");
-            String home = crash ? "" : spider.homeContent(true);
-            String video = crash ? "" : spider.homeVideoContent();
-            Prefers.put("crash", false);
-            SpiderDebug.log("home", home);
-            SpiderDebug.log("homeVideo", video);
-            Result result = Result.fromJson(home);
-            List<Vod> list = Result.fromJson(video).getList();
-            if (!list.isEmpty()) result.setList(list);
-            setTypes(site, result);
+            boolean localJar = VodConfig.get().isLocalJarHome(site);
+            // Guard/爬虫组件异步加载：首次 homeContent 可能先回「爬虫组件加载中，请稍后
+            // 手动刷新当前源」占位卡或全空，组件加载完再调才出真内容。本地 jar 源自动
+            // 退避重试（辅助手段，主修复是来源整配置全环境复刻直连）；正常源不重试，
+            // 避免真空站被无限刷。老楚实测占位卡手动刷新也不行，说明组件在旧临时站
+            // 环境里根本加载不完，所以重试不能替代全环境。
+            long[] retryDelays = {1500, 3000, 5000, 8000};
+            long retryStart = System.currentTimeMillis();
+            String home = "";
+            String video = "";
+            Result result = Result.empty();
+            for (int attempt = 0; ; attempt++) {
+                Spider spider = site.recent().spider();
+                boolean crash = Prefers.getBoolean("crash");
+                home = crash ? "" : spider.homeContent(true);
+                video = crash ? "" : spider.homeVideoContent();
+                Prefers.put("crash", false);
+                SpiderDebug.log("home", home);
+                SpiderDebug.log("homeVideo", video);
+                result = Result.fromJson(home);
+                List<Vod> list = Result.fromJson(video).getList();
+                if (!list.isEmpty()) result.setList(list);
+                setTypes(site, result);
+                if (!localJar || attempt >= retryDelays.length) break;
+                boolean empty = result.getTypes().isEmpty() && result.getList().isEmpty();
+                if (!empty && !isComponentPlaceholder(home, video, result)) break;
+                if (System.currentTimeMillis() - retryStart > 20000) break;
+                SpiderDebug.log("ty-local", "home retry attempt=%s empty=%s placeholder=%s site=%s",
+                        attempt + 1, empty, isComponentPlaceholder(home, video, result), site.getKey());
+                try {
+                    Thread.sleep(retryDelays[attempt]);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
             // 本地 jar 源首页为空不再静默空白：把 jar/Init/home 返回长度摆出来，
             // 正常源不弹，只有天扬应用抽的 jar 源为空时才提示。
-            if (result.getTypes().isEmpty() && result.getList().isEmpty()
+            if ((result.getTypes().isEmpty() && result.getList().isEmpty()
+                    || isComponentPlaceholder(home, video, result))
                     && VodConfig.get().isLocalJarHome(site)) {
                 String jarError = BaseLoader.get().jarError(site.getJar());
-                String msg = "本地 jar 源首页为空：homeContent 返回 " + (home == null ? 0 : home.length())
+                String msg = "本地 jar 源首页为空/组件未加载完（已自动重试）：homeContent 返回 " + (home == null ? 0 : home.length())
                         + " 字，homeVideo 返回 " + (video == null ? 0 : video.length()) + " 字，jar "
                         + (BaseLoader.get().isJarLoaded(site.getJar()) ? "已加载" : "未加载")
                         + (jarError.isEmpty() ? "" : "（" + jarError + "）")
@@ -126,6 +152,22 @@ public class SiteApi {
                 return result;
             }
         }
+    }
+
+    /** 爬虫组件异步加载占位卡识别：原文案或列表项名称/备注命中任一即算占位。 */
+    private static boolean isComponentPlaceholder(String home, String video, Result result) {
+        String[] marks = {"爬虫组件加载中", "请稍后手动刷新", "手动刷新当前源", "组件加载中"};
+        for (String mark : marks) {
+            if (home != null && home.contains(mark)) return true;
+            if (video != null && video.contains(mark)) return true;
+        }
+        if (result != null) {
+            for (Vod item : result.getList()) {
+                String text = item.getName() + " " + item.getRemarks();
+                for (String mark : marks) if (text.contains(mark)) return true;
+            }
+        }
+        return false;
     }
 
     @NonNull
