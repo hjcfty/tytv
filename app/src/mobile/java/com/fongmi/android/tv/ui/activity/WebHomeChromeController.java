@@ -17,6 +17,7 @@ import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.databinding.ActivityHomeBinding;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.theme.ThemeController;
+import com.fongmi.android.tv.ui.custom.WallBarTint;
 import com.fongmi.android.tv.utils.Util;
 import com.fongmi.android.tv.web.WebHomeChrome;
 import com.fongmi.android.tv.web.WebHomeChromeOptions;
@@ -161,8 +162,8 @@ final class WebHomeChromeController {
         window.setStatusBarColor(effectiveOptions.topScrim);
         window.setNavigationBarColor(effectiveOptions.bottomScrim);
         WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
-        controller.setAppearanceLightStatusBars(useDarkIcons(effectiveOptions.statusBarStyle));
-        controller.setAppearanceLightNavigationBars(useDarkIcons(effectiveOptions.navigationBarStyle));
+        controller.setAppearanceLightStatusBars(useDarkIcons(effectiveOptions.statusBarStyle, WallBarTint.topLight()));
+        controller.setAppearanceLightNavigationBars(useDarkIcons(effectiveOptions.navigationBarStyle, WallBarTint.bottomLight()));
         if (WebHomeChrome.IMMERSIVE.equals(effectiveMode)) Util.hideSystemUI(activity);
         else Util.showSystemUI(activity);
     }
@@ -219,9 +220,11 @@ final class WebHomeChromeController {
         return WebHomeChrome.IMMERSIVE.equals(mode);
     }
 
-    private boolean useDarkIcons(String style) {
+    private boolean useDarkIcons(String style, Boolean wallLight) {
         if (WebHomeChromeOptions.STYLE_DARK.equals(style)) return true;
         if (WebHomeChromeOptions.STYLE_LIGHT.equals(style)) return false;
+        // auto：优先壁纸顶部/底部明暗结论，没有采样才回退主题。
+        if (wallLight != null) return wallLight;
         return !ThemeController.isNight(activity);
     }
 }

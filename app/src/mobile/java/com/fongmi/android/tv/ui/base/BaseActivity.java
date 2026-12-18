@@ -15,6 +15,8 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.SystemBarStyle;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.FragmentActivity;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.Updater;
@@ -23,6 +25,7 @@ import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.theme.ThemeController;
 import com.fongmi.android.tv.ui.audio.AudioMiniPlayer;
 import com.fongmi.android.tv.ui.custom.CustomWallView;
+import com.fongmi.android.tv.ui.custom.WallBarTint;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.DynamicColorsOptions;
@@ -134,6 +137,19 @@ public abstract class BaseActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * 状态栏/导航键图标按壁纸顶部/底部明暗切黑白，与外观主题解耦；
+     * 还没采样到壁纸时回退主题逻辑（浅色主题深色图标、深色主题白色图标）。
+     * WebHome 页面由 WebHomeChromeController 在此基础上再按网页声明/页面底色修正。
+     */
+    protected void applyBarIcons() {
+        if (WallBarTint.apply(this)) return;
+        boolean darkIcons = !ThemeController.isNight(this);
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        controller.setAppearanceLightStatusBars(darkIcons);
+        controller.setAppearanceLightNavigationBars(darkIcons);
+    }
+
     private void enableDynamicColor() {
         int color = Setting.getDynamicColor();
         if (color != 0) DynamicColors.applyToActivityIfAvailable(this, new DynamicColorsOptions.Builder().setContentBasedSource(color).build());
@@ -151,6 +167,7 @@ public abstract class BaseActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        applyBarIcons();
         if (audioMiniPlayer != null) audioMiniPlayer.onResume();
         Updater.create().resume(this);
     }

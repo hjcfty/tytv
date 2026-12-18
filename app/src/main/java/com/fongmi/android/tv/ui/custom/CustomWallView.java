@@ -83,6 +83,8 @@ public class CustomWallView extends FrameLayout implements DefaultLifecycleObser
         removeCallbacks(refreshRunnable);
         if (loadedPlaceholder && isStaticBuiltInWall()) theme();
         else post(refreshRunnable);
+        // 等视图量好尺寸再采样顶部/底部明暗，centerCrop 映射才准。
+        post(() -> WallBarTint.update(this));
     }
 
     @Override
@@ -102,6 +104,7 @@ public class CustomWallView extends FrameLayout implements DefaultLifecycleObser
         stop();
         load();
         theme();
+        post(() -> WallBarTint.update(this));
         SpiderDebug.log("startup", "wall refresh cost=%sms", System.currentTimeMillis() - start);
     }
 
