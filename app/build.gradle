@@ -38,8 +38,8 @@ android {
         applicationId "com.cfty.tv"
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
-        versionCode 100
-        versionName "1.0"
+        versionCode 110
+        versionName "1.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "String", "BUILD_TIME", "\"${buildTime}\""
         buildConfigField "String", "BUILD_TAG", "\"${releaseTag}\""
@@ -107,7 +107,24 @@ android {
             }
         }
         release {
-            if (hasReleaseSigning) {
+            // 正式签名：钥匙与密码只从环境变量读（CI 传 secrets），不进仓库。
+            // TY_RELEASE_KEYSTORE_B64 为正式 keystore 的 Base64，解码到构建目录临时文件。
+            def ksB64 = System.getenv("TY_RELEASE_KEYSTORE_B64")?.trim()
+            if (ksB64) {
+                def storePw = System.getenv("TY_RELEASE_STORE_PASSWORD")
+                def alias = System.getenv("TY_RELEASE_KEY_ALIAS")
+                def keyPw = System.getenv("TY_RELEASE_KEY_PASSWORD")
+                if (!storePw || !alias || !keyPw) {
+                    throw new GradleException("TY_RELEASE_* 环境变量不完整：KEYSTORE_B64 已设，但 STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD 有缺失")
+                }
+                def ks = layout.buildDirectory.file("release.keystore").get().asFile
+                ks.parentFile.mkdirs()
+                ks.bytes = ksB64.replaceAll("\\s", "").decodeBase64()
+                storeFile ks
+                storePassword storePw
+                keyAlias alias
+                keyPassword keyPw
+            } else if (hasReleaseSigning) {
                 storeFile file(localProps['storeFile'])
                 keyAlias localProps['keyAlias']
                 keyPassword releaseKeyPassword
@@ -120,7 +137,7 @@ android {
         release {
             minifyEnabled = !fastRelease
             shrinkResources = !fastRelease
-            signingConfig = hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
+            signingConfig = (System.getenv("TY_RELEASE_KEYSTORE_B64")?.trim() || hasReleaseSigning) ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro', 'proguard-rules-media.pro'
         }
     }

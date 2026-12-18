@@ -29,7 +29,11 @@ public final class AboutDialog {
 
     public static void show(FragmentActivity activity) {
         DialogAboutBinding binding = DialogAboutBinding.inflate(LayoutInflater.from(activity));
-        binding.version.setText(activity.getString(R.string.about_version, AppVersion.fullName(), BuildConfig.FLAVOR_mode, BuildConfig.FLAVOR_abi));
+        String buildTime = BuildConfig.BUILD_TIME == null ? "" : BuildConfig.BUILD_TIME.replaceAll("[^0-9]", "");
+        String buildDate = buildTime.length() >= 8
+                ? buildTime.substring(0, 4) + "-" + buildTime.substring(4, 6) + "-" + buildTime.substring(6, 8)
+                : BuildConfig.BUILD_TIME;
+        binding.version.setText("天扬影视 " + BuildConfig.VERSION_NAME + " 正式版 · 构建 " + buildDate);
 
         Dialog dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);

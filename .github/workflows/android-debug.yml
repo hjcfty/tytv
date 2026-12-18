@@ -1,7 +1,6 @@
 name: Android Debug
 
-# 天扬影视日常构建：push 到 main 自动出手机版 debug APK（免签名密钥）。
-# 正式发版仍走 android-release.yml（手动触发 + 签名密钥）。
+# 天扬影视构建：push 到 main 自动出手机版 release APK，正式签名钥只从 secrets 读。
 
 on:
   push:
@@ -66,25 +65,13 @@ jobs:
           mv "$(dirname "$platform_jar")" "$ANDROID_HOME/platforms/android-37"
 
 
-      - name: Fixed debug signing key
-        run: |
-          set -euo pipefail
-          mkdir -p ~/.android
-          if [ -f debug.keystore.b64 ]; then
-            base64 -d debug.keystore.b64 > ~/.android/debug.keystore
-          else
-            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-            base64 -w0 ~/.android/debug.keystore > debug.keystore.b64
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add debug.keystore.b64
-            git commit -m "固定debug签名密钥，后续可覆盖安装"
-            git push
-          fi
-
       - name: Assemble release APK
         timeout-minutes: 55
         env:
+          TY_RELEASE_KEYSTORE_B64: "${{ secrets.TY_RELEASE_KEYSTORE_B64 }}"
+          TY_RELEASE_STORE_PASSWORD: "${{ secrets.TY_RELEASE_STORE_PASSWORD }}"
+          TY_RELEASE_KEY_ALIAS: "${{ secrets.TY_RELEASE_KEY_ALIAS }}"
+          TY_RELEASE_KEY_PASSWORD: "${{ secrets.TY_RELEASE_KEY_PASSWORD }}"
           BUILD_ATTEMPTS: "2"
           ATTEMPT_TIMEOUT_SECONDS: "1500"
         run: |
