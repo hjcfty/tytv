@@ -88,6 +88,11 @@ public class VodConfig extends BaseConfig {
     private volatile String userHomeBackup = "";
     /** 重开恢复本地 jar 源：等当前接口 parse 完再切来源整配置，避免 initParse 覆盖来源解析。 */
     private volatile JSONObject pendingLocalRestore;
+    /** 最近一次本地 jar 全环境预热摘要，供首页空白诊断文件引用。 */
+    private volatile String localDiagnosticExtra = "";
+
+    public String getLocalDiagnosticExtra() { return localDiagnosticExtra; }
+    public void setLocalDiagnosticExtra(String extra) { localDiagnosticExtra = extra == null ? "" : extra; }
 
     private static final class LocalEnv {
         String namespace = "";
@@ -165,8 +170,11 @@ public class VodConfig extends BaseConfig {
     public synchronized Site activateLocalSource(String sourceId, String entryUrl, JsonObject root,
                                                  String homeKey, String internalKey) throws Throwable {
         if (!localSourceActive) captureUserBackup(internalKey);
-        BaseLoader.get().clear("ty-local-source");
-        BaseLoader.get().awaitClear();
+        // 同 md5 jar 已加载（刚直连过或上一个本地源）时保留 loader/spider：
+        // 每打开一个本地源就清 loader 重建 DexClassLoader，native 组件状态会被重置，
+        // 甚至与已加载 .so 的旧 classloader 冲突。只清其它 loader。
+        String spider = root == null ? "" : Json.safeString(root, "spider");
+        BaseLoader.get().clearExceptJar(spider, "ty-local-source");
         ads = null;
         doh = null;
         home = null;

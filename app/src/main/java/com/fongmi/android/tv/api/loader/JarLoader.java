@@ -86,6 +86,35 @@ public class JarLoader {
         }
     }
 
+    /** 清理其它 jar，只保留指定 jar 的 loader/spider：同 md5 组件已加载时不重建 DexClassLoader，
+     * 避免 native .so 已被旧 classloader 加载、新 loader 再 Init 时组件状态被重置/冲突。 */
+    public void clearExcept(String keepJar) {
+        String keep = keepJar == null || keepJar.isEmpty() ? "" : Util.md5(keepJar);
+        if (keep.isEmpty() || !loaders.containsKey(keep)) { clear(); return; }
+        SpiderDebug.log("jar-loader", "clearExcept keep=%s loaders=%s spiders=%s", keep, loaders.size(), spiders.size());
+        java.util.Map<String, Spider> drop = new java.util.HashMap<>();
+        spiders.forEach((k, v) -> { if (!k.startsWith(keep)) drop.put(k, v); });
+        try { SpiderCleanup.destroy("jar-loader", drop); } finally {
+            loaders.keySet().removeIf(k -> !k.equals(keep));
+            methods.keySet().removeIf(k -> !k.equals(keep));
+            spiders.keySet().removeIf(k -> !k.startsWith(keep));
+            locks.keySet().removeIf(k -> !k.equals(keep) && !k.startsWith("spider:" + keep));
+            errors.keySet().removeIf(k -> !k.equals(keep));
+            recent = keep;
+        }
+    }
+
+    /** 丢弃某个站的 spider 实例（不销毁 jar loader）：组件未就绪时 init 的实例可能把空状态
+     * 缓存住，首页重试前重建实例再 init 一次。 */
+    public void evictSpider(String namespace, String key, String jar) {
+        String spKey = Util.md5(jar) + BaseLoader.slot(namespace, key);
+        Spider removed = spiders.remove(spKey);
+        if (removed != null) {
+            try { removed.destroy(); } catch (Throwable ignored) {}
+            SpiderDebug.log("jar-loader", "evict spider site=%s", key);
+        }
+    }
+
     private void retireLoaders() {
         if (loaders.isEmpty()) return;
         if (!NativeBridgeGuard.isTranslatedRuntime()) return;

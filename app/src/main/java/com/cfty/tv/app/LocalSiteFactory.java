@@ -16,7 +16,16 @@ import com.google.gson.JsonParser;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import com.github.catvod.crawler.Spider;
+import com.github.catvod.crawler.SpiderNull;
+
 import java.io.File;
+import java.net.IDN;
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.OutputStreamWriter;
@@ -290,6 +299,9 @@ public final class LocalSiteFactory {
         String entryUrl = obj.optString("jsonUrl", "");
         if (TextUtils.isEmpty(entryUrl)) entryUrl = snapshot.optString("entryUrl", "");
         if (TextUtils.isEmpty(entryUrl)) entryUrl = snapshot.optString("baseUrl", "");
+        // registry 里存的是 punycode 入口；直连时用户填的是中文域名，Guard 若校验
+        // 当前配置域名，punycode 与中文域名可能对不上。还原成中文域名再作 config.url。
+        entryUrl = unicodeHost(entryUrl);
         String homeKey = obj.optString("siteKey", "");
         JSONObject siteConfig = obj.optJSONObject("siteConfig");
         if (TextUtils.isEmpty(homeKey) && siteConfig != null) homeKey = siteConfig.optString("key", "");
@@ -321,11 +333,93 @@ public final class LocalSiteFactory {
             }
             SpiderDebug.log("ty-local", "full env ready sourceId=%s home=%s sites=%s configUrl=%s",
                     sourceId(obj), home.getKey(), VodConfig.get().getSites().size(), VodConfig.getUrl());
+            preheatComponent(home);
             return new Prepared(home, "", true);
         } catch (Throwable e) {
             SpiderDebug.log("ty-local", "prepare full error key=%s error=%s", obj.optString("key", ""), e.toString());
             return new Prepared(build(obj), "来源整配置加载失败：" + e.getMessage(), false);
         }
+    }
+
+    /** punycode 域名还原中文域名（直连入口原样），解析失败原样返回。 */
+    static String unicodeHost(String url) {
+        if (TextUtils.isEmpty(url)) return url == null ? "" : url;
+        try {
+            URI uri = new URI(url.trim());
+            String host = uri.getHost();
+            if (host == null || !host.contains("xn--")) return url;
+            String unicode = IDN.toUnicode(host, IDN.ALLOW_UNASSIGNED);
+            return new URI(uri.getScheme(), uri.getUserInfo(), unicode, uri.getPort(),
+                    uri.getPath(), uri.getQuery(), uri.getFragment()).toString();
+        } catch (Exception e) {
+            return url;
+        }
+    }
+
+    /**
+     * 组件预热：直连时默认 home 是站表第一个站（放牛娃是 indexs=1 的 Douban，
+     * ext 指向配置 txt），用户先在它上面停留，Guard 组件在那时下载/解密/加载完，
+     * 再点闪电等站才有内容。本地抽源直接打开目标站跳过了这一步，目标站 ext 为空、
+     * homeContent 直接返回 0 字。打开目标站前先按直连顺序预热：indexs 站、
+     * 配置中心站、站表第一站，逐个 init + homeContent，占位/空就退避重试，
+     * 总时长封顶，不把打开拖成无底洞。预热失败不拦打开，摘要写进诊断。
+     */
+    private static void preheatComponent(Site target) {
+        long start = System.currentTimeMillis();
+        StringBuilder summary = new StringBuilder();
+        try {
+            Map<String, Site> picks = new LinkedHashMap<>();
+            List<Site> sites = VodConfig.get().getSites();
+            for (Site site : sites) if (site.getIndexs() > 0 && picks.size() < 2) picks.put(site.getKey(), site);
+            for (Site site : sites) {
+                String mark = (site.getKey() + " " + site.getName() + " " + site.getApi()).toLowerCase();
+                if (mark.contains("config") || mark.contains("配置中心")) { picks.put(site.getKey(), site); break; }
+            }
+            if (!sites.isEmpty()) picks.put(sites.get(0).getKey(), sites.get(0));
+            picks.remove(target.getKey());
+            if (picks.isEmpty()) {
+                VodConfig.get().setLocalDiagnosticExtra("preheat: none (target is first/indexs site)");
+                return;
+            }
+            long[] delays = {1500, 3000, 5000};
+            for (Site site : picks.values()) {
+                if (site.getType() != 3 || !site.getApi().startsWith("csp_")) continue;
+                String home = "", video = "";
+                int attempts = 0;
+                for (int attempt = 0; ; attempt++) {
+                    attempts = attempt + 1;
+                    Spider spider = site.recent().spider();
+                    if (spider == null || spider instanceof SpiderNull) { home = ""; video = ""; break; }
+                    try { home = spider.homeContent(true); } catch (Throwable e) { home = ""; }
+                    try { video = spider.homeVideoContent(); } catch (Throwable e) { video = ""; }
+                    boolean placeholder = containsPlaceholder(home) || containsPlaceholder(video);
+                    boolean empty = (home == null || home.isEmpty()) && (video == null || video.isEmpty());
+                    if (!placeholder && !empty) break;
+                    if (attempt >= delays.length || System.currentTimeMillis() - start > 15000) break;
+                    Thread.sleep(delays[attempt]);
+                }
+                summary.append(site.getKey()).append("(attempts=").append(attempts)
+                        .append(",home=").append(home == null ? 0 : home.length())
+                        .append(",video=").append(video == null ? 0 : video.length()).append(") ");
+                SpiderDebug.log("ty-local", "preheat site=%s attempts=%s home=%s video=%s cost=%sms",
+                        site.getKey(), attempts, home == null ? 0 : home.length(),
+                        video == null ? 0 : video.length(), System.currentTimeMillis() - start);
+                if (System.currentTimeMillis() - start > 15000) break;
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            summary.append("interrupted ");
+        } catch (Throwable e) {
+            summary.append("error=").append(e.getClass().getSimpleName()).append(":").append(e.getMessage()).append(" ");
+        }
+        VodConfig.get().setLocalDiagnosticExtra("preheat: " + summary.toString().trim()
+                + " costMs=" + (System.currentTimeMillis() - start));
+    }
+
+    private static boolean containsPlaceholder(String text) {
+        if (text == null) return false;
+        return text.contains("爬虫组件加载中") || text.contains("请稍后手动刷新")
+                || text.contains("手动刷新当前源") || text.contains("组件加载中");
     }
 
     /**
