@@ -78,6 +78,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private boolean wideWindow;
     private int currentPosition;
     private boolean returnVodFromEnhance;
+    private boolean configSettled;
 
     @Override
     protected ViewBinding getBinding() {
@@ -109,7 +110,9 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         setNavigation();
         PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this));
         initFragment(savedInstanceState);
-        if (savedInstanceState == null && getIntent().hasExtra(EXTRA_NAV_POSITION)) checkAction(getIntent());
+        // 第七十一刀：冷启动立刻处理导入单，源文件不等点播配置加载；
+        // 非源 VIEW/SEND/搜索仍等配置回调再处理（handleAction 内按 configSettled 分流）。
+        if (savedInstanceState == null) checkAction(getIntent());
         initConfig();
     }
 
@@ -135,37 +138,78 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         PreviousProcessCrashRecovery.checkBeforeConfig(this, () -> handleAction(intent));
     }
 
+    /**
+     * 第七十一刀：导入单只处理一次、源文件不等配置。
+     * 此前 VIEW 导入挂在 VodConfig.load 回调后，连续打开文件时新一轮配置加载
+     * 顶掉旧回调不补发，名称/key 窗口连续几次不弹；且处理完不清 intent，
+     * 配置回调再调 checkAction 会重复转发、叠出多个应用页各弹一次防重窗。
+     * 现在：.py/.js/.html 立刻转发应用页；其余 VIEW（直播 m3u/视频等）、SEND、
+     * 搜索仍等配置 settled 后处理，不误伤原路径；处理前先摘掉 action/data，
+     * 同一张单不会被第二次处理。
+     */
     private void handleAction(Intent intent) {
+        if (intent == null) return;
         if (intent.hasExtra(EXTRA_NAV_POSITION)) {
             change(intent.getIntExtra(EXTRA_NAV_POSITION, 0));
             intent.removeExtra(EXTRA_NAV_POSITION);
-        } else if (Intent.ACTION_SEND.equals(intent.getAction())) {
-            VideoActivity.push(this, intent.getStringExtra(Intent.EXTRA_TEXT));
-        } else if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
-            PermissionUtil.requestFile(this, allGranted -> checkType(intent));
-        } else if (Intent.ACTION_SEARCH.equals(intent.getAction())) {
+            return;
+        }
+        String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null && isSourceFile(intent.getData())) {
+            android.net.Uri data = intent.getData();
+            String type = intent.getType();
+            clearAction(intent);
+            forwardImport(data, type);
+        } else if (!configSettled) {
+            // 非源路径等配置加载回调再进来处理，此时不清单。
+            return;
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            clearAction(intent);
+            VideoActivity.push(this, text);
+        } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
+            android.net.Uri data = intent.getData();
+            String type = intent.getType();
+            clearAction(intent);
+            PermissionUtil.requestFile(this, allGranted -> checkType(data, type));
+        } else if (Intent.ACTION_SEARCH.equals(action)) {
             String keyword = intent.getStringExtra(SearchManager.QUERY);
+            clearAction(intent);
             if (!TextUtils.isEmpty(keyword)) SearchActivity.start(this, keyword);
         }
     }
 
-    private void checkType(Intent intent) {
-        String path = UrlUtil.path(intent.getData());
-        String fullPath = intent.getData().getPath();
-        String lowerPath = path.toLowerCase();
-        String lowerFull = fullPath == null ? "" : fullPath.toLowerCase();
-        if (lowerPath.endsWith(".py") || lowerPath.endsWith(".js") || lowerPath.endsWith(".html") || lowerPath.endsWith(".htm")
-                || lowerFull.endsWith(".py") || lowerFull.endsWith(".js") || lowerFull.endsWith(".html") || lowerFull.endsWith(".htm")) {
-            // .py/.js/.html 是本地源，转应用页走导入确认，不再当直播源写进直播栏。
-            Intent target = new Intent(Intent.ACTION_VIEW);
-            target.setClassName(this, "com.cfty.tv.app.TyAppActivity");
-            target.setDataAndType(intent.getData(), intent.getType());
-            target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(target);
-        } else if ("text/plain".equals(intent.getType()) || path.endsWith(".m3u")) {
-            loadLive("file:/" + FileChooser.getPathFromUri(intent.getData()));
+    private void clearAction(Intent intent) {
+        intent.setAction(null);
+        intent.setData(null);
+        intent.removeExtra(Intent.EXTRA_TEXT);
+        intent.removeExtra(Intent.EXTRA_STREAM);
+    }
+
+    private boolean isSourceFile(android.net.Uri data) {
+        String path = UrlUtil.path(data).toLowerCase();
+        String full = data.getPath() == null ? "" : data.getPath().toLowerCase();
+        return path.endsWith(".py") || path.endsWith(".js") || path.endsWith(".html") || path.endsWith(".htm")
+                || full.endsWith(".py") || full.endsWith(".js") || full.endsWith(".html") || full.endsWith(".htm");
+    }
+
+    private void forwardImport(android.net.Uri data, String type) {
+        // .py/.js/.html 是本地源，转应用页走导入确认，不再当直播源写进直播栏。
+        Intent target = new Intent(Intent.ACTION_VIEW);
+        target.setClassName(this, "com.cfty.tv.app.TyAppActivity");
+        target.setDataAndType(data, type);
+        target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        startActivity(target);
+    }
+
+    private void checkType(android.net.Uri data, String type) {
+        String path = UrlUtil.path(data);
+        if (isSourceFile(data)) {
+            forwardImport(data, type);
+        } else if ("text/plain".equals(type) || path.endsWith(".m3u")) {
+            loadLive("file:/" + FileChooser.getPathFromUri(data));
         } else {
-            VideoActivity.push(this, intent.getData().toString());
+            VideoActivity.push(this, data.toString());
         }
     }
 
@@ -198,6 +242,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
 
     private void loadConfig() {
         if (CrashRestartMode.consume()) {
+            configSettled = true;
             checkAction(getIntent());
             StateEvent.empty();
             return;
@@ -211,6 +256,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         return new Callback() {
             @Override
             public void success() {
+                configSettled = true;
                 checkAction(getIntent());
             }
 
@@ -225,6 +271,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
              */
             @Override
             public void noConfig() {
+                configSettled = true;
                 resetVodChrome();
                 checkAction(getIntent());
                 StateEvent.noConfig();
@@ -232,6 +279,7 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
 
             @Override
             public void error(String msg) {
+                configSettled = true;
                 resetVodChrome();
                 checkAction(getIntent());
                 // 失败发 ERROR（带原因），不发 EMPTY（EMPTY 现在渲染全屏空态）：消费方收到

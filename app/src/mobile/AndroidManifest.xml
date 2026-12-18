@@ -238,6 +238,7 @@
         <activity
             android:name="com.cfty.tv.app.TyAppActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:label="应用"
             android:parentActivityName=".ui.activity.HomeActivity" />
 

@@ -202,6 +202,11 @@ public class TyAppActivity extends Activity {
     /** 下载完成时页面不存在：完成提示先存着，下次进应用页再弹。 */
     private static volatile String pendingDownloadMsg;
     private static volatile List<String> pendingDownloadFailed;
+    /** 第七十一刀：外部导入短时去重，同一张导入单被重复转发时只处理一次。 */
+    private static volatile String lastIncomingKey = "";
+    private static volatile long lastIncomingAt;
+    /** 单例提示：新提示替换旧提示，不排队叠加。 */
+    private Toast currentToast;
 
     private static TyAppActivity activeActivity() {
         WeakReference<TyAppActivity> ref = activeRef;
@@ -1393,7 +1398,7 @@ public class TyAppActivity extends Activity {
             toast("还没有导入本地源");
             return;
         }
-        toast("正在查重复…");
+        toastShort("正在查重复…");
         new Thread(() -> {
             List<LocalItem> duplicates = new ArrayList<>();
             int[] groupCount = {0};
@@ -1436,6 +1441,7 @@ public class TyAppActivity extends Activity {
 
     /** 重复源删除勾选：默认全勾多余的，可取消个别，确认后批量删除。 */
     private void showDuplicateDialog(List<LocalItem> duplicates, int groupCount) {
+        if (isFinishing() || isDestroyed()) return;
         boolean[] checked = new boolean[duplicates.size()];
         java.util.Arrays.fill(checked, true);
         LinearLayout box = new LinearLayout(this);
@@ -1677,7 +1683,12 @@ public class TyAppActivity extends Activity {
     private void useLocal(LocalItem item) {
         // 纯手动刷新：点开直接用导入/上次刷新时的快照秒开，不再回接口现读。
         // 源不能用了用户自己点「刷新」检查更新，避免点几次拉几次接口招限流。
-        useLocalInternal(item);
+        useLocalInternal(item, false);
+    }
+
+    /** 导入成功后立刻打开：成功提示已合并播报，这里不再补「正在打开」。 */
+    private void useLocalQuiet(LocalItem item) {
+        useLocalInternal(item, true);
     }
 
     /** 全字段对比结果：0 拉取失败/找不到站，1 无变化，2 字段已更新，3 下载版发现上游更新。 */
@@ -1809,7 +1820,7 @@ public class TyAppActivity extends Activity {
         }).start();
     }
 
-    private void useLocalInternal(LocalItem item) {
+    private void useLocalInternal(LocalItem item, boolean quietOpen) {
         // 第七十刀起 jar 源不再加载：点开明确提示，留在列表可长按删除。
         if ("jar".equals(item.type)) {
             showInfoDialog("jar 源已不支持", "「" + item.name + "」是以前抽的 jar 源，现在不再抽取和加载 jar 源，这个源打不开了。\n\n长按它可多选删除，或用「清空」一并清理；接口里的 py/js/html/采集站照常可抽。");
@@ -1827,14 +1838,14 @@ public class TyAppActivity extends Activity {
             return;
         }
         if (!VodConfig.get().getSites().isEmpty()) {
-            applyLocal(item);
+            applyLocal(item, quietOpen);
             return;
         }
-        toast("正在加载…");
+        if (!quietOpen) toastShort("正在加载…");
         VodConfig.get().config(Config.vod()).load(new Callback() {
-            @Override public void success() { runOnUiThread(() -> applyLocal(item)); }
-            @Override public void error(String msg) { runOnUiThread(() -> applyLocal(item)); }
-            @Override public void noConfig() { runOnUiThread(() -> applyLocal(item)); }
+            @Override public void success() { runOnUiThread(() -> applyLocal(item, quietOpen)); }
+            @Override public void error(String msg) { runOnUiThread(() -> applyLocal(item, quietOpen)); }
+            @Override public void noConfig() { runOnUiThread(() -> applyLocal(item, quietOpen)); }
         });
     }
 
@@ -1842,9 +1853,9 @@ public class TyAppActivity extends Activity {
      * 点开本地源：按原站完整配置 + 来源环境原样构造临时站（LocalSiteFactory），
      * 失败明确提示留在列表，不进空白页。内部 key 防打架，spider 用原站 key。
      */
-    private void applyLocal(LocalItem item) {
+    private void applyLocal(LocalItem item, boolean quietOpen) {
         if (isFinishing() || isDestroyed()) return;
-        toast("正在打开「" + item.name + "」…");
+        if (!quietOpen) toastShort("正在打开「" + item.name + "」…");
         new Thread(() -> {
             LocalSiteFactory.Prepared prepared;
             try {
@@ -2085,7 +2096,7 @@ public class TyAppActivity extends Activity {
             if (!uris.isEmpty()) readAndConfirm(uris);
         } else if (requestCode == REQ_PICK_TREE && data.getData() != null) {
             Uri treeUri = data.getData();
-            toast("正在扫描目录…");
+            toastShort("正在扫描目录…");
             new Thread(() -> {
                 List<Uri> uris = new ArrayList<>();
                 try {
@@ -2130,27 +2141,45 @@ public class TyAppActivity extends Activity {
         }
     }
 
+    /**
+     * 第七十一刀：导入单只处理一次。处理前先把 action/data/extra 摘掉并换空 intent，
+     * 配置回调或页面重入再拿到同一张单也不会重复弹防重窗；同一 Uri 两秒内
+     * 重复到达（重复转发）直接忽略，不同文件连续导入不受影响。
+     */
     private void handleIncoming(Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
+        Uri data = intent.getData();
+        Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+        ArrayList<Uri> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+        String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
+        intent.setAction(null);
+        intent.setData(null);
+        intent.removeExtra(Intent.EXTRA_STREAM);
+        intent.removeExtra(Intent.EXTRA_TEXT);
+        setIntent(new Intent());
+        if (action == null) return;
+        String key = action + "|" + data + "|" + stream + "|" + streams
+                + "|" + (shared == null ? "" : sha256(shared.getBytes(StandardCharsets.UTF_8)));
+        long now = System.currentTimeMillis();
+        if (key.equals(lastIncomingKey) && now - lastIncomingAt < 2000) return;
+        lastIncomingKey = key;
+        lastIncomingAt = now;
         if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
-            ArrayList<Uri> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
             if (streams != null && !streams.isEmpty()) readAndConfirm(streams);
         } else if (Intent.ACTION_SEND.equals(action)) {
-            Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
             if (stream != null) {
                 readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(stream)));
                 return;
             }
-            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (!TextUtils.isEmpty(shared)) {
                 String inner = extractSourceName(shared, "py");
                 List<Pending> list = single(inner.isEmpty() ? "分享导入" : inner, shared, "分享文本");
                 list.get(0).noSpider = !shared.contains("class Spider");
                 confirmImport(list);
             }
-        } else if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null) {
-            readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(intent.getData())));
+        } else if (Intent.ACTION_VIEW.equals(action) && data != null) {
+            readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(data)));
         }
     }
 
@@ -2165,6 +2194,7 @@ public class TyAppActivity extends Activity {
             List<Pending> pendings = new ArrayList<>();
             int[] skipped = {0};
             boolean[] fromJson = {false};
+            String[] readError = {null};
             for (Uri uri : uris) {
                 try {
                     String name = displayName(uri);
@@ -2182,18 +2212,25 @@ public class TyAppActivity extends Activity {
                     // 几百个源批量导入也只攒名称/类型/Uri 等小信息，保存时逐个流式拷贝，
                     // 清单最后只写一次，提速且不爆内存。
                     String[] headAndSpider = readHeadAndScan(uri);
-                    if (TextUtils.isEmpty(headAndSpider[0].trim())) continue;
+                    if (TextUtils.isEmpty(headAndSpider[0].trim())) {
+                        if (readError[0] == null) readError[0] = "文件是空的";
+                        continue;
+                    }
                     String type = typeOfFile(name);
                     Pending pending = new Pending(resolveName(stripExt(name), headAndSpider[0], type), "", name, type);
                     pending.uri = uri;
                     pending.noSpider = "py".equals(type) && !"1".equals(headAndSpider[1]);
                     pendings.add(pending);
-                } catch (Exception ignored) {
+                } catch (Exception e) {
+                    // 第七十一刀：读失败不再静默吞，原因带回界面提示。
+                    if (readError[0] == null) readError[0] = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
                 }
             }
             String note = skipped[0] > 0 ? "跳过 csp_ jar 站/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
             runOnUiThread(() -> {
-                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站源" : "没读到文件内容");
+                if (isFinishing() || isDestroyed()) return;
+                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站源"
+                        : "没读到文件内容" + (readError[0] == null ? "" : "：" + readError[0]));
                 else confirmImport(pendings, note, fromJson[0]);
             });
         }).start();
@@ -3657,7 +3694,7 @@ public class TyAppActivity extends Activity {
     private void showChecklist(List<Pending> pendings, String note, boolean modeButtons, ChecklistCallback callback) {
         // 导入前筛选重复：与已有源及本批前面的源比指纹，重复标「已存在」默认不勾。
         // 算哈希读文件放后台，几百个小源文件几秒内，算完再弹勾选清单。
-        toast("正在筛选重复源…");
+        toastShort("正在筛选重复源…");
         new Thread(() -> {
             Map<String, String> existing = existingFingerprints();
             Set<String> seen = new HashSet<>(existing.keySet());
@@ -3671,6 +3708,7 @@ public class TyAppActivity extends Activity {
     }
 
     private void showChecklistDialog(List<Pending> pendings, String note, boolean modeButtons, ChecklistCallback callback) {
+        if (isFinishing() || isDestroyed()) return;
         boolean[] checked = new boolean[pendings.size()];
         int selectableCount = 0;
         for (int i = 0; i < pendings.size(); i++) {
@@ -3915,6 +3953,7 @@ public class TyAppActivity extends Activity {
                 }
             }
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 if (dupKey[0] == null) {
                     confirmSingleDialog(pending);
                     return;
@@ -4104,8 +4143,9 @@ public class TyAppActivity extends Activity {
                 // 所有入口（文件/粘贴/分享/打开方式）单个导入保存后立刻切到新源，
                 // 不再停在旧站源要手动点列表；批量导入留在列表方便继续管理。
                 if (done == 1 && added.size() == 1) {
-                    toast("导入成功，已切换到「" + added.get(0).name + "」");
-                    useLocal(added.get(0));
+                    // 第七十一刀：导入成功与正在打开合并成一条短提示，不再两条排队。
+                    toastShort("导入成功，正在打开「" + added.get(0).name + "」");
+                    useLocalQuiet(added.get(0));
                 } else {
                     toast("导入成功 " + done + " 个，点列表行即可使用");
                     refreshList();
@@ -4143,6 +4183,7 @@ public class TyAppActivity extends Activity {
 
     /** 小窗体：内容区限高滚动，标题与底部按钮固定，源再多也看得见按钮。 */
     private AlertDialog showBox(String title, View content, View buttonRow) {
+        if (isFinishing() || isDestroyed()) return null;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(rounded(DIALOG_BG, 20));
@@ -4179,7 +4220,19 @@ public class TyAppActivity extends Activity {
         return dialog;
     }
 
+    /** 单例提示：新提示立刻替换旧提示，不再排队慢半拍叠一起。 */
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+        showToast(s, Toast.LENGTH_LONG);
+    }
+
+    /** 导入/切换类短提示：页面打开即消失，不挂着盖按钮。 */
+    private void toastShort(String s) {
+        showToast(s, Toast.LENGTH_SHORT);
+    }
+
+    private void showToast(String s, int duration) {
+        if (currentToast != null) currentToast.cancel();
+        currentToast = Toast.makeText(this, s, duration);
+        currentToast.show();
     }
 }
