@@ -91,19 +91,6 @@ public class BaseLoader {
         SpiderDebug.log("base-loader", "clear done id=%d reason=%s", id, reason);
     }
 
-    /** 同步清理但保留指定 jar 的 loader/spider（本地 jar 全环境打开用，避免同 md5 组件重建）。 */
-    public void clearExceptJar(String keepJar, String reason) {
-        SpiderDebug.log("base-loader", "clearExceptJar reason=%s keep=%s", reason, keepJar == null ? "" : Util.md5(keepJar));
-        clear("jar", () -> jarLoader.clearExcept(keepJar));
-        clear("py", pyLoader::clear);
-        clear("js", jsLoader::clear);
-        clear("cat", catSpiders::clear);
-    }
-
-    public void evictSpider(Site site) {
-        if (site != null && isCsp(site.getApi())) jarLoader.evictSpider(site.getNamespace(), site.getSpiderKey(), site.getJar());
-    }
-
     public void awaitClear() throws InterruptedException {
         if (clearQueue.isRunning()) return;
         LoaderClearQueue.Entry entry = clearQueue.latest();
@@ -221,18 +208,6 @@ public class BaseLoader {
 
     public DexClassLoader dex(String jar) {
         return jarLoader.dex(jar);
-    }
-
-    public boolean isJarLoaded(String jar) {
-        return jarLoader.isLoaded(jar);
-    }
-
-    public String jarError(String jar) {
-        return jarLoader.errorOf(jar);
-    }
-
-    public String jarDiagnostic(String jar) {
-        return jarLoader.diagnosticOf(jar);
     }
 
     public java.util.Set<String> activePluginKeys() {

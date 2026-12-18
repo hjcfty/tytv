@@ -8,10 +8,8 @@ import androidx.collection.ArrayMap;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.api.loader.BaseLoader;
 import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.bean.Result;
-import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.event.CatWebEvent;
@@ -26,14 +24,8 @@ import com.fongmi.android.tv.web.WebHomeInlineVodStore;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.net.OkHttp;
-import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Prefers;
 import com.github.catvod.utils.Util;
-
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStreamWriter;
-import java.nio.charset.StandardCharsets;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -75,14 +67,6 @@ public class SiteApi {
             return result;
         } catch (Exception e) {
             SiteHealthStore.recordHome(site, false, 0, System.currentTimeMillis() - start, e.getMessage());
-            if (VodConfig.get().isLocalJarHome(site)) {
-                String detail = diagnostic(site, "", "", 0,
-                        e.getClass().getSimpleName() + ": " + e.getMessage());
-                SpiderDebug.log("ty-local", detail);
-                writeDiagnostic(detail);
-                com.fongmi.android.tv.App.post(() -> Notify.show(
-                        "本地 jar 源首页失败，诊断已写 TV/TyLocalPy/last-jar-diagnostic.txt"));
-            }
             throw e;
         }
     }
@@ -90,56 +74,17 @@ public class SiteApi {
     @NonNull
     private static Result homeContentRaw(@NonNull Site site) throws Exception {
         if (isSpider(site)) {
-            boolean localJar = VodConfig.get().isLocalJarHome(site);
-            // Guard/爬虫组件异步加载：首次 homeContent 可能先回「爬虫组件加载中，请稍后
-            // 手动刷新当前源」占位卡或全空，组件加载完再调才出真内容。本地 jar 源自动
-            // 退避重试（辅助手段，主修复是来源整配置全环境复刻直连）；正常源不重试，
-            // 避免真空站被无限刷。老楚实测占位卡手动刷新也不行，说明组件在旧临时站
-            // 环境里根本加载不完，所以重试不能替代全环境。
-            long[] retryDelays = {1500, 3000, 5000, 8000};
-            long retryStart = System.currentTimeMillis();
-            String home = "";
-            String video = "";
-            Result result = Result.empty();
-            for (int attempt = 0; ; attempt++) {
-                Spider spider = site.recent().spider();
-                boolean crash = Prefers.getBoolean("crash");
-                home = crash ? "" : spider.homeContent(true);
-                video = crash ? "" : spider.homeVideoContent();
-                Prefers.put("crash", false);
-                SpiderDebug.log("home", home);
-                SpiderDebug.log("homeVideo", video);
-                result = Result.fromJson(home);
-                List<Vod> list = Result.fromJson(video).getList();
-                if (!list.isEmpty()) result.setList(list);
-                setTypes(site, result);
-                if (!localJar || attempt >= retryDelays.length) break;
-                boolean empty = result.getTypes().isEmpty() && result.getList().isEmpty();
-                if (!empty && !isComponentPlaceholder(home, video, result)) break;
-                if (System.currentTimeMillis() - retryStart > 20000) break;
-                // 组件未就绪时 init 的 spider 实例可能把空状态缓存住：第一次重试前
-                // 丢弃实例重建再 init，loader 不动（同 md5 组件状态保留）。
-                if (attempt == 0) BaseLoader.get().evictSpider(site);
-                SpiderDebug.log("ty-local", "home retry attempt=%s empty=%s placeholder=%s site=%s",
-                        attempt + 1, empty, isComponentPlaceholder(home, video, result), site.getKey());
-                try {
-                    Thread.sleep(retryDelays[attempt]);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-            // 本地 jar 源首页为空不再静默空白：把 jar/Init/home 返回长度摆出来，
-            // 正常源不弹，只有天扬应用抽的 jar 源为空时才提示。
-            if ((result.getTypes().isEmpty() && result.getList().isEmpty()
-                    || isComponentPlaceholder(home, video, result))
-                    && VodConfig.get().isLocalJarHome(site)) {
-                String detail = diagnostic(site, home, video, retryDelays.length + 1, "");
-                SpiderDebug.log("ty-local", detail);
-                writeDiagnostic(detail);
-                com.fongmi.android.tv.App.post(() -> Notify.show(
-                        "本地 jar 源首页为空（已自动重试），诊断已写 TV/TyLocalPy/last-jar-diagnostic.txt"));
-            }
+            Spider spider = site.recent().spider();
+            boolean crash = Prefers.getBoolean("crash");
+            String home = crash ? "" : spider.homeContent(true);
+            String video = crash ? "" : spider.homeVideoContent();
+            Prefers.put("crash", false);
+            SpiderDebug.log("home", home);
+            SpiderDebug.log("homeVideo", video);
+            Result result = Result.fromJson(home);
+            List<Vod> list = Result.fromJson(video).getList();
+            if (!list.isEmpty()) result.setList(list);
+            setTypes(site, result);
             return result;
         } else if (site.getType() == 4) {
             ArrayMap<String, String> params = new ArrayMap<>();
@@ -159,78 +104,6 @@ public class SiteApi {
                 return result;
             }
         }
-    }
-
-    /** 完整诊断文本：toast 会截断，写文件供老楚发回。正常源不调用。 */
-    private static String diagnostic(Site site, String home, String video, int attempts, String failure) {
-        String jar = site.getJar() == null ? "" : site.getJar();
-        String[] texts = jar.split(";md5;");
-        String address = texts.length > 0 ? texts[0].trim() : "";
-        String md5 = texts.length > 1 ? texts[1].trim() : "";
-        File cache = address.isEmpty() ? null : Path.jar(address);
-        com.fongmi.android.tv.bean.Config config = VodConfig.get().getConfig();
-        StringBuilder sb = new StringBuilder();
-        sb.append("time=").append(new java.util.Date()).append("\n");
-        sb.append("site key=").append(site.getKey()).append(" name=").append(site.getName())
-                .append(" api=").append(site.getApi()).append(" type=").append(site.getType())
-                .append(" indexs=").append(site.getIndexs())
-                .append(" namespace=").append(site.getNamespace())
-                .append(" spiderKey=").append(site.getSpiderKey()).append("\n");
-        sb.append("ext length=").append(site.getExt() == null ? -1 : site.getExt().length())
-                .append(" ext=").append(site.getExt() == null ? "null" : site.getExt().substring(0, Math.min(200, site.getExt().length()))).append("\n");
-        sb.append("config url=").append(VodConfig.getUrl())
-                .append(" id=").append(config.getId()).append(" type=").append(config.getType())
-                .append(" name=").append(config.getName()).append(" home=").append(config.getHome())
-                .append(" transientLocal=").append(config.isTransientLocal()).append("\n");
-        sb.append("sites=").append(VodConfig.get().getSites().size())
-                .append(" firstSites=");
-        List<Site> sites = VodConfig.get().getSites();
-        for (int i = 0; i < Math.min(5, sites.size()); i++) sb.append(sites.get(i).getKey()).append(",");
-        sb.append("\n");
-        sb.append("jar=").append(jar).append("\n");
-        sb.append("jar md5=").append(md5)
-                .append(" loaded=").append(BaseLoader.get().isJarLoaded(jar))
-                .append(" cacheFile=").append(cache == null ? "" : cache.getAbsolutePath())
-                .append(" cacheExists=").append(cache != null && cache.isFile())
-                .append(" cacheSize=").append(cache != null && cache.isFile() ? cache.length() : -1)
-                .append(" error=").append(BaseLoader.get().jarError(jar)).append("\n");
-        sb.append(BaseLoader.get().jarDiagnostic(jar)).append("\n");
-        sb.append("homeContent chars=").append(home == null ? -1 : home.length())
-                .append(" homeVideo chars=").append(video == null ? -1 : video.length())
-                .append(" attempts=").append(attempts).append("\n");
-        sb.append("home head=").append(home == null ? "null" : home.substring(0, Math.min(300, home.length()))).append("\n");
-        sb.append("video head=").append(video == null ? "null" : video.substring(0, Math.min(300, video.length()))).append("\n");
-        sb.append(VodConfig.get().getLocalDiagnosticExtra()).append("\n");
-        if (failure != null && !failure.isEmpty()) sb.append("failure=").append(failure).append("\n");
-        return sb.toString();
-    }
-
-    private static void writeDiagnostic(String detail) {
-        try {
-            File dir = new File(new File(Path.root(), "TV"), "TyLocalPy");
-            if (!dir.exists()) dir.mkdirs();
-            File file = new File(dir, "last-jar-diagnostic.txt");
-            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8)) {
-                writer.write(detail);
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    /** 爬虫组件异步加载占位卡识别：原文案或列表项名称/备注命中任一即算占位。 */
-    private static boolean isComponentPlaceholder(String home, String video, Result result) {
-        String[] marks = {"爬虫组件加载中", "请稍后手动刷新", "手动刷新当前源", "组件加载中"};
-        for (String mark : marks) {
-            if (home != null && home.contains(mark)) return true;
-            if (video != null && video.contains(mark)) return true;
-        }
-        if (result != null) {
-            for (Vod item : result.getList()) {
-                String text = item.getName() + " " + item.getRemarks();
-                for (String mark : marks) if (text.contains(mark)) return true;
-            }
-        }
-        return false;
     }
 
     @NonNull

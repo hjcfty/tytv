@@ -38,7 +38,6 @@ import com.github.catvod.bean.Doh;
 import com.github.catvod.bean.Header;
 import com.github.catvod.bean.Proxy;
 import com.github.catvod.crawler.SpiderDebug;
-import com.github.catvod.utils.Prefers;
 import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Path;
 import com.google.gson.JsonObject;
@@ -79,20 +78,6 @@ public class VodConfig extends BaseConfig {
     private volatile LocalEnv localEnv;
     /** headers/proxy/hosts 走 OkHttp 全局累加，按来源环境哈希去重只加一次。 */
     private final Set<String> appliedLocalEnvHashes = Collections.synchronizedSet(new HashSet<>());
-    /** jar 抽源全环境：当前 config/sites/home 是来源整配置快照（transient，不落库）。 */
-    private volatile boolean localSourceActive;
-    private volatile String localSourceId = "";
-    private volatile String localInternalKey = "";
-    /** 全环境打开前的原用户接口，退出本地源/切回接口时恢复。 */
-    private volatile Config userConfigBackup;
-    private volatile String userHomeBackup = "";
-    /** 重开恢复本地 jar 源：等当前接口 parse 完再切来源整配置，避免 initParse 覆盖来源解析。 */
-    private volatile JSONObject pendingLocalRestore;
-    /** 最近一次本地 jar 全环境预热摘要，供首页空白诊断文件引用。 */
-    private volatile String localDiagnosticExtra = "";
-
-    public String getLocalDiagnosticExtra() { return localDiagnosticExtra; }
-    public void setLocalDiagnosticExtra(String extra) { localDiagnosticExtra = extra == null ? "" : extra; }
 
     private static final class LocalEnv {
         String namespace = "";
@@ -148,86 +133,6 @@ public class VodConfig extends BaseConfig {
         LocalEnv local = localEnv;
         if (local == null || home == null) return null;
         return local.namespace.equals(home.getNamespace()) ? local : null;
-    }
-
-    public boolean isLocalSourceActive() {
-        return localSourceActive;
-    }
-
-    /** 当前 home 是否天扬应用本地 jar 源（全环境或临时站），首页空白诊断只对它弹。 */
-    public boolean isLocalJarHome(Site site) {
-        if (site == null) return false;
-        if (localSourceActive && home != null && site.getKey().equals(home.getKey())) return true;
-        return site.getNamespace().startsWith("ty-local:") && site.getApi().startsWith("csp_");
-    }
-
-    /**
-     * jar 抽源全环境激活：以来源整配置快照为当前 VodConfig，完整复刻直连接口
-     * （config.url=来源入口、sites=来源全部站、home=原站 key、headers/rules/doh/parses
-     * 全走 parseConfig 原路）。来源 Config 是 transient，不写库不写 config_0；
-     * 原用户接口先备份，退出时恢复。必须在后台线程调用（清 loader + parseJar）。
-     */
-    public synchronized Site activateLocalSource(String sourceId, String entryUrl, JsonObject root,
-                                                 String homeKey, String internalKey) throws Throwable {
-        if (!localSourceActive) captureUserBackup(internalKey);
-        // 同 md5 jar 已加载（刚直连过或上一个本地源）时保留 loader/spider：
-        // 每打开一个本地源就清 loader 重建 DexClassLoader，native 组件状态会被重置，
-        // 甚至与已加载 .so 的旧 classloader 冲突。只清其它 loader。
-        String spider = root == null ? "" : Json.safeString(root, "spider");
-        BaseLoader.get().clearExceptJar(spider, "ty-local-source");
-        ads = null;
-        doh = null;
-        home = null;
-        wall = null;
-        parse = null;
-        sites = null;
-        flags = null;
-        rules = null;
-        hlsRules = null;
-        parses = null;
-        localEnv = null;
-        Config transientConfig = new Config().type(VOD).setTransientLocal(true);
-        transientConfig.setId(-Math.max(1, Math.abs((sourceId == null ? "" : sourceId).hashCode())));
-        transientConfig.setUrl(entryUrl == null ? "" : entryUrl);
-        transientConfig.setHome(homeKey == null ? "" : homeKey);
-        this.config = transientConfig;
-        localSourceActive = true;
-        localSourceId = sourceId == null ? "" : sourceId;
-        localInternalKey = internalKey == null ? "" : internalKey;
-        parseConfig(transientConfig, root);
-        Site result = getSite(homeKey);
-        if (!result.isEmpty()) setHome(transientConfig, result, false);
-        SpiderDebug.log("ty-local", "activate full source sourceId=%s url=%s sites=%s home=%s internal=%s",
-                localSourceId, transientConfig.getUrl(), getSites().size(), result.getKey(), localInternalKey);
-        return result;
-    }
-
-    private void captureUserBackup(String internalKey) {
-        Config current = getConfig();
-        if (current != null && !current.isTransientLocal()) userConfigBackup = current;
-        String candidate = "";
-        if (home != null && home.getNamespace().isEmpty()) candidate = home.getKey();
-        if (TextUtils.isEmpty(candidate) && userConfigBackup != null) candidate = userConfigBackup.getHome();
-        // 旧版把本地内部 key 写进了接口 home：那不是原接口站，恢复时让接口自己选第一站。
-        if (!TextUtils.isEmpty(candidate) && (candidate.equals(internalKey) || LocalSiteFactory.isLocalKey(candidate))) {
-            candidate = Prefers.getString("ty_local_user_home", "");
-            if (LocalSiteFactory.isLocalKey(candidate)) candidate = "";
-        }
-        userHomeBackup = candidate == null ? "" : candidate;
-        if (userConfigBackup != null && !TextUtils.isEmpty(userConfigBackup.getUrl())) {
-            Prefers.put("ty_local_user_config_url", userConfigBackup.getUrl());
-        }
-        if (!TextUtils.isEmpty(userHomeBackup)) Prefers.put("ty_local_user_home", userHomeBackup);
-    }
-
-    /** 退出全环境要恢复的原用户接口（home 已拨回原接口站）。 */
-    public Config getUserConfigBackup() {
-        Config backup = userConfigBackup;
-        if (backup == null || backup.isTransientLocal()) backup = Config.vod();
-        String homeKey = !TextUtils.isEmpty(userHomeBackup) ? userHomeBackup : Prefers.getString("ty_local_user_home", "");
-        if (!TextUtils.isEmpty(homeKey) && !LocalSiteFactory.isLocalKey(homeKey)) backup.setHome(homeKey);
-        else if (LocalSiteFactory.isLocalKey(backup.getHome())) backup.setHome("");
-        return backup;
     }
 
     public static VodConfig get() {
@@ -317,10 +222,6 @@ public class VodConfig extends BaseConfig {
         hlsRules = null;
         parses = null;
         localEnv = null;
-        localSourceActive = false;
-        localSourceId = "";
-        localInternalKey = "";
-        pendingLocalRestore = null;
         WebHomeExtensionRegistry.get().setGlobalSources(null, "");
         BaseLoader.get().clear(reason);
         RuleConfig.get().invalidate();
@@ -498,28 +399,14 @@ public class VodConfig extends BaseConfig {
     private void parseConfig(Config config, JsonObject object) {
         CustomCspSetting.inject(object);
         initList(object);
-        // 来源整配置快照不接管直播/壁纸配置，避免污染用户原接口的 lives/wallpaper 落库。
-        if (!config.isTransientLocal()) {
-            initLive(config, object);
-            initWall(config, object);
-        }
+        initLive(config, object);
+        initWall(config, object);
         initSite(config, object);
         initParse(config, object);
         WebHomeExtensionRegistry.get().setGlobalSources(object.get("webHomeExtensions"), config.getUrl());
         config.setLogo(Json.safeString(object, "logo"));
         config.setNotice(Json.safeString(object, "notice"));
         config.setDanmaku(Json.safeString(object, "danmaku"));
-        // 重开停留本地 jar 源：当前接口已 parse 完，此时切来源整配置全环境，
-        // 来源 parses/rules 等不会被当前接口的 initParse 覆盖回去。
-        JSONObject pending = pendingLocalRestore;
-        if (pending != null && !config.isTransientLocal()) {
-            pendingLocalRestore = null;
-            try {
-                LocalSiteFactory.prepareFull(pending);
-            } catch (Throwable e) {
-                SpiderDebug.log("ty-local", "restore full source error error=%s", e.toString());
-            }
-        }
     }
 
     void onConfigFailure(Config config, Callback callback, Throwable error) {
@@ -807,8 +694,7 @@ public class VodConfig extends BaseConfig {
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
         CustomCspSetting.Result custom = CustomCspSetting.inject(getSites());
-        // 全环境 home 必须是抽源原站 key，不能被自定义 CSP 首页顶掉。
-        Site home = !config.isTransientLocal() && !custom.home().isEmpty() ? custom.home() : getSites().stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(null);
+        Site home = !custom.home().isEmpty() ? custom.home() : getSites().stream().filter(item -> item.getKey().equals(config.getHome())).findFirst().orElse(null);
         // 上次用的是应用页本地源（py/js/html）时 config.home 存的是本地 key，
         // 接口站源表里查不到：按本地清单重建临时站停留原源，否则退出重开跳回第一个接口站。
         if (home == null) home = localSite(config.getHome());
@@ -846,19 +732,13 @@ public class VodConfig extends BaseConfig {
                 String api = obj.optString("api");
                 if (TextUtils.isEmpty(file) && TextUtils.isEmpty(onlineUrl) && TextUtils.isEmpty(api)) return null;
                 String type = obj.optString("type");
-                if (!"jar".equals(type) && !"caiji".equals(type) && TextUtils.isEmpty(onlineUrl)
+                // 第七十刀起不再抽取/加载 jar 源：旧已导入 jar 源重开不恢复，
+                // 回退接口站源；它仍在应用页「全部」里可见可删。
+                if ("jar".equals(type)) return null;
+                if (!"caiji".equals(type) && TextUtils.isEmpty(onlineUrl)
                         && !new File(new File(Path.root("TV/TyLocalPy"), key), file).isFile()) return null;
-                if ("jar".equals(type) && LocalSiteFactory.hasSnapshot(obj)) {
-                    // 先占位临时站让 initSite 走完，parseConfig 末尾再切来源整配置全环境。
-                    pendingLocalRestore = obj;
-                    return LocalSiteFactory.build(obj);
-                }
-                // 原站完整配置 + 来源环境 + 下载版 jar 复制缓存预加载，与点开同一条路；
-                // 配置加载本就在后台线程，jar 预加载时机与整接口直连对齐。
+                // 原站完整配置 + 来源环境，与应用页点开同一条路。
                 LocalSiteFactory.Prepared prepared = LocalSiteFactory.prepare(obj);
-                if (!prepared.error.isEmpty()) {
-                    SpiderDebug.log("ty-local", "restore local site jar error key=%s error=%s", key, prepared.error);
-                }
                 return prepared.site;
             }
         } catch (Exception ignored) {
@@ -984,8 +864,6 @@ public class VodConfig extends BaseConfig {
     }
 
     public Site getSite(String key) {
-        // 全环境里站源表是来源原站：内部 key 查不到时回当前 home，下游历史/详情不串源。
-        if (localSourceActive && !TextUtils.isEmpty(localInternalKey) && localInternalKey.equals(key) && home != null) return home;
         // 当前 home 是带命名空间的本地抽源时优先返回它：内部 key 即使与接口站同名，
         // 分类/详情/搜索/历史也不能串到接口站。站源列表仍不出现本地源。
         if (home != null && !home.getNamespace().isEmpty() && home.getKey().equals(key)) return home;

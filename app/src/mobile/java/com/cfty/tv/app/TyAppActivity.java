@@ -220,7 +220,7 @@ public class TyAppActivity extends Activity {
     /** 筛选类型表（顺序即标签顺序）：以后加新源类型只往这里加一行 {type, 标签}，
         本地列表与勾选弹窗两处筛选行共用，版面自动适配不用再改。 */
     private static final String[][] FILTER_TYPES = {
-            {"py", "py"}, {"js", "js"}, {"html", "html"}, {"caiji", "采集"}, {"jar", "JAR"}
+            {"py", "py"}, {"js", "js"}, {"html", "html"}, {"caiji", "采集"}
     };
     /** 筛选标签等宽均分的上限：不超过这个数全露脸均分，超过自动横向滑动。 */
     private static final int FILTER_CHIP_EQUAL_MAX = 6;
@@ -1068,8 +1068,8 @@ public class TyAppActivity extends Activity {
                         + "粘贴导入：把源代码直接粘贴进来。\n"
                         + "网络导入：粘贴 .py/.js/.html 直链、json 接口或域名型接口地址（一行一个可批量），可下载存本地，也可在线引用不下载。\n"
                         + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址、抽源按来源+原站key+类型），重复的标「已存在」默认不勾，勾上重新导入就是全字段对比更新（源名/key 不动）；「已导入源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
-                        + "接口抽源：网络导入粘贴 json 或域名型接口地址（无后缀、跳转、伪装图片后缀都按内容识别），抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站勾选导入，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。\n"
-                        + "在线引用与下载导入：勾选后二选一。在线引用只记地址与原站配置快照，点开直接用快照秒开，不自动检查更新；源不能用了点「已导入源」行「刷新」手动检查（按接口分组每份配置只拉一次，全字段比对更新）。下载导入把 py/js/html/jar 文件单线程逐个下到本地（采集记配置），断网能用，手动刷新发现上游变了列表标「有更新」，重新下载覆盖。下载中途退出/取消/被杀，进应用页可继续下载只补未完成。\n"
+                        + "接口抽源：网络导入粘贴 json 或域名型接口地址（无后缀、跳转、伪装图片后缀都按内容识别），抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）勾选导入，csp_ jar 站跳过不抽，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。\n"
+                        + "在线引用与下载导入：勾选后二选一。在线引用只记地址与原站配置快照，点开直接用快照秒开，不自动检查更新；源不能用了点「已导入源」行「刷新」手动检查（按接口分组每份配置只拉一次，全字段比对更新）。下载导入把 py/js/html 文件单线程逐个下到本地（采集记配置），断网能用，手动刷新发现上游变了列表标「有更新」，重新下载覆盖。下载中途退出/取消/被杀，进应用页可继续下载只补未完成。\n"
                         + "限流：下载间隔 2-3 秒随机、装正常拉取，碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰就停下报数，不硬撞封接口。下载在后台跑有进度条，可取消，已下的正常进列表。\n"
                         + "自动备份：源清单每次改动自动备份三份轮换，清单损坏自动恢复；点「已导入源」旁倒三角或长按标题，可手动退回上一步/更早一份。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1168,7 +1168,7 @@ public class TyAppActivity extends Activity {
         searchLp.bottomMargin = dp(8);
         localPage.addView(searchInput, searchLp);
 
-        // 筛选标签动态显示：没导入源不显示，有哪种源才出哪种标签（全部/py/js/html/采集/JAR），
+        // 筛选标签动态显示：没导入源不显示，有哪种源才出哪种标签（全部/py/js/html/采集），
         // 在 renderList 里按实际存在的类型重建。
         filterRow = new LinearLayout(this);
         filterRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1727,6 +1727,8 @@ public class TyAppActivity extends Activity {
     private void refreshAllJar() {
         Map<String, List<LocalItem>> groups = new LinkedHashMap<>();
         for (LocalItem item : items) {
+            // 第七十刀起 jar 源不再抽取/加载：刷新直接跳过，不报错不计数。
+            if ("jar".equals(item.type)) continue;
             if (TextUtils.isEmpty(item.jsonUrl)) continue;
             groups.computeIfAbsent(item.jsonUrl.trim(), k -> new ArrayList<>()).add(item);
         }
@@ -1808,6 +1810,11 @@ public class TyAppActivity extends Activity {
     }
 
     private void useLocalInternal(LocalItem item) {
+        // 第七十刀起 jar 源不再加载：点开明确提示，留在列表可长按删除。
+        if ("jar".equals(item.type)) {
+            showInfoDialog("jar 源已不支持", "「" + item.name + "」是以前抽的 jar 源，现在不再抽取和加载 jar 源，这个源打不开了。\n\n长按它可多选删除，或用「清空」一并清理；接口里的 py/js/html/采集站照常可抽。");
+            return;
+        }
         File file = new File(new File(localDir(), item.key), item.file);
         if (item.downloaded && !"caiji".equals(item.type) && !"jar".equals(item.type) && !file.isFile()) {
             toast("源文件不存在了：" + item.file + "，请重新下载导入");
@@ -1817,17 +1824,6 @@ public class TyAppActivity extends Activity {
         if (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) && !file.isFile()) {
             toast("源文件不存在了：" + item.file);
             refreshList();
-            return;
-        }
-        // 当前在 jar 来源整配置全环境里打开非 jar 本地源：先恢复原用户接口，
-        // 临时站不能挂在来源配置的站源表上。恢复失败也继续打开，不把用户晾在列表。
-        if (VodConfig.get().isLocalSourceActive() && !"jar".equals(item.type)) {
-            toast("正在恢复原接口…");
-            VodConfig.load(VodConfig.get().getUserConfigBackup(), new Callback() {
-                @Override public void success() { runOnUiThread(() -> applyLocal(item)); }
-                @Override public void error(String msg) { runOnUiThread(() -> applyLocal(item)); }
-                @Override public void noConfig() { runOnUiThread(() -> applyLocal(item)); }
-            });
             return;
         }
         if (!VodConfig.get().getSites().isEmpty()) {
@@ -1844,8 +1840,7 @@ public class TyAppActivity extends Activity {
 
     /**
      * 点开本地源：按原站完整配置 + 来源环境原样构造临时站（LocalSiteFactory），
-     * jar 先后台预加载（下载版复制到应用缓存、在线版下载到缓存，Init 时机与整接口直连对齐），
-     * 加载失败明确提示留在列表，不进空白页。内部 key 防打架，spider 用原站 key。
+     * 失败明确提示留在列表，不进空白页。内部 key 防打架，spider 用原站 key。
      */
     private void applyLocal(LocalItem item) {
         if (isFinishing() || isDestroyed()) return;
@@ -1853,17 +1848,6 @@ public class TyAppActivity extends Activity {
         new Thread(() -> {
             LocalSiteFactory.Prepared prepared;
             try {
-                // 旧已导入 jar 源没有来源整配置快照：只补拉一次来源配置存快照再全环境打开。
-                // 这是迁移补全不是更新检查；已有快照后点开不再拉接口，更新仍纯手动刷新。
-                if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jsonUrl)
-                        && !LocalSiteFactory.hasSnapshot(itemToJson(item))) {
-                    try {
-                        String[] fetched = fetchConfig(item.jsonUrl, 8000, 12000);
-                        parseJsonSources(fetched[1], fetched[0], item.jsonUrl, new ArrayList<>(), new int[]{0});
-                    } catch (Exception ignored) {
-                        // 补拉失败走临时站兜底，首页空白诊断会说明原因。
-                    }
-                }
                 prepared = LocalSiteFactory.prepare(itemToJson(item));
             } catch (Exception e) {
                 prepared = null;
@@ -2207,9 +2191,9 @@ public class TyAppActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
-            String note = skipped[0] > 0 ? "跳过 drpy js/无 jar 地址的 csp_ 站等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html、csp_ jar 站已抽 JAR，在线 js 只认 cat）" : null;
+            String note = skipped[0] > 0 ? "跳过 csp_ jar 站/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
             runOnUiThread(() -> {
-                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站/JAR 源" : "没读到文件内容");
+                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站源" : "没读到文件内容");
                 else confirmImport(pendings, note, fromJson[0]);
             });
         }).start();
@@ -2230,14 +2214,13 @@ public class TyAppActivity extends Activity {
     }
 
     /**
-     * json 抽源：混合接口全类型抽——py/js/html（按 api 后缀）、采集站（type 1）、
-     * csp_cfty 网页站（ext 就是网页地址，壳子自带 WebHome 不用 jar，抽成 html 源）
-     * 与其它 csp_ jar 站（type=jar，保存原站完整 JSON、来源顶层环境与 jar 地址;md5 快照；
-     * 纯手动刷新才回接口比对更新，点开直接用快照）。
-     * jar 地址认站自带 jar 字段、没有则用顶层 spider。相对路径按 json 地址目录拼；
-     * baseUrl 为空（本地 json）时相对路径拼不出，该源进勾选清单但不可选。
+     * json 抽源：py/js/html（按 api 后缀）、采集站（type 1）、
+     * csp_cfty 网页站（ext 就是网页地址，壳子自带 WebHome 不用 jar，抽成 html 源）。
+     * 其它 csp_ jar 站第七十刀起跳过不抽并报数。
+     * 相对路径按 json 地址目录拼；baseUrl 为空（本地 json）时相对路径拼不出，
+     * 该源进勾选清单但不可选，api 带完整直链的 py/js/html 照常可抽。
      * 在线 js 只认 cat：drpy js 跳过计数（本地 js 不走这里、不筛）。
-     * 抽出的源勾选后可选在线引用或单线程下载导入，全类型记来源 json+原站 key 供全字段对比。
+     * 抽出的源勾选后可选在线引用或单线程下载导入，记来源 json+原站 key 供全字段对比。
      */
     private void parseJsonSources(String jsonText, String baseUrl, String configSourceUrl,
                                   List<Pending> out, int[] skipped) throws Exception {
@@ -2246,7 +2229,7 @@ public class TyAppActivity extends Activity {
         if (sites == null) throw new Exception("json 里没有 sites 站源列表");
         String topSpider = root.optString("spider").trim();
         // 来源顶层环境原样保存（spider 相对路径拼好），点开时按命名空间作用域应用，
-        // 不污染用户当前点播配置；Guard 类 jar 依赖的 headers/rules/doh/parses/ads 都在内。
+        // 不污染用户当前点播配置；headers/rules/doh/parses/ads 都在内。
         JSONObject sourceEnv = new JSONObject();
         for (String field : new String[]{"spider", "headers", "proxy", "rules", "hlsRules",
                 "groupRules", "doh", "flags", "hosts", "ads", "parses"}) {
@@ -2261,38 +2244,6 @@ public class TyAppActivity extends Activity {
         String sourceId = !TextUtils.isEmpty(configSourceUrl)
                 ? "src-" + sha256(configSourceUrl.trim().getBytes(StandardCharsets.UTF_8)).substring(0, 16)
                 : "local-" + sha256(jsonText.getBytes(StandardCharsets.UTF_8)).substring(0, 16);
-        // 来源整配置快照按 sourceId 存一份（相对路径拼好）：jar 源打开时以它复刻直连环境，
-        // Guard 校验当前配置域名/站源表/home 原 key 时不再被临时站静默拒成空白。
-        try {
-            JSONObject snapshotRoot = new JSONObject(root.toString());
-            String resolvedTopSpider = resolveJarField(topSpider, baseUrl);
-            if (resolvedTopSpider != null) snapshotRoot.put("spider", resolvedTopSpider);
-            JSONArray snapshotSites = snapshotRoot.optJSONArray("sites");
-            if (snapshotSites != null) {
-                for (int i = 0; i < snapshotSites.length(); i++) {
-                    JSONObject site = snapshotSites.optJSONObject(i);
-                    if (site == null) continue;
-                    String siteJar = site.optString("jar").trim();
-                    if (!siteJar.isEmpty()) {
-                        String resolved = resolveJarField(siteJar, baseUrl);
-                        if (resolved != null) site.put("jar", resolved);
-                    }
-                    for (String field : new String[]{"api", "playUrl", "homePage"}) {
-                        String value = site.optString(field).trim();
-                        if (value.isEmpty() || value.startsWith("csp_")) continue;
-                        String resolved = resolveApiUrl(value, baseUrl);
-                        if (resolved != null) site.put(field, resolved);
-                    }
-                    Object extValue = site.opt("ext");
-                    if (extValue instanceof String && !((String) extValue).trim().isEmpty()) {
-                        String resolved = resolveApiUrl(((String) extValue).trim(), baseUrl);
-                        if (resolved != null) site.put("ext", resolved);
-                    }
-                }
-            }
-            LocalSiteFactory.saveSnapshot(sourceId, configSourceUrl, baseUrl, snapshotRoot);
-        } catch (Exception ignored) {
-        }
         for (int i = 0; i < sites.length(); i++) {
             JSONObject obj = sites.optJSONObject(i);
             if (obj == null) continue;
@@ -2306,24 +2257,14 @@ public class TyAppActivity extends Activity {
             // csp_cfty 例外不跳：ext 是网页地址（相对路径/完整网址、无后缀都算），
             // 抽成 html 在线引用（type=html、url=ext 拼好的直链，防重按直链）。
             boolean cfty = "csp_cfty".equalsIgnoreCase(api);
-            boolean jarSite = api.startsWith("csp_") && !cfty;
-            if (api.isEmpty()) {
+            if (api.isEmpty() || (api.startsWith("csp_") && !cfty)) {
+                // csp_ jar 站不再抽取，跳过报数。
                 skipped[0]++;
                 continue;
             }
             String type;
             String sourceUrl = api;
-            String jarField = "";
-            if (jarSite) {
-                type = "jar";
-                jarField = obj.optString("jar").trim();
-                if (jarField.isEmpty()) jarField = topSpider;
-                if (jarField.isEmpty()) {
-                    // 没写 jar 地址的 csp_ 站加载不了，跳过报数。
-                    skipped[0]++;
-                    continue;
-                }
-            } else if (cfty) {
+            if (cfty) {
                 if (extText.isEmpty() || extText.startsWith("{") || extText.startsWith("[")) {
                     skipped[0]++;
                     continue;
@@ -2350,8 +2291,7 @@ public class TyAppActivity extends Activity {
                     continue;
                 }
             }
-            String resolved = jarSite ? api : resolveApiUrl(sourceUrl, baseUrl);
-            String resolvedJar = jarSite ? resolveJarField(jarField, baseUrl) : null;
+            String resolved = resolveApiUrl(sourceUrl, baseUrl);
             if (TextUtils.isEmpty(name)) name = TextUtils.isEmpty(key) ? stripExt(fileNameOfUrl(resolved == null ? sourceUrl : resolved)) : key;
             Pending pending = new Pending(name, "", resolved == null ? sourceUrl : resolved, type);
             pending.key = TextUtils.isEmpty(key) ? null : key;
@@ -2379,26 +2319,14 @@ public class TyAppActivity extends Activity {
             JSONObject siteConfig = copyJson(obj);
             if (siteConfig != null) {
                 // 原站字段全保留，只把相对路径换成拼好的地址，点开构造不再猜基准。
-                if (jarSite) {
-                    if (resolvedJar != null) siteConfig.put("jar", resolvedJar);
-                    else if (!jarField.isEmpty()) siteConfig.put("jar", jarField);
-                } else if (resolved != null && !"html".equals(type)) {
+                if (resolved != null && !"html".equals(type)) {
                     siteConfig.put("api", resolved);
                 }
                 if (!cfty && pending.ext != null && !(extObj instanceof JSONObject) && !(extObj instanceof JSONArray)) siteConfig.put("ext", pending.ext);
                 if (!TextUtils.isEmpty(pending.playUrl)) siteConfig.put("playUrl", pending.playUrl);
                 pending.siteConfig = siteConfig;
             }
-            if (jarSite) {
-                pending.api = api;
-                if (resolvedJar == null) {
-                    pending.selectable = false;
-                    pending.note = "jar 相对路径无服务器地址，不可选";
-                    pending.jar = jarField;
-                } else {
-                    pending.jar = resolvedJar;
-                }
-            } else if (resolved == null) {
+            if (resolved == null) {
                 pending.selectable = false;
                 pending.note = "相对路径无服务器地址，不可选";
             } else if ("caiji".equals(type)) {
@@ -2655,9 +2583,9 @@ public class TyAppActivity extends Activity {
         row.addView(helpMark("网络导入说明",
                 "粘贴 .py/.js/.html 直链、json 接口或域名型接口地址（一行一个可批量；域名/短链/跳转地址按内容识别接口配置），解析出源后勾选，底部选「在线引用」或「下载导入」。\n\n"
                         + "在线引用：只记地址与原站配置快照，点开用快照秒开不自动检查；源不能用了回应用页点「刷新」手动检查更新。断网或上游失效就用不了。\n"
-                        + "下载导入：单线程逐个把 py/js/html/jar 下到本地（采集记配置），间隔 2-3 秒随机防限流，后台进度可取消；断网能用，但不自动跟更新，上游变了标「有更新」，重新下载覆盖。\n"
+                        + "下载导入：单线程逐个把 py/js/html 下到本地（采集记配置），间隔 2-3 秒随机防限流，后台进度可取消；断网能用，但不自动跟更新，上游变了标「有更新」，重新下载覆盖。\n"
                         + "限流：碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰停下报数，不硬撞封接口。\n"
-                        + "接口抽源含 py/js/html、采集站、csp_cfty 网页站与 csp_ jar 站，混合接口一个清单带类型筛选；在线 js 只认 cat，drpy js 跳过。"));
+                        + "接口抽源含 py/js/html、采集站、csp_cfty 网页站，csp_ jar 站跳过不抽，混合接口一个清单带类型筛选；在线 js 只认 cat，drpy js 跳过。"));
         box.addView(row, rowLp);
 
         LinearLayout cancelRow = new LinearLayout(this);
@@ -2684,7 +2612,7 @@ public class TyAppActivity extends Activity {
             String fileName = fileNameOfUrl(normalized);
             if (http && isSourceFile(fileName)) sourceLinks.add(normalized);
             else if (http && fileName.toLowerCase(Locale.ROOT).endsWith(".jar")) {
-                failed.add(link + "（不支持粘贴 jar 直链，请粘贴接口地址抽源）");
+                failed.add(link + "（不支持 jar 源，接口里的 csp_ jar 站也不抽）");
             } else if (http) configLinks.add(normalized);
             else failed.add(link + "（不是 http/https 直链或接口地址）");
         }
@@ -2709,7 +2637,7 @@ public class TyAppActivity extends Activity {
                     }
                 }
             }
-            String note = skipped[0] > 0 ? "跳过 drpy js/无 jar 地址的 csp_ 站等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html、csp_ jar 站已抽 JAR，在线 js 只认 cat）" : null;
+            String note = skipped[0] > 0 ? "跳过 csp_ jar 站/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
             int total = pendings.size() + skipped[0] + failed.size();
             runOnUiThread(() -> {
                 if (pendings.isEmpty()) {
@@ -3051,10 +2979,9 @@ public class TyAppActivity extends Activity {
     }
 
     /**
-     * 单线程下载导入：逐个下 py/js/html/jar（采集记配置），间隔 2-3 秒随机装正常拉取；
+     * 单线程下载导入：逐个下 py/js/html（采集记配置），间隔 2-3 秒随机装正常拉取；
      * 429/403 判定限流先暂停 20 秒、续下间隔改 5 秒，再碰停下报数。
-     * 后台进度（应用页顶部+通知栏）可取消：已下完的逐个原子写入清单，
-     * 半截文件丢弃。jar 共用只下一次、统一 .jar 后缀、验 md5 不对不覆盖。
+     * 后台进度（应用页顶部+通知栏）可取消：已下完的逐个原子写入清单，半截文件丢弃。
      */
     private void startDownloadImport(List<Pending> selected, int total,
                                      List<String> failed, String note) {
@@ -3080,6 +3007,12 @@ public class TyAppActivity extends Activity {
             boolean firstFetch = true;
             for (int index = 0; index < selected.size(); index++) {
                 Pending pending = selected.get(index);
+                // 旧队列里残留的 jar 待下载项直接跳过，不再下载 jar。
+                if ("jar".equals(pending.type)) {
+                    skipped++;
+                    downloadDone = index + 1;
+                    continue;
+                }
                 if (downloadCancel.get()) {
                     cancelled = true;
                     skipped += selected.size() - index;
