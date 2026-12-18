@@ -123,10 +123,8 @@ public class SpiderContext extends Application {
         return real.getSystemService(name);
     }
 
-    @Override
-    public <T> T getSystemService(Class<T> serviceClass) {
-        return real.getSystemService(serviceClass);
-    }
+    // getSystemService(Class) 在 Context 里是 final，内部转调上面的 String 版，
+    // 管理器仍由真 Application 创建，无需也无法单独 override。
 
     @Override
     public ContentResolver getContentResolver() {
