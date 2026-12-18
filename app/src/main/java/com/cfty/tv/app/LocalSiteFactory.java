@@ -349,8 +349,17 @@ public final class LocalSiteFactory {
             String host = uri.getHost();
             if (host == null || !host.contains("xn--")) return url;
             String unicode = IDN.toUnicode(host, IDN.ALLOW_UNASSIGNED);
-            return new URI(uri.getScheme(), uri.getUserInfo(), unicode, uri.getPort(),
-                    uri.getPath(), uri.getQuery(), uri.getFragment()).toString();
+            // 不能用多参 URI 构造器拼中文 host：它会对非 ASCII host 抛
+            // URISyntaxException，被 catch 后原样返回 punycode（67 刀真机实证未还原）。
+            // 直接字符串替换 authority 里的 host 段，其余部分原样保留。
+            String trimmed = url.trim();
+            int schemeEnd = trimmed.indexOf("://");
+            if (schemeEnd < 0) return url;
+            int hostStart = schemeEnd + 3;
+            int at = trimmed.indexOf('@', hostStart);
+            if (at >= 0) hostStart = at + 1;
+            if (!trimmed.regionMatches(true, hostStart, host, 0, host.length())) return url;
+            return trimmed.substring(0, hostStart) + unicode + trimmed.substring(hostStart + host.length());
         } catch (Exception e) {
             return url;
         }
@@ -389,7 +398,16 @@ public final class LocalSiteFactory {
                 for (int attempt = 0; ; attempt++) {
                     attempts = attempt + 1;
                     Spider spider = site.recent().spider();
-                    if (spider == null || spider instanceof SpiderNull) { home = ""; video = ""; break; }
+                    if (spider == null || spider instanceof SpiderNull) {
+                        home = ""; video = "";
+                        String jarError = BaseLoader.get().jarError(site.getJar());
+                        if (!jarError.isEmpty()) {
+                            summary.append(site.getKey()).append("Error=")
+                                    .append(jarError.substring(0, Math.min(300, jarError.length())))
+                                    .append(" ");
+                        }
+                        break;
+                    }
                     try { home = spider.homeContent(true); } catch (Throwable e) { home = ""; }
                     try { video = spider.homeVideoContent(); } catch (Throwable e) { video = ""; }
                     boolean placeholder = containsPlaceholder(home) || containsPlaceholder(video);

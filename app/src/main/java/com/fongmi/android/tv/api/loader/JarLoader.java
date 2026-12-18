@@ -50,6 +50,8 @@ public class JarLoader {
     private final ConcurrentHashMap<String, Spider> spiders;
     private final ConcurrentHashMap<String, Object> locks;
     private final ConcurrentHashMap<String, String> errors;
+    private final ConcurrentHashMap<String, String> loaderInfo;
+    private final ConcurrentHashMap<String, Integer> recoveries;
     private volatile String recent;
 
     public JarLoader() {
@@ -58,6 +60,19 @@ public class JarLoader {
         spiders = new ConcurrentHashMap<>();
         locks = new ConcurrentHashMap<>();
         errors = new ConcurrentHashMap<>();
+        loaderInfo = new ConcurrentHashMap<>();
+        recoveries = new ConcurrentHashMap<>();
+    }
+
+    /** loader 身份/创建时间/Init 结果，供诊断文件判断同进程污染。 */
+    public String diagnosticOf(String jar) {
+        if (jar == null || jar.isEmpty()) return "";
+        String key = Util.md5(jar);
+        DexClassLoader loader = loaders.get(key);
+        return "loader=" + (loader == null ? "null" : Integer.toHexString(System.identityHashCode(loader)))
+                + " " + loaderInfo.getOrDefault(key, "createdAt=? init=?")
+                + " recoveries=" + recoveries.getOrDefault(key, 0)
+                + " thread=" + Thread.currentThread().getName();
     }
 
     /** 最近一次 jar 加载失败原因（按 jar 字段 md5），供本地源点开时明确提示，不静默空白。 */
@@ -82,6 +97,8 @@ public class JarLoader {
             spiders.clear();
             locks.clear();
             errors.clear();
+            loaderInfo.clear();
+            recoveries.clear();
             recent = null;
         }
     }
@@ -100,6 +117,7 @@ public class JarLoader {
             spiders.keySet().removeIf(k -> !k.startsWith(keep));
             locks.keySet().removeIf(k -> !k.equals(keep) && !k.startsWith("spider:" + keep));
             errors.keySet().removeIf(k -> !k.equals(keep));
+            loaderInfo.keySet().removeIf(k -> !k.equals(keep));
             recent = keep;
         }
     }
@@ -157,6 +175,8 @@ public class JarLoader {
         invokeNetworkCompat(key, loader);
         invokeProxy(key, loader);
         loaders.put(key, loader);
+        loaderInfo.put(key, "createdAt=" + new java.util.Date(start)
+                + " init=" + (initError.isEmpty() ? "ok" : "failed"));
         // Init 失败不等于 dex 没加载：保留原因供首页空白诊断，不再被 load 成功清掉。
         if (initError.isEmpty()) errors.remove(key);
         else errors.put(key, initError);
@@ -208,15 +228,60 @@ public class JarLoader {
             SpiderDebug.log("jar-loader", "jar init start key=%s", key);
             Class<?> clz = loader.loadClass("com.github.catvod.spider.Init");
             Method method = clz.getMethod("init", Context.class);
-            method.invoke(clz, SpiderContext.wrap(App.get()));
+            try {
+                method.invoke(clz, SpiderContext.wrap(App.get()));
+            } catch (Throwable e) {
+                // 个别 jar 的 Init 对 Context 类型/身份挑剔（强转 Application 等）：
+                // 包装失败就用真 Application 重试一次，别让 Init 失败连环拖死 spider 静态初始化。
+                if (!hasCause(e, ClassCastException.class)) throw e;
+                SpiderDebug.log("jar-loader", "jar init retry real context key=%s error=%s", key, error(e));
+                method.invoke(clz, App.get());
+            }
             SpiderDebug.log("jar-loader", "jar init done key=%s cost=%sms", key, System.currentTimeMillis() - start);
             return "";
         } catch (Throwable e) {
             SpiderDebug.log("jar-loader", "jar init error key=%s cost=%sms error=%s", key, System.currentTimeMillis() - start, error(e));
             SpiderDebug.log("jar-loader", e);
             e.printStackTrace();
-            return "jar Init 失败：" + error(e);
+            return "jar Init 失败：" + errorDetail(e);
         }
+    }
+
+    private static boolean hasCause(Throwable e, Class<?> type) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (type.isInstance(cause)) return true;
+        }
+        return false;
+    }
+
+    /** 静态初始化失败状态会被 classloader 缓存：同 loader 再构造永远 NoClassDefFound。 */
+    private static boolean isClassInitFailure(Throwable e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ExceptionInInitializerError) return true;
+            if (cause instanceof NoClassDefFoundError
+                    && String.valueOf(cause.getMessage()).contains("Could not initialize class")) return true;
+        }
+        return false;
+    }
+
+    /**
+     * 丢弃已污染的 loader（类静态初始化失败被缓存），下一次 getSpider 重试时
+     * parseJar 建新 DexClassLoader 重新 Init。Guard 的 DexNative 静态块把 .so
+     * 解压到 cache 随机文件名再 System.load，新 loader 不会撞旧 .so 路径。
+     * 每 jar 每进程封顶恢复 3 次，防坏 jar 无限重建。
+     */
+    private boolean recoverLoader(String jaKey) {
+        int count = recoveries.merge(jaKey, 1, Integer::sum);
+        if (count > 3) return false;
+        SpiderDebug.log("jar-loader", "recover polluted loader key=%s count=%s", jaKey, count);
+        java.util.Map<String, Spider> drop = new java.util.HashMap<>();
+        spiders.forEach((k, v) -> { if (k.startsWith(jaKey)) drop.put(k, v); });
+        try { SpiderCleanup.destroy("jar-loader", drop); } catch (Throwable ignored) {}
+        loaders.remove(jaKey);
+        methods.remove(jaKey);
+        spiders.keySet().removeIf(k -> k.startsWith(jaKey));
+        loaderInfo.remove(jaKey);
+        return true;
     }
 
     private void invokeProxy(String key, DexClassLoader loader) {
@@ -309,7 +374,10 @@ public class JarLoader {
                 return spider;
             } catch (Throwable e) {
                 if (isInterrupted(e)) Thread.currentThread().interrupt();
-                errors.put(jaKey, "spider 初始化失败：" + error(e));
+                errors.put(jaKey, "spider 初始化失败：" + errorDetail(e));
+                // 静态初始化失败被 loader 缓存：丢弃污染 loader，getOrCreateSpider 的
+                // 第二次尝试会 parseJar 建新 DexClassLoader 重新 Init，不依赖用户杀进程。
+                if (isClassInitFailure(e)) recoverLoader(jaKey);
                 SpiderDebug.log("jar-loader", "spider init error site=%s api=%s jar=%s cost=%sms error=%s", key, api, jaKey, System.currentTimeMillis() - start, error(e));
                 SpiderDebug.log("jar-loader", e);
                 e.printStackTrace();
@@ -362,6 +430,27 @@ public class JarLoader {
     private String error(Throwable e) {
         Throwable cause = e.getCause() == null ? e : e.getCause();
         return cause.getClass().getSimpleName() + ":" + cause.getMessage();
+    }
+
+    /** 完整 cause 链 + 根因 stack 前 8 行，写诊断文件供定位，不再只剩最外层类名。 */
+    private String errorDetail(Throwable e) {
+        StringBuilder sb = new StringBuilder();
+        Throwable root = e;
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (sb.length() > 0) sb.append(" <- ");
+            sb.append(cause.getClass().getName()).append(":").append(cause.getMessage());
+            root = cause;
+            if (cause.getCause() == cause) break;
+        }
+        StackTraceElement[] stack = root.getStackTrace();
+        for (int i = 0; i < Math.min(8, stack.length); i++) {
+            sb.append("\n  at ").append(stack[i]);
+        }
+        for (Throwable suppressed : root.getSuppressed()) {
+            sb.append("\n  suppressed: ").append(suppressed.getClass().getName())
+                    .append(":").append(suppressed.getMessage());
+        }
+        return sb.toString();
     }
 
     private DexClassLoader requireRecentLoader() {

@@ -194,6 +194,7 @@ public class SiteApi {
                 .append(" cacheExists=").append(cache != null && cache.isFile())
                 .append(" cacheSize=").append(cache != null && cache.isFile() ? cache.length() : -1)
                 .append(" error=").append(BaseLoader.get().jarError(jar)).append("\n");
+        sb.append(BaseLoader.get().jarDiagnostic(jar)).append("\n");
         sb.append("homeContent chars=").append(home == null ? -1 : home.length())
                 .append(" homeVideo chars=").append(video == null ? -1 : video.length())
                 .append(" attempts=").append(attempts).append("\n");

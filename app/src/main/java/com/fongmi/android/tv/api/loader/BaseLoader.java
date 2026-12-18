@@ -231,6 +231,10 @@ public class BaseLoader {
         return jarLoader.errorOf(jar);
     }
 
+    public String jarDiagnostic(String jar) {
+        return jarLoader.diagnosticOf(jar);
+    }
+
     public java.util.Set<String> activePluginKeys() {
         java.util.HashSet<String> keys = new java.util.HashSet<>();
         keys.addAll(jarLoader.activeKeys());
