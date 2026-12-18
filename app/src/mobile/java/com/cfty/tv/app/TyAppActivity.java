@@ -4,8 +4,11 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -83,9 +86,88 @@ public class TyAppActivity extends Activity {
     private static final int REQ_PICK_TREE = 4202;
     private static final String OLD_PREFIX = "ty_py_";
     private static final String DIR = "TV/TyLocalPy";
-    private static final int BG = 0xFF23232E;
-    private static final int CARD = 0xFF33333F;
     private static final int RED = 0xFFEC4141;
+    // 天扬应用主题：红白（默认，网易云式白底白卡黑字+天扬红）/ 黑色（原深色）。
+    // 首次进入（含老用户）默认红白，右上角月亮/太阳切换，选了记住不再强切。
+    private boolean lightTheme = true;
+    private int BG = 0xFFF7F7F9;
+    private int CARD = 0xFFFFFFFF;
+    private int DIALOG_BG = 0xFFFFFFFF;
+    private int FG = 0xFF222222;
+    private int FG2 = 0xFF666666;
+    private int FG3 = 0xFF999999;
+    private int CHIP_BG = 0xFFF0F0F2;
+    private int INPUT_BG = 0xFFFFFFFF;
+    private int STROKE = 0xFFE1E1E4;
+    private int SELECT_BG = 0xFFFDECEC;
+
+    private void loadTheme() {
+        SharedPreferences prefs = getSharedPreferences("ty_app_theme", MODE_PRIVATE);
+        lightTheme = prefs.getBoolean("light", true);
+        applyPalette();
+    }
+
+    private void applyPalette() {
+        if (lightTheme) {
+            BG = 0xFFF7F7F9; CARD = 0xFFFFFFFF; DIALOG_BG = 0xFFFFFFFF;
+            FG = 0xFF222222; FG2 = 0xFF666666; FG3 = 0xFF999999;
+            CHIP_BG = 0xFFF0F0F2; INPUT_BG = 0xFFFFFFFF; STROKE = 0xFFE1E1E4;
+            SELECT_BG = 0xFFFDECEC;
+        } else {
+            BG = 0xFF23232E; CARD = 0xFF33333F; DIALOG_BG = 0xFF2E2E3A;
+            FG = Color.WHITE; FG2 = 0xFFBBBBBB; FG3 = 0xFF999999;
+            CHIP_BG = 0xFF33333F; INPUT_BG = 0xFF23232E; STROKE = 0xFF55556A;
+            SELECT_BG = 0xFF4A2E35;
+        }
+    }
+
+    private void toggleTheme() {
+        lightTheme = !lightTheme;
+        getSharedPreferences("ty_app_theme", MODE_PRIVATE).edit().putBoolean("light", lightTheme).apply();
+        applyPalette();
+        String query = searchInput == null ? "" : searchInput.getText().toString();
+        applyBarColors();
+        buildUi();
+        if (searchInput != null && !query.isEmpty()) {
+            searchInput.setText(query);
+            searchInput.setSelection(query.length());
+        }
+        refreshList();
+    }
+
+    /** 右上角主题切换钮：红白时显月亮（点切黑色），黑色时显太阳（点切红白）。 */
+    private View themeToggleButton() {
+        View v = new View(this) {
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                float cx = getWidth() / 2f, cy = getHeight() / 2f;
+                paint.setColor(CHIP_BG);
+                canvas.drawCircle(cx, cy, Math.min(cx, cy), paint);
+                if (lightTheme) {
+                    // 月亮
+                    paint.setColor(0xFF5A648C);
+                    canvas.drawCircle(cx, cy, dp(10), paint);
+                    paint.setColor(CHIP_BG);
+                    canvas.drawCircle(cx + dp(5), cy - dp(4), dp(8), paint);
+                } else {
+                    // 太阳
+                    paint.setColor(0xFFFFC83C);
+                    paint.setStrokeWidth(dp(2));
+                    for (int i = 0; i < 8; i++) {
+                        double a = Math.PI / 4 * i;
+                        canvas.drawLine(cx + (float) Math.cos(a) * dp(11), cy + (float) Math.sin(a) * dp(11),
+                                cx + (float) Math.cos(a) * dp(15), cy + (float) Math.sin(a) * dp(15), paint);
+                    }
+                    paint.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(cx, cy, dp(8), paint);
+                }
+            }
+        };
+        v.setOnClickListener(x -> toggleTheme());
+        return v;
+    }
+
     private static final int MAX_TREE_FILES = 2000;
     private static final int MAX_TREE_DEPTH = 8;
     /** registry.json 读写/迁移/导入/删除串行化，避免并发写坏清单。 */
@@ -125,6 +207,11 @@ public class TyAppActivity extends Activity {
         String playUrl = "";
         /** 本地源文件内容哈希（防重判定），旧清单没有时首次查重复自动补算存回。 */
         String hash = "";
+        /** jar 源（type=jar）：jar 地址;md5 快照、来源接口 json 地址、原站 key。
+            点开时回接口 json 按原 key 现读最新 jar/md5，拉不到用快照。 */
+        String jar = "";
+        String jsonUrl = "";
+        String siteKey = "";
 
         LocalItem(String key, String name, String file) {
             this(key, name, file, typeOfFile(file));
@@ -166,6 +253,10 @@ public class TyAppActivity extends Activity {
         boolean exists;
         /** 单个导入选覆盖时要替换的已有源 key。 */
         String overwriteKey;
+        /** jar 源：jar 地址;md5 快照、来源接口 json 地址、原站 key。 */
+        String jar;
+        String jsonUrl;
+        String siteKey;
 
         Pending(String name, String code, String source) {
             this(name, code, source, typeOfFile(source));
@@ -180,7 +271,7 @@ public class TyAppActivity extends Activity {
     }
 
     private static boolean isSupportedType(String type) {
-        return "py".equals(type) || "js".equals(type) || "html".equals(type) || "caiji".equals(type);
+        return "py".equals(type) || "js".equals(type) || "html".equals(type) || "caiji".equals(type) || "jar".equals(type);
     }
 
     private static String typeOfFile(String file) {
@@ -195,7 +286,7 @@ public class TyAppActivity extends Activity {
     }
 
     private static String typeLabel(String type) {
-        return "js".equals(type) ? "JS" : "html".equals(type) ? "HTML" : "caiji".equals(type) ? "采集" : "PY";
+        return "js".equals(type) ? "JS" : "html".equals(type) ? "HTML" : "caiji".equals(type) ? "采集" : "jar".equals(type) ? "JAR" : "PY";
     }
 
     private static File localDir() {
@@ -229,6 +320,9 @@ public class TyAppActivity extends Activity {
                 item.ext = obj.optString("ext");
                 item.playUrl = obj.optString("playUrl");
                 item.hash = obj.optString("hash");
+                item.jar = obj.optString("jar");
+                item.jsonUrl = obj.optString("jsonUrl");
+                item.siteKey = obj.optString("siteKey");
                 out.add(item);
             }
         } catch (Exception ignored) {
@@ -249,6 +343,9 @@ public class TyAppActivity extends Activity {
             if (!TextUtils.isEmpty(item.ext)) obj.put("ext", item.ext);
             if (!TextUtils.isEmpty(item.playUrl)) obj.put("playUrl", item.playUrl);
             if (!TextUtils.isEmpty(item.hash)) obj.put("hash", item.hash);
+            if (!TextUtils.isEmpty(item.jar)) obj.put("jar", item.jar);
+            if (!TextUtils.isEmpty(item.jsonUrl)) obj.put("jsonUrl", item.jsonUrl);
+            if (!TextUtils.isEmpty(item.siteKey)) obj.put("siteKey", item.siteKey);
             array.put(obj);
         }
         Path.write(registryFile(), array.toString().getBytes(StandardCharsets.UTF_8));
@@ -320,6 +417,7 @@ public class TyAppActivity extends Activity {
 
     /** 已有源指纹：采集按 api、在线引用按直链、本地文件按内容哈希（缺哈希现算）。 */
     private static String itemFingerprint(LocalItem item) {
+        if ("jar".equals(item.type)) return "j:" + item.jsonUrl.trim() + "|" + item.siteKey.trim() + "|" + item.api.trim();
         if ("caiji".equals(item.type) && !TextUtils.isEmpty(item.api)) return "a:" + item.api.trim();
         if (!TextUtils.isEmpty(item.url)) return "u:" + item.url.trim();
         if (!TextUtils.isEmpty(item.hash)) return "h:" + item.hash;
@@ -367,7 +465,8 @@ public class TyAppActivity extends Activity {
     private String pendingFingerprint(Pending pending) {
         if (!TextUtils.isEmpty(pending.fingerprint)) return pending.fingerprint;
         String fp = "";
-        if ("caiji".equals(pending.type) && !TextUtils.isEmpty(pending.api)) fp = "a:" + pending.api.trim();
+        if ("jar".equals(pending.type)) fp = "j:" + (pending.jsonUrl == null ? "" : pending.jsonUrl.trim()) + "|" + (pending.siteKey == null ? "" : pending.siteKey.trim()) + "|" + (pending.api == null ? "" : pending.api.trim());
+        else if ("caiji".equals(pending.type) && !TextUtils.isEmpty(pending.api)) fp = "a:" + pending.api.trim();
         else if (!TextUtils.isEmpty(pending.url)) fp = "u:" + pending.url.trim();
         else if (!TextUtils.isEmpty(pending.downloadLink)) fp = "u:" + pending.downloadLink.trim();
         else if (pending.uri != null) {
@@ -386,6 +485,7 @@ public class TyAppActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         registerBackCallback();
+        loadTheme();
         applyBarColors();
         buildUi();
         migrateOldInjected();
@@ -405,15 +505,20 @@ public class TyAppActivity extends Activity {
         refreshList();
     }
 
-    /** 状态栏/导航栏与页面同色，清 LIGHT 标志保证白图标在深色底上看得清。 */
+    /** 状态栏/导航栏与页面同色，图标明暗随主题：红白深色图标、黑色白图标。 */
     private void applyBarColors() {
         Window window = getWindow();
         window.setStatusBarColor(BG);
         window.setNavigationBarColor(BG);
         View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();
-        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        if (lightTheme) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        } else {
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
         decor.setSystemUiVisibility(flags);
     }
 
@@ -503,6 +608,13 @@ public class TyAppActivity extends Activity {
         return d;
     }
 
+    /** 卡片底：红白主题白卡加浅描边与页面底分开，黑色主题描边同卡色不显。 */
+    private GradientDrawable cardBg(int radiusDp) {
+        GradientDrawable d = rounded(CARD, radiusDp);
+        d.setStroke(dp(1), STROKE);
+        return d;
+    }
+
     private TextView text(String s, float size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
@@ -526,10 +638,12 @@ public class TyAppActivity extends Activity {
     private EditText input(String hint) {
         EditText e = new EditText(this);
         e.setHint(hint);
-        e.setHintTextColor(0xFF888888);
-        e.setTextColor(Color.WHITE);
+        e.setHintTextColor(FG3);
+        e.setTextColor(FG);
         e.setTextSize(15);
-        e.setBackground(rounded(BG, 10));
+        GradientDrawable inputBg = rounded(INPUT_BG, 10);
+        inputBg.setStroke(dp(1), STROKE);
+        e.setBackground(inputBg);
         e.setPadding(dp(12), dp(10), dp(12), dp(10));
         return e;
     }
@@ -543,10 +657,16 @@ public class TyAppActivity extends Activity {
         root.setPadding(dp(18), dp(36), dp(18), dp(28));
         scroll.addView(root);
 
-        TextView title = text("天扬应用", 26, Color.WHITE, true);
+        FrameLayout titleRow = new FrameLayout(this);
+        TextView title = text("天扬应用", 26, FG, true);
         title.setGravity(Gravity.CENTER);
-        title.setPadding(0, 0, 0, dp(16));
-        root.addView(title, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        titleRow.addView(title, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        FrameLayout.LayoutParams toggleLp = new FrameLayout.LayoutParams(dp(42), dp(42));
+        toggleLp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+        titleRow.addView(themeToggleButton(), toggleLp);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        titleLp.bottomMargin = dp(16);
+        root.addView(titleRow, titleLp);
 
         // 暂无其他功能，不摆空的「更多功能」标签；以后加新功能再恢复顶部横向标签。
         final LinearLayout localPage = new LinearLayout(this);
@@ -555,12 +675,12 @@ public class TyAppActivity extends Activity {
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(CARD, 14));
+        card.setBackground(cardBg(14));
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout cardTitle = new LinearLayout(this);
         cardTitle.setOrientation(LinearLayout.HORIZONTAL);
         cardTitle.setGravity(Gravity.CENTER_VERTICAL);
-        cardTitle.addView(text("本地源导入", 18, Color.WHITE, true));
+        cardTitle.addView(text("本地源导入", 18, FG, true));
         cardTitle.addView(helpMark("本地源导入说明",
                 "导入 .py/.js/.html 源后独立保存在 TV/TyLocalPy，不混入接口站源；点下方列表行直接使用，长按可多选批量删除。也可以从文件管理器或微信分享/打开源文件到天扬影视。\n\n"
                         + "文件导入：选单个或多个源文件。\n"
@@ -568,7 +688,7 @@ public class TyAppActivity extends Activity {
                         + "粘贴导入：把源代码直接粘贴进来。\n"
                         + "网络导入：粘贴带 .py/.js/.html 后缀的直链（一行一个可批量），可下载存本地，也可在线引用不下载。不支持短链。\n"
                         + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址），重复的标「已存在」默认不勾；「已导入本地源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
-                        + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html、采集站与 csp_cfty 网页站（ext 网址抽成 html 源，不用 jar）勾选导入，其它 csp_ 的 jar 源跳过。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。"));
+                        + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站（JAR 标签，只记地址不下载 jar，点开自动现读最新 md5）勾选导入，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
         card.addView(cardTitle, cardTitleLp);
@@ -599,17 +719,27 @@ public class TyAppActivity extends Activity {
         LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         headLp.topMargin = dp(22);
         headLp.bottomMargin = dp(10);
-        countText = text("已导入本地源", 16, Color.WHITE, true);
+        countText = text("已导入本地源", 16, FG, true);
         countText.setSingleLine(true);
         countText.setEllipsize(TextUtils.TruncateAt.END);
         headRow.addView(countText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        // 刷新放查重复左边：批量更新 JAR 源的 jar/md5 快照（回接口 json 现读）。
+        TextView refresh = text("刷新", 12, FG, false);
+        refresh.setGravity(Gravity.CENTER);
+        refresh.setSingleLine(true);
+        refresh.setPadding(dp(14), 0, dp(14), 0);
+        refresh.setBackground(rounded(CHIP_BG, 12));
+        refresh.setOnClickListener(v -> refreshAllJar());
+        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
+        refreshLp.rightMargin = dp(4);
+        headRow.addView(refresh, refreshLp);
         // 查重复放「已导入本地源」行、清空左边：灰底白字小按钮与筛选标签同款，
         // 标签全出时不被挤出右边截断；红色只留清空这个危险操作。
-        TextView dedup = text("查重复", 12, Color.WHITE, false);
+        TextView dedup = text("查重复", 12, FG, false);
         dedup.setGravity(Gravity.CENTER);
         dedup.setSingleLine(true);
         dedup.setPadding(dp(14), 0, dp(14), 0);
-        dedup.setBackground(rounded(CARD, 12));
+        dedup.setBackground(rounded(CHIP_BG, 12));
         dedup.setOnClickListener(v -> checkDuplicates());
         LinearLayout.LayoutParams dedupLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
         dedupLp.rightMargin = dp(4);
@@ -623,8 +753,8 @@ public class TyAppActivity extends Activity {
         searchInput = input("搜索本地源");
         searchInput.setSingleLine(true);
         // 搜索框要有显眼的圆角框体：卡片底 + 描边，不与页面黑底融成一行字。
-        GradientDrawable searchBg = rounded(CARD, 12);
-        searchBg.setStroke(dp(1), 0xFF55556A);
+        GradientDrawable searchBg = rounded(INPUT_BG, 12);
+        searchBg.setStroke(dp(1), STROKE);
         searchInput.setBackground(searchBg);
         searchInput.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
@@ -650,12 +780,12 @@ public class TyAppActivity extends Activity {
         selectBar = new LinearLayout(this);
         selectBar.setOrientation(LinearLayout.HORIZONTAL);
         selectBar.setGravity(Gravity.CENTER_VERTICAL);
-        selectBar.setBackground(rounded(0xFF4A2E35, 12));
+        selectBar.setBackground(rounded(SELECT_BG, 12));
         selectBar.setPadding(dp(14), dp(8), dp(6), dp(8));
         selectBar.setVisibility(View.GONE);
-        selectCount = text("已选 0", 14, Color.WHITE, true);
+        selectCount = text("已选 0", 14, FG, true);
         selectBar.addView(selectCount, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView selectAll = text("全选当前", 14, 0xFFDDDDDD, false);
+        TextView selectAll = text("全选当前", 14, FG, false);
         selectAll.setPadding(dp(8), dp(6), dp(8), dp(6));
         selectAll.setOnClickListener(v -> {
             for (LocalItem item : shownItems()) selected.add(item.key);
@@ -666,7 +796,7 @@ public class TyAppActivity extends Activity {
         deleteSelected.setPadding(dp(8), dp(6), dp(8), dp(6));
         deleteSelected.setOnClickListener(v -> confirmDeleteSelected());
         selectBar.addView(deleteSelected);
-        TextView cancelSelect = text("取消", 14, 0xFFDDDDDD, false);
+        TextView cancelSelect = text("取消", 14, FG, false);
         cancelSelect.setPadding(dp(8), dp(6), dp(8), dp(6));
         cancelSelect.setOnClickListener(v -> exitSelectMode());
         selectBar.addView(cancelSelect);
@@ -731,8 +861,8 @@ public class TyAppActivity extends Activity {
     }
 
     private void paintTab(TextView t, boolean selected) {
-        t.setBackground(rounded(selected ? RED : CARD, 12));
-        t.setTextColor(selected ? Color.WHITE : 0xFFBBBBBB);
+        t.setBackground(rounded(selected ? RED : CHIP_BG, 12));
+        t.setTextColor(selected ? Color.WHITE : FG2);
     }
 
     private void refreshList() {
@@ -757,7 +887,7 @@ public class TyAppActivity extends Activity {
     /** 筛选标签按实际存在的源类型动态出现；没源整行隐藏，当前筛选类型没了自动回全部。 */
     private void rebuildFilterChips() {
         if (filterRow == null) return;
-        String[] order = {"py", "js", "html", "caiji"};
+        String[] order = {"py", "js", "html", "caiji", "jar"};
         List<String> present = new ArrayList<>();
         for (String t : order) {
             for (LocalItem item : items) if (t.equals(item.type)) { present.add(t); break; }
@@ -775,7 +905,7 @@ public class TyAppActivity extends Activity {
         types.addAll(present);
         for (int i = 0; i < types.size(); i++) {
             String type = types.get(i);
-            TextView chip = text("all".equals(type) ? "全部" : "caiji".equals(type) ? "采集" : type, 12, Color.WHITE, false);
+            TextView chip = text("all".equals(type) ? "全部" : "caiji".equals(type) ? "采集" : "jar".equals(type) ? "JAR" : type, 12, FG, false);
             chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(14), 0, dp(14), 0);
             paintTab(chip, type.equals(filterType));
@@ -842,11 +972,11 @@ public class TyAppActivity extends Activity {
         java.util.Arrays.fill(checked, true);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(rounded(0xFF2E2E3A, 20));
+        box.setBackground(rounded(DIALOG_BG, 20));
         box.setPadding(dp(20), dp(20), dp(20), dp(16));
-        TextView title = text("", 18, Color.WHITE, true);
+        TextView title = text("", 18, FG, true);
         box.addView(title);
-        TextView noteText = text("共 " + groupCount + " 组重复，每组保留一个，以下 " + duplicates.size() + " 个为多余的重复源", 13, 0xFFAAAAAA, false);
+        TextView noteText = text("共 " + groupCount + " 组重复，每组保留一个，以下 " + duplicates.size() + " 个为多余的重复源", 13, FG2, false);
         noteText.setPadding(0, dp(6), 0, 0);
         box.addView(noteText);
         ListView listView = new ListView(this);
@@ -885,16 +1015,16 @@ public class TyAppActivity extends Activity {
                     check.setClickable(false);
                     check.setFocusable(false);
                     row.addView(check);
-                    nameText = text("", 15, Color.WHITE, false);
+                    nameText = text("", 15, FG, false);
                     nameText.setSingleLine(true);
                     nameText.setEllipsize(TextUtils.TruncateAt.END);
                     LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
                     nameLp.leftMargin = dp(8);
                     row.addView(nameText, nameLp);
-                    tagText = text("", 11, 0xFFBBBBBB, false);
+                    tagText = text("", 11, FG2, false);
                     tagText.setGravity(Gravity.CENTER);
                     tagText.setPadding(dp(8), dp(3), dp(8), dp(3));
-                    tagText.setBackground(rounded(CARD, 8));
+                    tagText.setBackground(rounded(CHIP_BG, 8));
                     row.addView(tagText);
                     row.setTag(new Object[]{check, nameText, tagText});
                 }
@@ -919,10 +1049,10 @@ public class TyAppActivity extends Activity {
         buttonLp.topMargin = dp(14);
         Button cancel = new Button(this);
         cancel.setText("取消");
-        cancel.setTextColor(Color.WHITE);
+        cancel.setTextColor(FG);
         cancel.setTextSize(15);
         cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CARD, 12));
+        cancel.setBackground(rounded(CHIP_BG, 12));
         cancel.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
@@ -968,7 +1098,7 @@ public class TyAppActivity extends Activity {
             selectCount.setText("已选 " + selected.size());
         }
         if (shown.isEmpty()) {
-            TextView empty = text(items.isEmpty() ? "还没有导入本地源" : "没有匹配的本地源", 14, 0xFF999999, false);
+            TextView empty = text(items.isEmpty() ? "还没有导入本地源" : "没有匹配的本地源", 14, FG3, false);
             empty.setPadding(0, dp(8), 0, dp(8));
             listBox.addView(empty);
             return;
@@ -978,26 +1108,26 @@ public class TyAppActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(rounded(selectMode && checked ? 0xFF4A2E35 : CARD, 14));
-            row.setPadding(dp(16), dp(10), dp(10), dp(10));
+            row.setBackground(selectMode && checked ? rounded(SELECT_BG, 14) : cardBg(14));
+            row.setPadding(dp(16), dp(8), dp(10), dp(8));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(8);
             if (selectMode) {
-                TextView check = text(checked ? "☑" : "☐", 18, checked ? RED : 0xFF999999, false);
+                TextView check = text(checked ? "☑" : "☐", 18, checked ? RED : FG3, false);
                 check.setPadding(0, 0, dp(12), 0);
                 row.addView(check);
             }
             // 列表不显示 key（修改弹窗里仍可看可改），行变矮一屏显示更多源。
             String label = item.name + " (" + typeLabel(item.type) + ")"
-                    + (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) ? "" : " · 在线引用");
-            row.addView(text(label, 16, Color.WHITE, false),
+                    + (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) ? "" : " · 在线引用");
+            row.addView(text(label, 14, FG, false),
                     new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             if (!selectMode) {
-                TextView edit = text("修改", 14, 0xFFBBBBBB, false);
+                TextView edit = text("修改", 12, FG2, false);
                 edit.setPadding(dp(10), dp(6), dp(2), dp(6));
                 edit.setOnClickListener(v -> editDialog(item));
                 row.addView(edit);
-                TextView del = text("删除", 14, 0xFFBBBBBB, false);
+                TextView del = text("删除", 12, FG2, false);
                 del.setPadding(dp(10), dp(6), dp(10), dp(6));
                 del.setOnClickListener(v -> confirmDelete(item));
                 row.addView(del);
@@ -1036,7 +1166,7 @@ public class TyAppActivity extends Activity {
         List<LocalItem> targets = new ArrayList<>();
         for (LocalItem item : items) if (selected.contains(item.key)) targets.add(item);
         showRoundedDialog("删除所选本地源",
-                text("删除选中的 " + targets.size() + " 个本地源？源文件一起删。", 15, 0xFFDDDDDD, false),
+                text("删除选中的 " + targets.size() + " 个本地源？源文件一起删。", 15, FG, false),
                 "删除", () -> {
                     deleteItems(targets);
                     exitSelectMode();
@@ -1078,8 +1208,94 @@ public class TyAppActivity extends Activity {
      * 故点源前先确保配置加载完（已加载则直达），再 setHome。
      */
     private void useLocal(LocalItem item) {
+        if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jsonUrl)) {
+            // 点开 jar 源先回接口 json 现读最新 jar/md5（上游更新换 md5），
+            // 拉不到/找不到站就用导入时快照顶，不挡使用。
+            toast("正在更新 jar 信息…");
+            new Thread(() -> {
+                refreshJarItem(item);
+                runOnUiThread(() -> useLocalInternal(item));
+            }).start();
+            return;
+        }
+        useLocalInternal(item);
+    }
+
+    /** 回来源 json 按原站 key 现读 jar/ext/playUrl/api 并存回清单快照。成功返回 true。 */
+    private boolean refreshJarItem(LocalItem item) {
+        try {
+            String[] fetched = fetchUrl(item.jsonUrl, 8000, 12000);
+            JSONObject root = new JSONObject(fetched[2]);
+            JSONArray sites = root.optJSONArray("sites");
+            if (sites == null) return false;
+            String topSpider = root.optString("spider").trim();
+            for (int i = 0; i < sites.length(); i++) {
+                JSONObject obj = sites.optJSONObject(i);
+                if (obj == null) continue;
+                boolean match = !TextUtils.isEmpty(item.siteKey)
+                        ? item.siteKey.equals(obj.optString("key").trim())
+                        : item.api.equals(obj.optString("api").trim());
+                if (!match) continue;
+                String jarField = obj.optString("jar").trim();
+                if (jarField.isEmpty()) jarField = topSpider;
+                String resolvedJar = resolveJarField(jarField, fetched[0]);
+                if (resolvedJar == null) return false;
+                Object extObj = obj.opt("ext");
+                String ext = extObj instanceof JSONObject || extObj instanceof JSONArray ? extObj.toString()
+                        : extObj == null || JSONObject.NULL.equals(extObj) ? "" : String.valueOf(extObj).trim();
+                if (!ext.isEmpty() && !ext.startsWith("{") && !ext.startsWith("[")) {
+                    String resolvedExt = resolveApiUrl(ext, fetched[0]);
+                    if (resolvedExt != null) ext = resolvedExt;
+                }
+                synchronized (LOCK) {
+                    List<LocalItem> local = loadLocal();
+                    for (LocalItem target : local) {
+                        if (target.key.equals(item.key)) {
+                            target.jar = resolvedJar;
+                            target.api = obj.optString("api").trim();
+                            target.ext = ext;
+                            target.playUrl = obj.optString("playUrl");
+                            target.jsonUrl = fetched[0];
+                            break;
+                        }
+                    }
+                    saveLocal(local);
+                }
+                item.jar = resolvedJar;
+                item.api = obj.optString("api").trim();
+                item.ext = ext;
+                item.playUrl = obj.optString("playUrl");
+                item.jsonUrl = fetched[0];
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /** 刷新按钮：批量把所有 jar 源回各自接口 json 现读最新 md5 更新快照，报数。 */
+    private void refreshAllJar() {
+        List<LocalItem> jars = new ArrayList<>();
+        for (LocalItem item : items) if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jsonUrl)) jars.add(item);
+        if (jars.isEmpty()) {
+            toast("没有可刷新的 JAR 源");
+            return;
+        }
+        toast("正在刷新 " + jars.size() + " 个 JAR 源…");
+        new Thread(() -> {
+            int ok = 0;
+            for (LocalItem item : jars) if (refreshJarItem(item)) ok++;
+            int done = ok;
+            runOnUiThread(() -> {
+                toast("JAR 源刷新完成：成功 " + done + " / " + jars.size() + (done < jars.size() ? "，失败的用旧快照" : ""));
+                refreshList();
+            });
+        }).start();
+    }
+
+    private void useLocalInternal(LocalItem item) {
         File file = new File(new File(localDir(), item.key), item.file);
-        if (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !file.isFile()) {
+        if (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) && !file.isFile()) {
             toast("源文件不存在了：" + item.file);
             refreshList();
             return;
@@ -1101,6 +1317,25 @@ public class TyAppActivity extends Activity {
         Site site = new Site();
         site.setKey(item.key);
         site.setName(item.name);
+        if ("jar".equals(item.type)) {
+            // jar 站照原配置：type 3 + csp_ api + ext/playUrl + jar 地址;md5。
+            site.setType(3);
+            site.setApi(item.api);
+            if (!TextUtils.isEmpty(item.ext)) site.setExt(item.ext);
+            if (!TextUtils.isEmpty(item.playUrl)) site.setPlayUrl(item.playUrl);
+            if (!TextUtils.isEmpty(item.jar)) site.setJar(item.jar);
+            site.setStyle(Style.rect());
+            site.setSearchable(1);
+            site.setQuickSearch(1);
+            site.setChangeable(1);
+            VodConfig.get().setHome(site);
+            Intent jarIntent = new Intent(this, HomeActivity.class);
+            jarIntent.putExtra(HomeActivity.EXTRA_NAV_POSITION, 0);
+            jarIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(jarIntent);
+            finish();
+            return;
+        }
         if ("caiji".equals(item.type)) {
             // 采集站照原配置：type 1 + api/ext/playUrl，点开按采集接口加载。
             site.setType(1);
@@ -1159,10 +1394,14 @@ public class TyAppActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
-        box.addView(value((TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) ? "本地" : "在线引用 ") + typeLabel(item.type)));
+        box.addView(value((TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) ? "本地" : "在线引用 ") + typeLabel(item.type)));
         if (!TextUtils.isEmpty(item.url) || !TextUtils.isEmpty(item.api)) {
-            box.addView(label("caiji".equals(item.type) ? "采集接口" : "直链"));
+            box.addView(label("caiji".equals(item.type) ? "采集接口" : "jar".equals(item.type) ? "jar 站 api" : "直链"));
             box.addView(value(TextUtils.isEmpty(item.api) ? item.url : item.api));
+        }
+        if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jar)) {
+            box.addView(label("jar 地址;md5（点开自动现读更新）"));
+            box.addView(value(item.jar));
         }
         box.addView(label("名称"));
         EditText nameInput = input("源名称");
@@ -1203,7 +1442,7 @@ public class TyAppActivity extends Activity {
                     }
                     if (target == null) error = "这个源已经不在列表里了";
                     if (error == null) {
-                        if (!newKey.equals(target.key) && (!TextUtils.isEmpty(target.url) || "caiji".equals(target.type))) {
+                        if (!newKey.equals(target.key) && (!TextUtils.isEmpty(target.url) || "caiji".equals(target.type) || "jar".equals(target.type))) {
                             // 在线引用没有源文件目录，只改清单 key。
                             target.key = newKey;
                         } else if (!newKey.equals(target.key)) {
@@ -1243,8 +1482,9 @@ public class TyAppActivity extends Activity {
             if (home != null && item.key.equals(home.getKey())) {
                 home.setKey(newKey);
                 home.setName(name);
-                if ("caiji".equals(item.type)) {
+                if ("caiji".equals(item.type) || "jar".equals(item.type)) {
                     home.setApi(item.api);
+                    if ("jar".equals(item.type)) home.setJar(item.jar);
                 } else {
                     String url;
                     if (!TextUtils.isEmpty(item.url)) {
@@ -1271,7 +1511,7 @@ public class TyAppActivity extends Activity {
 
     private void confirmDelete(LocalItem item) {
         showRoundedDialog("删除本地源",
-                text("删除「" + item.name + "」？源文件一起删。", 15, 0xFFDDDDDD, false),
+                text("删除「" + item.name + "」？源文件一起删。", 15, FG, false),
                 "删除", () -> {
                     deleteItems(new ArrayList<>(java.util.Collections.singletonList(item)));
                     return true;
@@ -1284,7 +1524,7 @@ public class TyAppActivity extends Activity {
             return;
         }
         showRoundedDialog("清空本地源",
-                text("清空全部 " + items.size() + " 个本地源？源文件一起删。", 15, 0xFFDDDDDD, false),
+                text("清空全部 " + items.size() + " 个本地源？源文件一起删。", 15, FG, false),
                 "清空", () -> {
                     deleteItems(new ArrayList<>(items));
                     return true;
@@ -1464,9 +1704,9 @@ public class TyAppActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
-            String note = skipped[0] > 0 ? "跳过 csp_ jar 源/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
+            String note = skipped[0] > 0 ? "跳过 drpy js/无 jar 地址的 csp_ 站等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html、csp_ jar 站已抽 JAR，在线 js 只认 cat）" : null;
             runOnUiThread(() -> {
-                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站源" : "没读到文件内容");
+                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站/JAR 源" : "没读到文件内容");
                 else confirmImport(pendings, note, fromJson[0]);
             });
         }).start();
@@ -1487,18 +1727,20 @@ public class TyAppActivity extends Activity {
     }
 
     /**
-     * json 抽源：抽 py/js/html（按 api 后缀）、采集站（type 1）与 csp_cfty 网页站
-     * （ext 就是网页地址，壳子自带 WebHome 不用 jar，抽成 html 源，ext 无 .html
-     * 后缀也抽），其它 csp_ 的 jar 源跳过计数。在线 js 只认 cat：带 dependence
-     * 外挂库字段、或 api/ext 含 drpy 字样的 drpy js 跳过计数（本地 js 文件导入
-     * 不走这里、不筛；网络直链在线引用无字段上下文也不筛，免误杀）。
-     * 相对路径按 json 地址目录拼真实直链；baseUrl 为空（本地 json）时相对路径拼不出，
-     * 该源进勾选清单但不可选。抽出的源仅在线引用，不下载。
+     * json 抽源：混合接口全类型抽——py/js/html（按 api 后缀）、采集站（type 1）、
+     * csp_cfty 网页站（ext 就是网页地址，壳子自带 WebHome 不用 jar，抽成 html 源）
+     * 与其它 csp_ jar 站（type=jar，只记 api/ext/playUrl 与 jar 地址;md5 快照、
+     * 来源 json 地址、原站 key，点开时回 json 现读最新 md5，不下载 jar）。
+     * jar 地址认站自带 jar 字段、没有则用顶层 spider。相对路径按 json 地址目录拼；
+     * baseUrl 为空（本地 json）时相对路径拼不出，该源进勾选清单但不可选。
+     * 在线 js 只认 cat：drpy js 跳过计数（本地 js 不走这里、不筛）。
+     * 抽出的源仅在线引用，不下载。
      */
     private void parseJsonSources(String jsonText, String baseUrl, List<Pending> out, int[] skipped) throws Exception {
         JSONObject root = new JSONObject(jsonText);
         JSONArray sites = root.optJSONArray("sites");
         if (sites == null) throw new Exception("json 里没有 sites 站源列表");
+        String topSpider = root.optString("spider").trim();
         for (int i = 0; i < sites.length(); i++) {
             JSONObject obj = sites.optJSONObject(i);
             if (obj == null) continue;
@@ -1512,13 +1754,24 @@ public class TyAppActivity extends Activity {
             // csp_cfty 例外不跳：ext 是网页地址（相对路径/完整网址、无后缀都算），
             // 抽成 html 在线引用（type=html、url=ext 拼好的直链，防重按直链）。
             boolean cfty = "csp_cfty".equalsIgnoreCase(api);
-            if (api.isEmpty() || (api.startsWith("csp_") && !cfty)) {
+            boolean jarSite = api.startsWith("csp_") && !cfty;
+            if (api.isEmpty()) {
                 skipped[0]++;
                 continue;
             }
             String type;
             String sourceUrl = api;
-            if (cfty) {
+            String jarField = "";
+            if (jarSite) {
+                type = "jar";
+                jarField = obj.optString("jar").trim();
+                if (jarField.isEmpty()) jarField = topSpider;
+                if (jarField.isEmpty()) {
+                    // 没写 jar 地址的 csp_ 站加载不了，跳过报数。
+                    skipped[0]++;
+                    continue;
+                }
+            } else if (cfty) {
                 if (extText.isEmpty() || extText.startsWith("{") || extText.startsWith("[")) {
                     skipped[0]++;
                     continue;
@@ -1545,7 +1798,8 @@ public class TyAppActivity extends Activity {
                     continue;
                 }
             }
-            String resolved = resolveApiUrl(sourceUrl, baseUrl);
+            String resolved = jarSite ? api : resolveApiUrl(sourceUrl, baseUrl);
+            String resolvedJar = jarSite ? resolveJarField(jarField, baseUrl) : null;
             if (TextUtils.isEmpty(name)) name = TextUtils.isEmpty(key) ? stripExt(fileNameOfUrl(resolved == null ? sourceUrl : resolved)) : key;
             Pending pending = new Pending(name, "", resolved == null ? sourceUrl : resolved, type);
             pending.key = TextUtils.isEmpty(key) ? null : key;
@@ -1560,7 +1814,18 @@ public class TyAppActivity extends Activity {
                 }
             }
             pending.playUrl = obj.optString("playUrl");
-            if (resolved == null) {
+            if (jarSite) {
+                pending.api = api;
+                pending.jsonUrl = baseUrl == null ? "" : baseUrl;
+                pending.siteKey = key;
+                if (resolvedJar == null) {
+                    pending.selectable = false;
+                    pending.note = "jar 相对路径无服务器地址，不可选";
+                    pending.jar = jarField;
+                } else {
+                    pending.jar = resolvedJar;
+                }
+            } else if (resolved == null) {
                 pending.selectable = false;
                 pending.note = "相对路径无服务器地址，不可选";
             } else if ("caiji".equals(type)) {
@@ -1601,6 +1866,16 @@ public class TyAppActivity extends Activity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** jar 字段格式 地址;md5;校验值：只拼地址段的相对路径，md5 段原样保留。拼不出返回 null。 */
+    private static String resolveJarField(String jarField, String baseUrl) {
+        if (TextUtils.isEmpty(jarField)) return null;
+        String[] parts = jarField.split(";", -1);
+        String resolved = resolveApiUrl(parts[0].trim(), baseUrl);
+        if (resolved == null) return null;
+        parts[0] = resolved;
+        return String.join(";", parts);
     }
 
     /** 流式读文件：只留前 8KB 文件头（定名称够用），同时扫有没有 class Spider，不把全文堆内存。 */
@@ -1747,12 +2022,12 @@ public class TyAppActivity extends Activity {
 
     /** 灰白小问号：点开看用法说明，弹窗深灰底白字，与页面黑底不撞色。 */
     private TextView helpMark(String title, String body) {
-        TextView t = text("?", 12, 0xFFDDDDDD, true);
+        TextView t = text("?", 12, FG2, true);
         t.setGravity(Gravity.CENTER);
         GradientDrawable d = new GradientDrawable();
         d.setShape(GradientDrawable.OVAL);
-        d.setColor(0xFF444455);
-        d.setStroke(dp(1), 0xFF888899);
+        d.setColor(CHIP_BG);
+        d.setStroke(dp(1), STROKE);
         t.setBackground(d);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(22), dp(22));
         lp.leftMargin = dp(8);
@@ -1769,7 +2044,7 @@ public class TyAppActivity extends Activity {
             if (holder[0] != null) holder[0].dismiss();
         });
         row.addView(ok, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-        holder[0] = showBox(title, text(body, 14, 0xFFDDDDDD, false), row);
+        holder[0] = showBox(title, text(body, 14, FG, false), row);
     }
 
     /** 网络导入：粘贴带后缀直链（一行一个可批量），二选一——下载导入存本地，或在线引用不下载。不支持短链。 */
@@ -1785,7 +2060,7 @@ public class TyAppActivity extends Activity {
         final AlertDialog[] holder = new AlertDialog[1];
         String[][] modes = {
                 {"下载导入", "下载导入说明", "把源文件下载到 TV/TyLocalPy 存本地，之后离线也能用；源作者更新了不会自动跟上，需要重新导入。只支持带 .py/.js/.html 后缀的直链，一行一个可批量下载，导入前可勾选。json 接口地址不走下载导入。"},
-                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。支持带 .py/.js/.html 后缀的直链（一行一个可批量）和 json 接口地址抽源，导入前可勾选。json 抽源含 csp_cfty 网页站（ext 网址抽成 html 源）；在线 js 只认 cat，drpy js（带 dependence 外挂库或 api/ext 含 drpy）跳过。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。"},
+                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。支持带 .py/.js/.html 后缀的直链（一行一个可批量）和 json 接口地址抽源，导入前可勾选。json 抽源含 csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站（JAR，只记地址不下载，点开现读 md5，「已导入本地源」行「刷新」可批量更新）；在线 js 只认 cat，drpy js（带 dependence 外挂库或 api/ext 含 drpy）跳过。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。"},
         };
         for (int i = 0; i < modes.length; i++) {
             boolean online = i == 1;
@@ -1816,10 +2091,10 @@ public class TyAppActivity extends Activity {
         cancelRow.setOrientation(LinearLayout.HORIZONTAL);
         Button cancel = new Button(this);
         cancel.setText("取消");
-        cancel.setTextColor(Color.WHITE);
+        cancel.setTextColor(FG);
         cancel.setTextSize(15);
         cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CARD, 12));
+        cancel.setBackground(rounded(CHIP_BG, 12));
         cancel.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
@@ -1905,7 +2180,7 @@ public class TyAppActivity extends Activity {
                     }
                 }
             }
-            String note = skipped[0] > 0 ? "跳过 csp_ jar 源/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
+            String note = skipped[0] > 0 ? "跳过 drpy js/无 jar 地址的 csp_ 站等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html、csp_ jar 站已抽 JAR，在线 js 只认 cat）" : null;
             int total = pendings.size() + skipped[0] + failed.size();
             runOnUiThread(() -> {
                 if (pendings.isEmpty()) {
@@ -2123,12 +2398,12 @@ public class TyAppActivity extends Activity {
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(rounded(0xFF2E2E3A, 20));
+        box.setBackground(rounded(DIALOG_BG, 20));
         box.setPadding(dp(20), dp(20), dp(20), dp(16));
-        TextView title = text("", 18, Color.WHITE, true);
+        TextView title = text("", 18, FG, true);
         box.addView(title);
         if (!TextUtils.isEmpty(note)) {
-            TextView noteText = text(note, 13, 0xFFAAAAAA, false);
+            TextView noteText = text(note, 13, FG2, false);
             noteText.setPadding(0, dp(6), 0, 0);
             box.addView(noteText);
         }
@@ -2138,6 +2413,16 @@ public class TyAppActivity extends Activity {
         LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         toggleLp.topMargin = dp(10);
         box.addView(toggleRow, toggleLp);
+
+        // 混合接口类型筛选：清单里有哪种类型出哪种标签，点标签只看该类，勾选状态不变。
+        final List<Integer> shown = new ArrayList<>();
+        for (int i = 0; i < pendings.size(); i++) shown.add(i);
+        final String[] checklistFilter = {"all"};
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipLp.topMargin = dp(10);
+        box.addView(chipRow, chipLp);
 
         ListView listView = new ListView(this);
         listView.setDivider(null);
@@ -2154,10 +2439,10 @@ public class TyAppActivity extends Activity {
         };
 
         BaseAdapter adapter = new BaseAdapter() {
-            @Override public int getCount() { return pendings.size(); }
-            @Override public Object getItem(int position) { return pendings.get(position); }
-            @Override public long getItemId(int position) { return position; }
-            @Override public boolean isEnabled(int position) { return pendings.get(position).selectable; }
+            @Override public int getCount() { return shown.size(); }
+            @Override public Object getItem(int position) { return pendings.get(shown.get(position)); }
+            @Override public long getItemId(int position) { return shown.get(position); }
+            @Override public boolean isEnabled(int position) { return pendings.get(shown.get(position)).selectable; }
             @Override public View getView(int position, View convertView, ViewGroup parent) {
                 LinearLayout row;
                 CheckBox check;
@@ -2181,29 +2466,29 @@ public class TyAppActivity extends Activity {
                     check.setClickable(false);
                     check.setFocusable(false);
                     row.addView(check);
-                    nameText = text("", 15, Color.WHITE, false);
+                    nameText = text("", 15, FG, false);
                     nameText.setSingleLine(true);
                     nameText.setEllipsize(TextUtils.TruncateAt.END);
                     LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
                     nameLp.leftMargin = dp(8);
                     row.addView(nameText, nameLp);
-                    existsText = text("已存在", 12, 0xFF999999, false);
+                    existsText = text("已存在", 12, FG3, false);
                     existsText.setPadding(dp(6), 0, dp(6), 0);
                     row.addView(existsText);
-                    tagText = text("", 11, 0xFFBBBBBB, false);
+                    tagText = text("", 11, FG2, false);
                     tagText.setGravity(Gravity.CENTER);
                     tagText.setPadding(dp(8), dp(3), dp(8), dp(3));
-                    tagText.setBackground(rounded(CARD, 8));
+                    tagText.setBackground(rounded(CHIP_BG, 8));
                     row.addView(tagText);
                     row.setTag(new Object[]{check, nameText, tagText, existsText});
                 }
-                Pending item = pendings.get(position);
-                check.setChecked(checked[position]);
+                Pending item = pendings.get(shown.get(position));
+                check.setChecked(checked[shown.get(position)]);
                 check.setEnabled(item.selectable);
                 String label = item.name + (item.noSpider ? "（警告：没发现 class Spider）" : "")
                         + (TextUtils.isEmpty(item.note) ? "" : "（" + item.note + "）");
                 nameText.setText(label);
-                nameText.setTextColor(item.selectable && !item.exists ? Color.WHITE : 0xFF999999);
+                nameText.setTextColor(item.selectable && !item.exists ? FG : FG3);
                 existsText.setVisibility(item.exists ? View.VISIBLE : View.GONE);
                 tagText.setText(typeLabel(item.type));
                 return row;
@@ -2211,13 +2496,46 @@ public class TyAppActivity extends Activity {
         };
         listView.setAdapter(adapter);
         listView.setOnItemClickListener((parent, view, position, id) -> {
-            if (!pendings.get(position).selectable) return;
-            checked[position] = !checked[position];
+            int index = shown.get(position);
+            if (!pendings.get(index).selectable) return;
+            checked[index] = !checked[index];
             adapter.notifyDataSetChanged();
             updateTitle.run();
         });
 
-        TextView selectAll = text("全选", 14, 0xFFDDDDDD, false);
+        String[] chipOrder = {"py", "js", "html", "caiji", "jar"};
+        List<String> chipTypes = new ArrayList<>();
+        chipTypes.add("all");
+        for (String t : chipOrder) {
+            for (Pending pending : pendings) if (t.equals(pending.type)) { chipTypes.add(t); break; }
+        }
+        if (chipTypes.size() <= 2) {
+            chipRow.setVisibility(View.GONE);
+        } else {
+            for (int i = 0; i < chipTypes.size(); i++) {
+                String type = chipTypes.get(i);
+                TextView chip = text("all".equals(type) ? "全部" : "caiji".equals(type) ? "采集" : "jar".equals(type) ? "JAR" : type, 12, FG, false);
+                chip.setGravity(Gravity.CENTER);
+                chip.setPadding(dp(12), 0, dp(12), 0);
+                paintTab(chip, type.equals(checklistFilter[0]));
+                chip.setOnClickListener(v -> {
+                    checklistFilter[0] = type;
+                    shown.clear();
+                    for (int j = 0; j < pendings.size(); j++) {
+                        if ("all".equals(type) || type.equals(pendings.get(j).type)) shown.add(j);
+                    }
+                    for (int j = 0; j < chipRow.getChildCount(); j++) {
+                        paintTab((TextView) chipRow.getChildAt(j), chipTypes.get(j).equals(type));
+                    }
+                    adapter.notifyDataSetChanged();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
+                if (i > 0) lp.leftMargin = dp(8);
+                chipRow.addView(chip, lp);
+            }
+        }
+
+        TextView selectAll = text("全选", 14, FG, false);
         selectAll.setPadding(dp(4), dp(6), dp(16), dp(6));
         selectAll.setOnClickListener(v -> {
             for (int i = 0; i < pendings.size(); i++) checked[i] = pendings.get(i).selectable;
@@ -2225,7 +2543,7 @@ public class TyAppActivity extends Activity {
             updateTitle.run();
         });
         toggleRow.addView(selectAll);
-        TextView selectNone = text("全不选", 14, 0xFFDDDDDD, false);
+        TextView selectNone = text("全不选", 14, FG, false);
         selectNone.setPadding(dp(4), dp(6), dp(16), dp(6));
         selectNone.setOnClickListener(v -> {
             for (int i = 0; i < checked.length; i++) checked[i] = false;
@@ -2242,10 +2560,10 @@ public class TyAppActivity extends Activity {
         buttonLp.topMargin = dp(14);
         Button cancel = new Button(this);
         cancel.setText("取消");
-        cancel.setTextColor(Color.WHITE);
+        cancel.setTextColor(FG);
         cancel.setTextSize(15);
         cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CARD, 12));
+        cancel.setBackground(rounded(CHIP_BG, 12));
         cancel.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
@@ -2301,7 +2619,7 @@ public class TyAppActivity extends Activity {
                     return;
                 }
                 showRoundedDialog("该源已存在",
-                        text("「" + dupName[0] + "」已存在，是否覆盖？覆盖后旧源被新源替换。", 15, 0xFFDDDDDD, false),
+                        text("「" + dupName[0] + "」已存在，是否覆盖？覆盖后旧源被新源替换。", 15, FG, false),
                         "覆盖", () -> {
                             pending.overwriteKey = dupKey[0];
                             confirmSingleDialog(pending);
@@ -2317,7 +2635,7 @@ public class TyAppActivity extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
         // 类型按直链/文件后缀自动识别，不再手动选（短链已不支持，选错打不开）。
-        box.addView(value((pending.url != null || "caiji".equals(pending.type) ? "在线引用 " : "本地") + typeLabel(pending.type)));
+        box.addView(value((pending.url != null || "caiji".equals(pending.type) || "jar".equals(pending.type) ? "在线引用 " : "本地") + typeLabel(pending.type)));
         box.addView(label("名称"));
         EditText nameInput = input("源名称");
         nameInput.setSingleLine(true);
@@ -2328,7 +2646,7 @@ public class TyAppActivity extends Activity {
         keyInput.setSingleLine(true);
         keyInput.setText(TextUtils.isEmpty(pending.key) ? "local_" + sanitize(pending.name) : pending.key);
         box.addView(keyInput);
-        box.addView(label("caiji".equals(pending.type) ? "采集接口" : pending.url != null ? "直链" : "脚本文件"));
+        box.addView(label("caiji".equals(pending.type) ? "采集接口" : "jar".equals(pending.type) ? "jar 站 api" : pending.url != null ? "直链" : "脚本文件"));
         box.addView(value(TextUtils.isEmpty(pending.api) ? pending.source : pending.api));
         if (pending.url == null && pending.noSpider) {
             TextView warn = text("警告：没发现 class Spider，可能不是影视源", 13, RED, false);
@@ -2357,13 +2675,13 @@ public class TyAppActivity extends Activity {
     }
 
     private TextView label(String s) {
-        TextView t = text(s, 13, 0xFFAAAAAA, false);
+        TextView t = text(s, 13, FG2, false);
         t.setPadding(0, dp(14), 0, dp(6));
         return t;
     }
 
     private TextView value(String s) {
-        return text(s, 15, Color.WHITE, false);
+        return text(s, 15, FG, false);
     }
 
     private boolean writeCode(File file, String code) {
@@ -2409,13 +2727,16 @@ public class TyAppActivity extends Activity {
                         String base = explicitKey != null ? explicitKey
                                 : !TextUtils.isEmpty(p.key) ? p.key : "local_" + sanitize(p.name);
                         String key = uniqueKey(base, used);
-                        if (p.url != null || "caiji".equals(p.type)) {
-                            // 在线引用/采集站：不下载、不写源文件，清单记直链或原采集配置。
+                        if (p.url != null || "caiji".equals(p.type) || "jar".equals(p.type)) {
+                            // 在线引用/采集站/jar 站：不下载、不写源文件，清单记直链或原配置。
                             LocalItem item = new LocalItem(key, p.name, "", p.type);
                             item.url = p.url == null ? "" : p.url;
                             item.api = p.api == null ? "" : p.api;
                             item.ext = p.ext == null ? "" : p.ext;
                             item.playUrl = p.playUrl == null ? "" : p.playUrl;
+                            item.jar = p.jar == null ? "" : p.jar;
+                            item.jsonUrl = p.jsonUrl == null ? "" : p.jsonUrl;
+                            item.siteKey = p.siteKey == null ? "" : p.siteKey;
                             used.add(key);
                             added.add(item);
                             count++;
@@ -2487,10 +2808,10 @@ public class TyAppActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         Button cancel = new Button(this);
         cancel.setText("取消");
-        cancel.setTextColor(Color.WHITE);
+        cancel.setTextColor(FG);
         cancel.setTextSize(15);
         cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CARD, 12));
+        cancel.setBackground(rounded(CHIP_BG, 12));
         cancel.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
@@ -2510,9 +2831,9 @@ public class TyAppActivity extends Activity {
     private AlertDialog showBox(String title, View content, View buttonRow) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(rounded(0xFF2E2E3A, 20));
+        box.setBackground(rounded(DIALOG_BG, 20));
         box.setPadding(dp(20), dp(20), dp(20), dp(16));
-        box.addView(text(title, 18, Color.WHITE, true));
+        box.addView(text(title, 18, FG, true));
         ScrollView contentScroll = new ScrollView(this);
         contentScroll.addView(content);
         int maxContent = (int) (getResources().getDisplayMetrics().heightPixels * 0.52f);

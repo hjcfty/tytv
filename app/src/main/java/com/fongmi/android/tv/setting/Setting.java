@@ -268,7 +268,7 @@ public class Setting {
         if (wall == WALL_SUNSET_PRISM) return 0xFFB65B88;
         if (wall == WALL_MINT_GLACIER) return 0xFF55BCA8;
         if (wall == WALL_LIQUID_CHROME) return 0xFF53657F;
-        if (wall == WALL_NEON_BERRY) return 0xFF7B42CF;
+        if (wall == WALL_NEON_BERRY) return 0xFF26283C;
         if (wall == WALL_CHAMPAGNE_MIST) return 0xFFB47692;
         if (wall == WALL_GLASS_GRADIENT) return 0xFF5E91B3;
         if (wall == WALL_DEEP_SPACE_GLASS) return 0xFF2E2B74;
@@ -276,21 +276,21 @@ public class Setting {
         if (wall == WALL_NEON_CYBER) return 0xFF4B2BD8;
         if (wall == WALL_WARM_MOON_GLASS) return 0xFF9E7568;
         if (wall == WALL_CRYSTAL_SKY) return 0xFF7890C5;
-        if (wall == WALL_DREAM_PURPLE) return 0xFF7560CA;
+        if (wall == WALL_DREAM_PURPLE) return 0xFF5E7159;
         if (wall == WALL_SKY_MINT) return 0xFF6DA6B1;
         if (wall == WALL_FOREST_MIST) return 0xFF4E8750;
         if (wall == WALL_DAYLIGHT_MINIMAL) return 0xFF7B8D9C;
         if (wall == WALL_DEEP_SEA) return 0xFF2F7290;
-        if (wall == WALL_VIOLET_SMOKE) return 0xFF7C4BE2;
-        if (wall == WALL_ROSE_VEIL) return 0xFFB27FAE;
+        if (wall == WALL_VIOLET_SMOKE) return 0xFF0F3A3C;
+        if (wall == WALL_ROSE_VEIL) return 0xFF5F9B8D;
         if (wall == WALL_EMERALD_AURORA) return 0xFF27B07D;
         if (wall == WALL_BLUE_SILK) return 0xFF5E9BB3;
         if (wall == WALL_PEACH_DAWN) return 0xFFC27863;
         if (wall == WALL_GRAPHITE_SMOKE) return 0xFF4B5360;
-        if (wall == WALL_PASTEL_PRISM) return 0xFF8A84C8;
+        if (wall == WALL_PASTEL_PRISM) return 0xFF48937E;
         if (wall == WALL_MIDNIGHT_MOON) return 0xFF4935B4;
         if (wall == WALL_CYAN_CRYSTAL) return 0xFF168BA6;
-        if (wall == WALL_LAVENDER_CRYSTAL) return 0xFF8875D0;
+        if (wall == WALL_LAVENDER_CRYSTAL) return 0xFF6E5D5A;
         return 0xFF2B8ECB;
     }
 
@@ -300,7 +300,7 @@ public class Setting {
         if (wall == WALL_SUNSET_PRISM) return "珊瑚暮色";
         if (wall == WALL_MINT_GLACIER) return "薄荷星云";
         if (wall == WALL_LIQUID_CHROME) return "银色潮汐";
-        if (wall == WALL_NEON_BERRY) return "莓果极光";
+        if (wall == WALL_NEON_BERRY) return "午夜紫蓝";
         if (wall == WALL_CHAMPAGNE_MIST) return "香槟晨雾";
         if (wall == WALL_GLASS_GRADIENT) return "玻璃渐变风";
         if (wall == WALL_DEEP_SPACE_GLASS) return "深空玻璃风";
@@ -308,22 +308,22 @@ public class Setting {
         if (wall == WALL_NEON_CYBER) return "暗夜霓虹";
         if (wall == WALL_WARM_MOON_GLASS) return "暖月玻璃风";
         if (wall == WALL_CRYSTAL_SKY) return "冰晶幻彩风";
-        if (wall == WALL_DREAM_PURPLE) return "梦幻紫霞";
+        if (wall == WALL_DREAM_PURPLE) return "橄榄青雾";
         if (wall == WALL_SKY_MINT) return "雾青薄荷";
         if (wall == WALL_FOREST_MIST) return "森林雾绿";
         if (wall == WALL_DAYLIGHT_MINIMAL) return "雾蓝极简";
         if (wall == WALL_DEEP_SEA) return "深海月影";
-        if (wall == WALL_VIOLET_SMOKE) return "紫雾星旋";
-        if (wall == WALL_ROSE_VEIL) return "玫瑰薄雾";
+        if (wall == WALL_VIOLET_SMOKE) return "深海青冥";
+        if (wall == WALL_ROSE_VEIL) return "青碧流光";
         if (wall == WALL_EMERALD_AURORA) return "翡翠极光";
         if (wall == WALL_BLUE_SILK) return "蓝绸流影";
         if (wall == WALL_PEACH_DAWN) return "暖桃晨光";
         if (wall == WALL_GRAPHITE_SMOKE) return "石墨烟岚";
-        if (wall == WALL_PASTEL_PRISM) return "彩虹幻璃";
+        if (wall == WALL_PASTEL_PRISM) return "翡翠薄荷";
         if (wall == WALL_MIDNIGHT_MOON) return "午夜月影";
         if (wall == WALL_CYAN_CRYSTAL) return "水晶青蓝";
-        if (wall == WALL_LAVENDER_CRYSTAL) return "薰衣水晶";
-        return "梦幻紫霞";
+        if (wall == WALL_LAVENDER_CRYSTAL) return "暖棕暮霭";
+        return "橄榄青雾";
     }
 
     public static String getWallDesc(String desc) {

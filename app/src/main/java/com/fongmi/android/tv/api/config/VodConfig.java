@@ -628,6 +628,23 @@ public class VodConfig extends BaseConfig {
                 String api = obj.optString("api");
                 if (TextUtils.isEmpty(file) && TextUtils.isEmpty(onlineUrl) && TextUtils.isEmpty(api)) return null;
                 String type = obj.optString("type");
+                if ("jar".equals(type)) {
+                    // jar 站照快照重建：type 3 + csp_ api + ext/playUrl + jar 地址;md5。
+                    // md5 现读更新在应用页点开/刷新时做，重开先用快照。
+                    Site jarSite = new Site();
+                    jarSite.setKey(key);
+                    jarSite.setName(TextUtils.isEmpty(obj.optString("name")) ? key : obj.optString("name"));
+                    jarSite.setType(3);
+                    jarSite.setApi(api);
+                    if (!TextUtils.isEmpty(obj.optString("ext"))) jarSite.setExt(obj.optString("ext"));
+                    if (!TextUtils.isEmpty(obj.optString("playUrl"))) jarSite.setPlayUrl(obj.optString("playUrl"));
+                    if (!TextUtils.isEmpty(obj.optString("jar"))) jarSite.setJar(obj.optString("jar"));
+                    jarSite.setStyle(Style.rect());
+                    jarSite.setSearchable(1);
+                    jarSite.setQuickSearch(1);
+                    jarSite.setChangeable(1);
+                    return jarSite;
+                }
                 if ("caiji".equals(type)) {
                     // 采集站照原配置重建：type 1 + api/ext/playUrl。
                     Site caiji = new Site();

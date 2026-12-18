@@ -1,0 +1,46 @@
+package com.fongmi.android.tv.api.loader;
+
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.pm.ApplicationInfo;
+
+/**
+ * 递给 jar Spider 的 Context 包装：部分 jar 作者按包名白名单检测壳子
+ * （如潇洒 jar 写死 com.fongmi.android.tv / com.silent.android.webhtv / OK 壳子），
+ * 本壳是三开 webhtv 的 fork，报祖籍包名 com.silent.android.webhtv 过白名单。
+ * 只包装递给 jar 的这一份，壳子内部包名、数据目录、安装更新都不受影响。
+ */
+public class SpiderContext extends ContextWrapper {
+
+    private static final String REPORT_PACKAGE = "com.silent.android.webhtv";
+
+    private SpiderContext(Context base) {
+        super(base);
+    }
+
+    public static Context wrap(Context base) {
+        return base instanceof SpiderContext ? base : new SpiderContext(base);
+    }
+
+    @Override
+    public String getPackageName() {
+        return REPORT_PACKAGE;
+    }
+
+    @Override
+    public String getOpPackageName() {
+        return REPORT_PACKAGE;
+    }
+
+    @Override
+    public Context getApplicationContext() {
+        return this;
+    }
+
+    @Override
+    public ApplicationInfo getApplicationInfo() {
+        ApplicationInfo info = new ApplicationInfo(super.getApplicationInfo());
+        info.packageName = REPORT_PACKAGE;
+        return info;
+    }
+}
