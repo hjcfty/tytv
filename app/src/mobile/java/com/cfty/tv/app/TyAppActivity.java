@@ -2,6 +2,10 @@ package com.cfty.tv.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -35,6 +39,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -70,9 +75,8 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Random;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -176,6 +180,15 @@ public class TyAppActivity extends Activity {
 
     private LinearLayout listBox;
     private TextView countText;
+    private LinearLayout downloadBar;
+    private TextView downloadText;
+    private ProgressBar downloadProgress;
+    /** 单线程下载状态（静态，主题切换重建 UI 后进度条还能接上显示）。 */
+    private static final AtomicBoolean downloadRunning = new AtomicBoolean(false);
+    private static final AtomicBoolean downloadCancel = new AtomicBoolean(false);
+    private static volatile String downloadStatus = "";
+    private static volatile int downloadDone;
+    private static volatile int downloadTotal;
     private EditText searchInput;
     private List<LocalItem> items = new ArrayList<>();
     private String filterType = "all";
@@ -220,6 +233,12 @@ public class TyAppActivity extends Activity {
         String jar = "";
         String jsonUrl = "";
         String siteKey = "";
+        /** 下载导入：文件/jar 已存本地，点开用本地份不现读；url/jar 仍记上游地址供对比更新。 */
+        boolean downloaded;
+        /** 下载版上游已变（刷新比对 md5/字段发现），列表标「有更新」，重新下载覆盖后清除。 */
+        boolean hasUpdate;
+        /** 下载版 jar 的本地文件名（localDir/jars/ 下，带 md5 版本后缀防类加载缓存旧版）。 */
+        String jarFile = "";
 
         LocalItem(String key, String name, String file) {
             this(key, name, file, typeOfFile(file));
@@ -307,35 +326,103 @@ public class TyAppActivity extends Activity {
         return new File(localDir(), "registry.json");
     }
 
-    private static List<LocalItem> loadLocal() {
+    /** 清单损坏自动恢复后给 UI 的提示（读一次清一次）。 */
+    private static String pendingRecoveryNote;
+
+    private static File registryBackup(int index) {
+        return new File(localDir(), "registry.json.bak" + index);
+    }
+
+    /** 解析清单文本，坏了抛异常（与空清单区分，空清单是合法的 []）。 */
+    private static List<LocalItem> parseRegistry(String text) throws Exception {
         List<LocalItem> out = new ArrayList<>();
-        try {
-            String text = Path.read(registryFile());
-            if (TextUtils.isEmpty(text)) return out;
-            JSONArray array = new JSONArray(text);
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject obj = array.optJSONObject(i);
-                if (obj == null) continue;
-                String key = obj.optString("key");
-                String name = obj.optString("name");
-                String file = obj.optString("file");
-                String url = obj.optString("url");
-                String api = obj.optString("api");
-                if (TextUtils.isEmpty(key) || (TextUtils.isEmpty(file) && TextUtils.isEmpty(url) && TextUtils.isEmpty(api))) continue;
-                LocalItem item = new LocalItem(key, TextUtils.isEmpty(name) ? key : name, file, obj.optString("type"));
-                item.url = url;
-                item.api = api;
-                item.ext = obj.optString("ext");
-                item.playUrl = obj.optString("playUrl");
-                item.hash = obj.optString("hash");
-                item.jar = obj.optString("jar");
-                item.jsonUrl = obj.optString("jsonUrl");
-                item.siteKey = obj.optString("siteKey");
-                out.add(item);
-            }
-        } catch (Exception ignored) {
+        JSONArray array = new JSONArray(text);
+        for (int i = 0; i < array.length(); i++) {
+            JSONObject obj = array.optJSONObject(i);
+            if (obj == null) continue;
+            String key = obj.optString("key");
+            String name = obj.optString("name");
+            String file = obj.optString("file");
+            String url = obj.optString("url");
+            String api = obj.optString("api");
+            if (TextUtils.isEmpty(key) || (TextUtils.isEmpty(file) && TextUtils.isEmpty(url) && TextUtils.isEmpty(api))) continue;
+            LocalItem item = new LocalItem(key, TextUtils.isEmpty(name) ? key : name, file, obj.optString("type"));
+            item.url = url;
+            item.api = api;
+            item.ext = obj.optString("ext");
+            item.playUrl = obj.optString("playUrl");
+            item.hash = obj.optString("hash");
+            item.jar = obj.optString("jar");
+            item.jsonUrl = obj.optString("jsonUrl");
+            item.siteKey = obj.optString("siteKey");
+            item.downloaded = obj.optInt("downloaded") == 1;
+            item.hasUpdate = obj.optInt("hasUpdate") == 1;
+            item.jarFile = obj.optString("jarFile");
+            out.add(item);
         }
         return out;
+    }
+
+    private static List<LocalItem> loadLocal() {
+        File file = registryFile();
+        if (!file.isFile()) return new ArrayList<>();
+        try {
+            String text = Path.read(file);
+            if (TextUtils.isEmpty(text)) throw new Exception("empty registry");
+            return parseRegistry(text);
+        } catch (Exception corrupt) {
+            // 清单损坏：按 bak1→bak2→bak3 找最近能读的自动恢复，不用用户选文件。
+            for (int i = 1; i <= 3; i++) {
+                try {
+                    File bak = registryBackup(i);
+                    if (!bak.isFile()) continue;
+                    String text = Path.read(bak);
+                    if (TextUtils.isEmpty(text)) continue;
+                    List<LocalItem> recovered = parseRegistry(text);
+                    writeRegistryText(text);
+                    pendingRecoveryNote = "源清单已损坏，已自动从备份恢复（" + recovered.size() + " 个源）";
+                    return recovered;
+                } catch (Exception ignored) {
+                }
+            }
+            pendingRecoveryNote = "源清单已损坏且无可用备份，列表已清空";
+            return new ArrayList<>();
+        }
+    }
+
+    /** 原子写清单：先写临时文件再改名，写一半断电/被杀也不坏原清单。 */
+    private static void writeRegistryText(String text) throws Exception {
+        File target = registryFile();
+        File tmp = new File(localDir(), "registry.json.tmp");
+        Path.write(tmp, text.getBytes(StandardCharsets.UTF_8));
+        if (!tmp.renameTo(target)) {
+            Path.write(target, text.getBytes(StandardCharsets.UTF_8));
+            tmp.delete();
+        }
+    }
+
+    /** 每次改清单前轮换备份：当前→bak1、bak1→bak2、bak2→bak3，最老删掉，留最近三步。 */
+    private static void rotateRegistryBackup() {
+        try {
+            File current = registryFile();
+            if (!current.isFile() || current.length() == 0) return;
+            // 当前清单本身已损坏时不轮换，免把好备份冲掉。
+            parseRegistry(Path.read(current));
+            registryBackup(3).delete();
+            registryBackup(2).renameTo(registryBackup(3));
+            registryBackup(1).renameTo(registryBackup(2));
+            copyFile(current, registryBackup(1));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void copyFile(File from, File to) throws Exception {
+        try (InputStream in = new FileInputStream(from);
+             OutputStream out = new FileOutputStream(to)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
     }
 
     private static void saveLocal(List<LocalItem> list) throws Exception {
@@ -354,9 +441,13 @@ public class TyAppActivity extends Activity {
             if (!TextUtils.isEmpty(item.jar)) obj.put("jar", item.jar);
             if (!TextUtils.isEmpty(item.jsonUrl)) obj.put("jsonUrl", item.jsonUrl);
             if (!TextUtils.isEmpty(item.siteKey)) obj.put("siteKey", item.siteKey);
+            if (item.downloaded) obj.put("downloaded", 1);
+            if (item.hasUpdate) obj.put("hasUpdate", 1);
+            if (!TextUtils.isEmpty(item.jarFile)) obj.put("jarFile", item.jarFile);
             array.put(obj);
         }
-        Path.write(registryFile(), array.toString().getBytes(StandardCharsets.UTF_8));
+        rotateRegistryBackup();
+        writeRegistryText(array.toString());
     }
 
     private static String sanitize(String name) {
@@ -507,10 +598,123 @@ public class TyAppActivity extends Activity {
         handleIncoming(intent);
     }
 
+    private void maybeShowRestoreHint() {
+        SharedPreferences prefs = getSharedPreferences("ty_local", MODE_PRIVATE);
+        if (prefs.getBoolean("restore_hint_shown", false)) return;
+        prefs.edit().putBoolean("restore_hint_shown", true).apply();
+        toast("源清单会自动备份，点「已导入源」旁倒三角或长按标题可恢复");
+    }
+
+    /** 恢复备份菜单：退回上一步 / 更早一份 / 说明。无单独备份按钮，备份全自动。 */
+    private void showRestoreMenu() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        String[] labels = {"恢复备份（退回上一步）", "恢复到更早一份", "清单自动备份说明"};
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (int i = 0; i < labels.length; i++) {
+            int index = i;
+            TextView row = text(labels[i], 16, FG, false);
+            row.setPadding(dp(6), dp(14), dp(6), dp(14));
+            row.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                if (index == 0) confirmRestoreBackup(1);
+                else if (index == 1) showEarlierBackups();
+                else showInfoDialog("清单自动备份说明",
+                        "源清单 registry.json 每次改动（导入/删除/改名/刷新更新）都会自动备份，保留最近三份轮换（registry.json.bak1/bak2/bak3），不用手动备份。\n\n"
+                                + "清单损坏时壳子自动从最近一份好备份恢复并提示。误导入/误删想退回，点「已导入源」旁倒三角或长按标题选恢复；恢复前当前清单也会先备份，退错了还能再退回来。\n\n"
+                                + "壳子设置里的全量备份也包含本地源清单和源文件，换机迁移用那个。");
+            });
+            box.addView(row);
+        }
+        LinearLayout cancelRow = new LinearLayout(this);
+        cancelRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button cancel = new Button(this);
+        cancel.setText("取消");
+        cancel.setTextColor(FG);
+        cancel.setTextSize(15);
+        cancel.setAllCaps(false);
+        cancel.setBackground(rounded(CHIP_BG, 12));
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        cancelRow.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        holder[0] = showBox("恢复备份", box, cancelRow);
+    }
+
+    private void showEarlierBackups() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final AlertDialog[] holder = new AlertDialog[1];
+        boolean any = false;
+        for (int i = 2; i <= 3; i++) {
+            File bak = registryBackup(i);
+            if (!bak.isFile()) continue;
+            any = true;
+            int index = i;
+            String when = new java.text.SimpleDateFormat("MM-dd HH:mm", Locale.ROOT)
+                    .format(new java.util.Date(bak.lastModified()));
+            TextView row = text("备份 " + i + "（" + when + "）", 16, FG, false);
+            row.setPadding(dp(6), dp(14), dp(6), dp(14));
+            row.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                confirmRestoreBackup(index);
+            });
+            box.addView(row);
+        }
+        if (!any) {
+            toast("还没有更早的备份");
+            return;
+        }
+        LinearLayout cancelRow = new LinearLayout(this);
+        cancelRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button cancel = new Button(this);
+        cancel.setText("取消");
+        cancel.setTextColor(FG);
+        cancel.setTextSize(15);
+        cancel.setAllCaps(false);
+        cancel.setBackground(rounded(CHIP_BG, 12));
+        cancel.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        cancelRow.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        holder[0] = showBox("恢复到更早一份", box, cancelRow);
+    }
+
+    private void confirmRestoreBackup(int index) {
+        File bak = registryBackup(index);
+        if (!bak.isFile()) {
+            toast("还没有备份，清单改动后会自动备份");
+            return;
+        }
+        showRoundedDialog("恢复备份",
+                text("把源清单退回到备份 " + index + "？当前清单会先自动备份，退错了还能恢复回来。源文件不动，只退清单。", 15, FG, false),
+                "恢复", () -> {
+                    new Thread(() -> {
+                        String msg;
+                        synchronized (LOCK) {
+                            try {
+                                List<LocalItem> recovered = parseRegistry(Path.read(bak));
+                                saveLocal(recovered);
+                                msg = "已恢复到备份 " + index + "（" + recovered.size() + " 个源）";
+                            } catch (Exception e) {
+                                msg = "恢复失败：" + e.getMessage();
+                            }
+                        }
+                        String done = msg;
+                        runOnUiThread(() -> {
+                            toast(done);
+                            refreshList();
+                        });
+                    }).start();
+                    return true;
+                });
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
         refreshList();
+        maybeShowRestoreHint();
     }
 
     /** 状态栏/导航栏与页面同色，图标明暗随主题：红白深色图标、黑色白图标。 */
@@ -681,6 +885,37 @@ public class TyAppActivity extends Activity {
         localPage.setOrientation(LinearLayout.VERTICAL);
         root.addView(localPage);
 
+        // 下载进度条（应用页顶部）：后台单线程下载时显示第几个/共几个/源名，可取消。
+        downloadBar = new LinearLayout(this);
+        downloadBar.setOrientation(LinearLayout.VERTICAL);
+        downloadBar.setBackground(cardBg(14));
+        downloadBar.setPadding(dp(16), dp(12), dp(16), dp(12));
+        downloadBar.setVisibility(downloadRunning.get() ? View.VISIBLE : View.GONE);
+        LinearLayout downloadRow = new LinearLayout(this);
+        downloadRow.setOrientation(LinearLayout.HORIZONTAL);
+        downloadRow.setGravity(Gravity.CENTER_VERTICAL);
+        downloadText = text(downloadStatus, 14, FG, false);
+        downloadText.setSingleLine(true);
+        downloadText.setEllipsize(TextUtils.TruncateAt.END);
+        downloadRow.addView(downloadText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView downloadCancelBtn = text("取消下载", 14, RED, true);
+        downloadCancelBtn.setPadding(dp(12), dp(6), dp(2), dp(6));
+        downloadCancelBtn.setOnClickListener(v -> {
+            downloadCancel.set(true);
+            toast("正在取消，已下载的会保留");
+        });
+        downloadRow.addView(downloadCancelBtn);
+        downloadBar.addView(downloadRow);
+        downloadProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        downloadProgress.setMax(Math.max(1, downloadTotal));
+        downloadProgress.setProgress(downloadDone);
+        LinearLayout.LayoutParams progressLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
+        progressLp.topMargin = dp(8);
+        downloadBar.addView(downloadProgress, progressLp);
+        LinearLayout.LayoutParams downloadBarLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        downloadBarLp.bottomMargin = dp(14);
+        localPage.addView(downloadBar, downloadBarLp);
+
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBg(14));
@@ -695,8 +930,11 @@ public class TyAppActivity extends Activity {
                         + "目录导入：选整个文件夹，递归批量导入。\n"
                         + "粘贴导入：把源代码直接粘贴进来。\n"
                         + "网络导入：粘贴带 .py/.js/.html 后缀的直链（一行一个可批量），可下载存本地，也可在线引用不下载。不支持短链。\n"
-                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址），重复的标「已存在」默认不勾；「已导入本地源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
-                        + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站（JAR 标签，只记地址不下载 jar，点开自动现读最新 md5）勾选导入，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。"));
+                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址、jar 按接口+原站key+api），重复的标「已存在」默认不勾，勾上重新导入就是全字段对比更新（源名/key 不动）；「已导入源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
+                        + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站勾选导入，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。\n"
+                        + "在线引用与下载导入：勾选后二选一。在线引用只记地址，点开/刷新时全字段现读上游最新值（api/ext/playUrl/jar/md5），自动跟更新。下载导入把 py/js/html/jar 文件单线程逐个下到本地（采集记配置），断网能用，但不自动跟更新，上游变了列表标「有更新」，重新下载覆盖。\n"
+                        + "限流：下载间隔 2-3 秒随机、装正常拉取，碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰就停下报数，不硬撞封接口。下载在后台跑有进度条，可取消，已下的正常进列表。\n"
+                        + "自动备份：源清单每次改动自动备份三份轮换，清单损坏自动恢复；点「已导入源」旁倒三角或长按标题，可手动退回上一步/更早一份。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
         card.addView(cardTitle, cardTitleLp);
@@ -727,10 +965,24 @@ public class TyAppActivity extends Activity {
         LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         headLp.topMargin = dp(22);
         headLp.bottomMargin = dp(10);
-        countText = text("已导入本地源", 16, FG, true);
+        countText = text("已导入源", 16, FG, true);
         countText.setSingleLine(true);
         countText.setEllipsize(TextUtils.TruncateAt.END);
-        headRow.addView(countText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        countText.setOnLongClickListener(v -> {
+            showRestoreMenu();
+            return true;
+        });
+        headRow.addView(countText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 小倒三角：展开恢复备份菜单（点它或长按标题），低频功能不占按钮行。
+        TextView triangle = text("▾", 14, FG2, true);
+        triangle.setGravity(Gravity.CENTER);
+        triangle.setBackground(rounded(CHIP_BG, 12));
+        triangle.setOnClickListener(v -> showRestoreMenu());
+        LinearLayout.LayoutParams triangleLp = new LinearLayout.LayoutParams(dp(32), dp(32));
+        triangleLp.leftMargin = dp(6);
+        triangleLp.rightMargin = dp(6);
+        headRow.addView(triangle, triangleLp);
+        headRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         // 刷新放查重复左边：批量更新 JAR 源的 jar/md5 快照（回接口 json 现读）。
         TextView refresh = text("刷新", 12, FG, false);
         refresh.setGravity(Gravity.CENTER);
@@ -741,7 +993,7 @@ public class TyAppActivity extends Activity {
         LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
         refreshLp.rightMargin = dp(4);
         headRow.addView(refresh, refreshLp);
-        // 查重复放「已导入本地源」行、清空左边：灰底白字小按钮与筛选标签同款，
+        // 查重复放「已导入源」行、清空左边：灰底白字小按钮与筛选标签同款，
         // 标签全出时不被挤出右边截断；红色只留清空这个危险操作。
         TextView dedup = text("查重复", 12, FG, false);
         dedup.setGravity(Gravity.CENTER);
@@ -953,6 +1205,11 @@ public class TyAppActivity extends Activity {
         synchronized (LOCK) {
             items = loadLocal();
         }
+        if (!TextUtils.isEmpty(pendingRecoveryNote)) {
+            String note = pendingRecoveryNote;
+            pendingRecoveryNote = null;
+            toast(note);
+        }
         renderList();
     }
 
@@ -1158,8 +1415,8 @@ public class TyAppActivity extends Activity {
         List<LocalItem> shown = shownItems();
         boolean filtered = shown.size() != items.size();
         countText.setText(filtered
-                ? "已导入本地源（" + shown.size() + " / " + items.size() + "）"
-                : "已导入本地源（" + items.size() + "）");
+                ? "已导入源（" + shown.size() + " / " + items.size() + "）"
+                : "已导入源（" + items.size() + "）");
         if (selectBar != null) {
             selectBar.setVisibility(selectMode ? View.VISIBLE : View.GONE);
             selectCount.setText("已选 " + selected.size());
@@ -1186,7 +1443,8 @@ public class TyAppActivity extends Activity {
             }
             // 列表不显示 key（修改弹窗里仍可看可改），行变矮一屏显示更多源。
             String label = item.name + " (" + typeLabel(item.type) + ")"
-                    + (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) ? "" : " · 在线引用");
+                    + (item.downloaded ? " · 已下载" + (item.hasUpdate ? " · 有更新" : "")
+                    : TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) ? "" : " · 在线引用");
             row.addView(text(label, 14, FG, false),
                     new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             if (!selectMode) {
@@ -1275,12 +1533,12 @@ public class TyAppActivity extends Activity {
      * 故点源前先确保配置加载完（已加载则直达），再 setHome。
      */
     private void useLocal(LocalItem item) {
-        if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jsonUrl)) {
-            // 点开 jar 源先回接口 json 现读最新 jar/md5（上游更新换 md5），
-            // 拉不到/找不到站就用导入时快照顶，不挡使用。
-            toast("正在更新 jar 信息…");
+        if (!item.downloaded && !TextUtils.isEmpty(item.jsonUrl)) {
+            // 在线引用点开先回接口 json 全字段现读最新值（api/ext/playUrl/jar/md5），
+            // 拉不到/找不到站就用导入时快照顶，不挡使用。下载版用本地份，不现读。
+            toast("正在更新源信息…");
             new Thread(() -> {
-                refreshJarItem(item);
+                refreshItem(item);
                 runOnUiThread(() -> useLocalInternal(item));
             }).start();
             return;
@@ -1288,73 +1546,109 @@ public class TyAppActivity extends Activity {
         useLocalInternal(item);
     }
 
-    /** 回来源 json 按原站 key 现读 jar/ext/playUrl/api 并存回清单快照。成功返回 true。 */
-    private boolean refreshJarItem(LocalItem item) {
-        try {
-            String[] fetched = fetchUrl(item.jsonUrl, 8000, 12000);
-            JSONObject root = new JSONObject(fetched[2]);
-            JSONArray sites = root.optJSONArray("sites");
-            if (sites == null) return false;
-            String topSpider = root.optString("spider").trim();
-            for (int i = 0; i < sites.length(); i++) {
-                JSONObject obj = sites.optJSONObject(i);
-                if (obj == null) continue;
-                boolean match = !TextUtils.isEmpty(item.siteKey)
-                        ? item.siteKey.equals(obj.optString("key").trim())
-                        : item.api.equals(obj.optString("api").trim());
-                if (!match) continue;
-                String jarField = obj.optString("jar").trim();
-                if (jarField.isEmpty()) jarField = topSpider;
-                String resolvedJar = resolveJarField(jarField, fetched[0]);
-                if (resolvedJar == null) return false;
-                Object extObj = obj.opt("ext");
-                String ext = extObj instanceof JSONObject || extObj instanceof JSONArray ? extObj.toString()
-                        : extObj == null || JSONObject.NULL.equals(extObj) ? "" : String.valueOf(extObj).trim();
-                if (!ext.isEmpty() && !ext.startsWith("{") && !ext.startsWith("[")) {
-                    String resolvedExt = resolveApiUrl(ext, fetched[0]);
-                    if (resolvedExt != null) ext = resolvedExt;
-                }
-                synchronized (LOCK) {
-                    List<LocalItem> local = loadLocal();
-                    for (LocalItem target : local) {
-                        if (target.key.equals(item.key)) {
-                            target.jar = resolvedJar;
-                            target.api = obj.optString("api").trim();
-                            target.ext = ext;
-                            target.playUrl = obj.optString("playUrl");
-                            target.jsonUrl = fetched[0];
-                            break;
-                        }
-                    }
-                    saveLocal(local);
-                }
-                item.jar = resolvedJar;
-                item.api = obj.optString("api").trim();
-                item.ext = ext;
-                item.playUrl = obj.optString("playUrl");
-                item.jsonUrl = fetched[0];
-                return true;
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
+    /** 全字段对比结果：0 拉取失败/找不到站，1 无变化，2 字段已更新，3 下载版发现上游更新。 */
+    private static final int REFRESH_FAIL = 0;
+    private static final int REFRESH_SAME = 1;
+    private static final int REFRESH_UPDATED = 2;
+    private static final int REFRESH_HAS_UPDATE = 3;
+
+    private static String nz(String v) {
+        return v == null ? "" : v.trim();
     }
 
-    /** 刷新按钮：批量把所有 jar 源回各自接口 json 现读最新 md5 更新快照，报数。 */
+    /** 待导入项与已有源全字段是否一致（api/ext/playUrl/jar/url 逐字段比）。 */
+    private static boolean fieldsEqual(LocalItem item, Pending pending) {
+        return nz(item.api).equals(nz(pending.api))
+                && nz(item.ext).equals(nz(pending.ext))
+                && nz(item.playUrl).equals(nz(pending.playUrl))
+                && nz(item.jar).equals(nz(pending.jar))
+                && nz(item.url).equals(nz(pending.url));
+    }
+
+    /** 把上游最新字段写进已有源（源名/key 不动，用户改过的保留）。 */
+    private static void applyPendingFields(LocalItem item, Pending pending) {
+        item.api = nz(pending.api);
+        item.ext = nz(pending.ext);
+        item.playUrl = nz(pending.playUrl);
+        if (!TextUtils.isEmpty(pending.jar)) item.jar = pending.jar.trim();
+        if (!TextUtils.isEmpty(pending.url)) item.url = pending.url.trim();
+        if (!TextUtils.isEmpty(pending.jsonUrl)) item.jsonUrl = pending.jsonUrl.trim();
+        if (!TextUtils.isEmpty(pending.siteKey)) item.siteKey = pending.siteKey.trim();
+    }
+
+    /**
+     * 回来源 json 按原站 key 全字段现读（api/ext/playUrl/jar/md5/url 逐字段对比）：
+     * 在线引用直接更新清单快照；下载版只更新字段快照并标「有更新」，本地文件不动，
+     * 等用户重新下载覆盖。拉不到/找不到站返回 REFRESH_FAIL，用旧快照顶。
+     */
+    private int refreshItem(LocalItem item) {
+        if (TextUtils.isEmpty(item.jsonUrl)) return REFRESH_FAIL;
+        try {
+            String[] fetched = fetchUrl(item.jsonUrl, 8000, 12000);
+            List<Pending> pendings = new ArrayList<>();
+            parseJsonSources(fetched[2], fetched[0], pendings, new int[]{0});
+            Pending match = null;
+            for (Pending pending : pendings) {
+                boolean keyMatch = !TextUtils.isEmpty(item.siteKey)
+                        && item.siteKey.equals(nz(pending.siteKey));
+                boolean apiMatch = !TextUtils.isEmpty(item.api)
+                        && item.api.equals(nz(pending.api));
+                if ((keyMatch || apiMatch) && item.type.equals(pending.type)) {
+                    match = pending;
+                    break;
+                }
+            }
+            if (match == null) return REFRESH_FAIL;
+            boolean changed = !fieldsEqual(item, match);
+            synchronized (LOCK) {
+                List<LocalItem> local = loadLocal();
+                for (LocalItem target : local) {
+                    if (!target.key.equals(item.key)) continue;
+                    applyPendingFields(target, match);
+                    if (target.downloaded) {
+                        if (changed) target.hasUpdate = true;
+                    } else {
+                        target.hasUpdate = false;
+                    }
+                    applyPendingFields(item, match);
+                    item.hasUpdate = target.hasUpdate;
+                    break;
+                }
+                if (changed) saveLocal(local);
+            }
+            if (!changed) return REFRESH_SAME;
+            return item.downloaded ? REFRESH_HAS_UPDATE : REFRESH_UPDATED;
+        } catch (Exception ignored) {
+            return REFRESH_FAIL;
+        }
+    }
+
+    /** 刷新按钮：所有带来源 json 的源全字段现读更新，下载版标有更新，报数。 */
     private void refreshAllJar() {
-        List<LocalItem> jars = new ArrayList<>();
-        for (LocalItem item : items) if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jsonUrl)) jars.add(item);
-        if (jars.isEmpty()) {
-            toast("没有可刷新的 JAR 源");
+        List<LocalItem> targets = new ArrayList<>();
+        for (LocalItem item : items) if (!TextUtils.isEmpty(item.jsonUrl)) targets.add(item);
+        if (targets.isEmpty()) {
+            toast("没有可刷新的源（从 json 接口抽的源才能刷新）");
             return;
         }
-        toast("正在刷新 " + jars.size() + " 个 JAR 源…");
+        toast("正在刷新 " + targets.size() + " 个源…");
         new Thread(() -> {
-            int ok = 0;
-            for (LocalItem item : jars) if (refreshJarItem(item)) ok++;
-            int done = ok;
+            int ok = 0, updated = 0, hasUpdate = 0, fail = 0;
+            for (LocalItem item : targets) {
+                int result = refreshItem(item);
+                if (result == REFRESH_FAIL) fail++;
+                else {
+                    ok++;
+                    if (result == REFRESH_UPDATED) updated++;
+                    if (result == REFRESH_HAS_UPDATE) hasUpdate++;
+                }
+            }
+            String msg = "刷新完成：成功 " + ok + " / " + targets.size()
+                    + (updated > 0 ? "，字段更新 " + updated + " 个" : "")
+                    + (hasUpdate > 0 ? "，下载版有更新 " + hasUpdate + " 个（重新下载覆盖）" : "")
+                    + (fail > 0 ? "，失败 " + fail + " 个用旧快照" : "");
             runOnUiThread(() -> {
-                toast("JAR 源刷新完成：成功 " + done + " / " + jars.size() + (done < jars.size() ? "，失败的用旧快照" : ""));
+                toast(msg);
                 refreshList();
             });
         }).start();
@@ -1362,6 +1656,11 @@ public class TyAppActivity extends Activity {
 
     private void useLocalInternal(LocalItem item) {
         File file = new File(new File(localDir(), item.key), item.file);
+        if (item.downloaded && !"caiji".equals(item.type) && !"jar".equals(item.type) && !file.isFile()) {
+            toast("源文件不存在了：" + item.file + "，请重新下载导入");
+            refreshList();
+            return;
+        }
         if (TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) && !file.isFile()) {
             toast("源文件不存在了：" + item.file);
             refreshList();
@@ -1390,7 +1689,14 @@ public class TyAppActivity extends Activity {
             site.setApi(item.api);
             if (!TextUtils.isEmpty(item.ext)) site.setExt(item.ext);
             if (!TextUtils.isEmpty(item.playUrl)) site.setPlayUrl(item.playUrl);
-            if (!TextUtils.isEmpty(item.jar)) site.setJar(item.jar);
+            File localJar = TextUtils.isEmpty(item.jarFile) ? null
+                    : new File(new File(localDir(), "jars"), item.jarFile);
+            if (item.downloaded && localJar != null && localJar.isFile()) {
+                // 下载版 jar 用本地文件（图片伪装已统一 .jar 后缀，加载器认内容）。
+                site.setJar("file://" + localJar.getAbsolutePath());
+            } else if (!TextUtils.isEmpty(item.jar)) {
+                site.setJar(item.jar);
+            }
             site.setStyle(Style.rect());
             site.setSearchable(1);
             site.setQuickSearch(1);
@@ -1428,7 +1734,7 @@ public class TyAppActivity extends Activity {
         // 在线引用：api/homePage 直接写网络直链，壳子每次用时实时拉取，不下载存本地。
         // 本地源：经 UrlUtil.convert 转本地服务器 http 地址（PyLoader/JsLoader 只下载 http 脚本）。
         String url;
-        if (!TextUtils.isEmpty(item.url)) {
+        if (!item.downloaded && !TextUtils.isEmpty(item.url)) {
             url = item.url;
         } else {
             Server.get().start();
@@ -1461,13 +1767,14 @@ public class TyAppActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
-        box.addView(value((TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) ? "本地" : "在线引用 ") + typeLabel(item.type)));
+        box.addView(value((item.downloaded ? "已下载 " : TextUtils.isEmpty(item.url) && !"caiji".equals(item.type) && !"jar".equals(item.type) ? "本地" : "在线引用 ") + typeLabel(item.type)
+                + (item.hasUpdate ? "（上游有更新，重新下载覆盖）" : "")));
         if (!TextUtils.isEmpty(item.url) || !TextUtils.isEmpty(item.api)) {
             box.addView(label("caiji".equals(item.type) ? "采集接口" : "jar".equals(item.type) ? "jar 站 api" : "直链"));
             box.addView(value(TextUtils.isEmpty(item.api) ? item.url : item.api));
         }
         if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jar)) {
-            box.addView(label("jar 地址;md5（点开自动现读更新）"));
+            box.addView(label(item.downloaded ? "jar 上游地址;md5（本地已下载）" : "jar 地址;md5（点开自动现读更新）"));
             box.addView(value(item.jar));
         }
         box.addView(label("名称"));
@@ -1797,11 +2104,11 @@ public class TyAppActivity extends Activity {
      * json 抽源：混合接口全类型抽——py/js/html（按 api 后缀）、采集站（type 1）、
      * csp_cfty 网页站（ext 就是网页地址，壳子自带 WebHome 不用 jar，抽成 html 源）
      * 与其它 csp_ jar 站（type=jar，只记 api/ext/playUrl 与 jar 地址;md5 快照、
-     * 来源 json 地址、原站 key，点开时回 json 现读最新 md5，不下载 jar）。
+     * 来源 json 地址、原站 key；在线引用点开现读最新 md5，下载导入把 jar 下到本地）。
      * jar 地址认站自带 jar 字段、没有则用顶层 spider。相对路径按 json 地址目录拼；
      * baseUrl 为空（本地 json）时相对路径拼不出，该源进勾选清单但不可选。
      * 在线 js 只认 cat：drpy js 跳过计数（本地 js 不走这里、不筛）。
-     * 抽出的源仅在线引用，不下载。
+     * 抽出的源勾选后可选在线引用或单线程下载导入，全类型记来源 json+原站 key 供全字段对比。
      */
     private void parseJsonSources(String jsonText, String baseUrl, List<Pending> out, int[] skipped) throws Exception {
         JSONObject root = new JSONObject(jsonText);
@@ -1881,10 +2188,11 @@ public class TyAppActivity extends Activity {
                 }
             }
             pending.playUrl = obj.optString("playUrl");
+            // 全类型都记来源 json + 原站 key：在线点开/刷新全字段现读、下载版比对更新都靠它。
+            pending.jsonUrl = baseUrl == null ? "" : baseUrl;
+            pending.siteKey = key;
             if (jarSite) {
                 pending.api = api;
-                pending.jsonUrl = baseUrl == null ? "" : baseUrl;
-                pending.siteKey = key;
                 if (resolvedJar == null) {
                     pending.selectable = false;
                     pending.note = "jar 相对路径无服务器地址，不可选";
@@ -2114,7 +2422,7 @@ public class TyAppActivity extends Activity {
         holder[0] = showBox(title, text(body, 14, FG, false), row);
     }
 
-    /** 网络导入：粘贴带后缀直链（一行一个可批量），二选一——下载导入存本地，或在线引用不下载。不支持短链。 */
+    /** 网络导入：粘贴直链/json 接口地址，解析勾选后选在线引用或下载导入。 */
     private void networkDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -2125,34 +2433,32 @@ public class TyAppActivity extends Activity {
         box.addView(linkInput, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(120)));
 
         final AlertDialog[] holder = new AlertDialog[1];
-        String[][] modes = {
-                {"下载导入", "下载导入说明", "把源文件下载到 TV/TyLocalPy 存本地，之后离线也能用；源作者更新了不会自动跟上，需要重新导入。只支持带 .py/.js/.html 后缀的直链，一行一个可批量下载，导入前可勾选。json 接口地址不走下载导入。"},
-                {"在线引用", "在线引用说明", "不下载，清单里只记直链地址，每次使用时实时拉取，源作者更新自动跟上；断网或直链失效就用不了。支持带 .py/.js/.html 后缀的直链（一行一个可批量）和 json 接口地址抽源，导入前可勾选。json 抽源含 csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站（JAR，只记地址不下载，点开现读 md5，「已导入本地源」行「刷新」可批量更新）；在线 js 只认 cat，drpy js（带 dependence 外挂库或 api/ext 含 drpy）跳过。json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。"},
-        };
-        for (int i = 0; i < modes.length; i++) {
-            boolean online = i == 1;
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rowLp.topMargin = dp(14);
-            Button b = button(modes[i][0], v -> {
-                List<String> links = new ArrayList<>();
-                for (String line : linkInput.getText().toString().split("\\s+")) {
-                    String link = line.trim();
-                    if (!link.isEmpty()) links.add(link);
-                }
-                if (links.isEmpty()) {
-                    toast("先粘贴带后缀的直链或 json 接口地址，一行一个");
-                    return;
-                }
-                if (holder[0] != null) holder[0].dismiss();
-                startNetworkImport(links, online);
-            });
-            row.addView(b, new LinearLayout.LayoutParams(0, dp(48), 1));
-            row.addView(helpMark(modes[i][1], modes[i][2]));
-            box.addView(row, rowLp);
-        }
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(14);
+        Button parse = button("解析并勾选", v -> {
+            List<String> links = new ArrayList<>();
+            for (String line : linkInput.getText().toString().split("\\s+")) {
+                String link = line.trim();
+                if (!link.isEmpty()) links.add(link);
+            }
+            if (links.isEmpty()) {
+                toast("先粘贴带后缀的直链或 json 接口地址，一行一个");
+                return;
+            }
+            if (holder[0] != null) holder[0].dismiss();
+            startNetworkImport(links);
+        });
+        row.addView(parse, new LinearLayout.LayoutParams(0, dp(48), 1));
+        row.addView(helpMark("网络导入说明",
+                "粘贴带 .py/.js/.html 后缀的直链或 json 接口地址（一行一个可批量，不支持短链），解析出源后勾选，底部选「在线引用」或「下载导入」。\n\n"
+                        + "在线引用：只记地址，点开/刷新全字段现读上游最新值，自动跟更新；断网或上游失效就用不了。\n"
+                        + "下载导入：单线程逐个把 py/js/html/jar 下到本地（采集记配置），间隔 2-3 秒随机防限流，后台进度可取消；断网能用，但不自动跟更新，上游变了标「有更新」，重新下载覆盖。\n"
+                        + "限流：碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰停下报数，不硬撞封接口。\n"
+                        + "json 抽源含 py/js/html、采集站、csp_cfty 网页站与 csp_ jar 站，混合接口一个清单带类型筛选；在线 js 只认 cat，drpy js 跳过。"));
+        box.addView(row, rowLp);
 
         LinearLayout cancelRow = new LinearLayout(this);
         cancelRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -2170,13 +2476,10 @@ public class TyAppActivity extends Activity {
     }
 
     /**
-     * 网络导入：带 .py/.js/.html 后缀的直链（一行一个可批量）+ json 接口地址抽源。
-     * 批量先出勾选清单（默认全选），没勾的不下载、不拉取；下载导入并发 5 个、
-     * 失效短超时跳过，全部下完清单只写一次。在线引用不访问直链、直接写配置跟随上游。
-     * json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。
-     * 批量完成报总数/成功/失败/跳过，失败链接可查看。单个直链走确认窗可改名称/key。
+     * 网络导入：直链 + json 接口抽源统一解析成勾选清单，勾选后底部选在线引用/下载导入。
+     * json 只拉 json 本身抽源；源文件下载在勾选确认后单线程逐个下，没勾的不拉取。
      */
-    private void startNetworkImport(List<String> links, boolean online) {
+    private void startNetworkImport(List<String> links) {
         List<String> sourceLinks = new ArrayList<>();
         List<String> jsonLinks = new ArrayList<>();
         List<String> failed = new ArrayList<>();
@@ -2187,48 +2490,8 @@ public class TyAppActivity extends Activity {
             else if (http && isSourceFile(fileName)) sourceLinks.add(link);
             else failed.add(link + "（不是带 .py/.js/.html 后缀的直链或 json 接口地址，不支持短链）");
         }
-        if (!jsonLinks.isEmpty() && !online) {
-            toast("json 抽源仅在线引用，点开源时才拉取，不批量下载，避免触发服务器限流封接口。请点「在线引用」");
-            return;
-        }
         if (sourceLinks.isEmpty() && jsonLinks.isEmpty()) {
             toast("没有可用的链接：只支持带 .py/.js/.html 后缀的直链或 json 接口地址，不支持短链");
-            return;
-        }
-        if (!online && sourceLinks.size() == 1 && failed.isEmpty()) {
-            String link = sourceLinks.get(0);
-            toast("正在下载…");
-            new Thread(() -> {
-                try {
-                    Pending pending = downloadPending(link, 15000, 20000);
-                    List<Pending> list = new ArrayList<>();
-                    list.add(pending);
-                    runOnUiThread(() -> confirmImport(list));
-                } catch (Exception e) {
-                    runOnUiThread(() -> toast("下载失败：" + e.getMessage()));
-                }
-            }).start();
-            return;
-        }
-        if (!online) {
-            // 下载导入批量：先勾选，确认后只下载勾中的。
-            List<Pending> pendings = new ArrayList<>();
-            for (String link : sourceLinks) {
-                String fileName = fileNameOfUrl(link);
-                String name = stripExt(fileName);
-                if (name.isEmpty() || isHashName(name) || "本地源".equals(name)) name = "在线源";
-                Pending pending = new Pending(name, "", link, typeOfFile(fileName));
-                pending.downloadLink = link;
-                pendings.add(pending);
-            }
-            showChecklist(pendings, null, selected -> downloadSelected(selected, selected.size() + failed.size(), failed));
-            return;
-        }
-        // 在线引用：直链直接成待导入项；json 只拉 json 本身抽源，不批量拉源文件。
-        if (jsonLinks.isEmpty() && sourceLinks.size() == 1 && failed.isEmpty()) {
-            List<Pending> list = new ArrayList<>();
-            list.add(onlinePending(sourceLinks.get(0)));
-            confirmImport(list);
             return;
         }
         toast(jsonLinks.isEmpty() ? "正在整理…" : "正在拉取 json 抽源…");
@@ -2254,7 +2517,9 @@ public class TyAppActivity extends Activity {
                     toast("没抽到可导入的源" + (note == null ? "" : "，" + note));
                     return;
                 }
-                showChecklist(pendings, note, selected -> doImport(selected, null, total - (pendings.size() - selected.size()), failed, note));
+                showChecklist(pendings, note, true,
+                        (selected, download) -> importSelected(selected, download,
+                                total - (pendings.size() - selected.size()), failed, note));
             });
         }).start();
     }
@@ -2265,51 +2530,405 @@ public class TyAppActivity extends Activity {
         if (name.isEmpty() || isHashName(name) || "本地源".equals(name)) name = "在线源";
         Pending pending = new Pending(name, "", link, typeOfFile(fileName));
         pending.url = link;
+        pending.downloadLink = link;
         return pending;
     }
 
-    /** 勾选确认后只下载勾中的源（并发 5、失效短超时跳过），下完清单只写一次。 */
-    private void downloadSelected(List<Pending> selected, int total, List<String> failed) {
-        toast("正在批量下载 " + selected.size() + " 个源…");
+    /**
+     * 勾选确认后导入（网络直链/json 抽源共用）：
+     * 在线引用只记地址全字段写清单；下载导入单线程逐个下文件存本地。
+     * 与已有源同指纹的原地全字段对比更新（源名/key 保留），不新增重复行。
+     */
+    private void importSelected(List<Pending> selected, boolean download, int total,
+                                List<String> failed, String note) {
+        if (download) {
+            startDownloadImport(selected, total, failed, note);
+            return;
+        }
         new Thread(() -> {
-            ExecutorService pool = Executors.newFixedThreadPool(5);
-            List<Future<Pending>> futures = new ArrayList<>();
-            for (Pending item : selected) {
-                futures.add(pool.submit(() -> {
-                    try {
-                        return downloadPending(item.downloadLink, 8000, 10000);
-                    } catch (Exception e) {
-                        synchronized (failed) {
-                            failed.add(item.downloadLink + "（" + e.getMessage() + "）");
-                        }
-                        return null;
-                    }
-                }));
-            }
-            List<Pending> pendings = new ArrayList<>();
-            for (Future<Pending> future : futures) {
+            int added = 0, updated = 0;
+            synchronized (LOCK) {
                 try {
-                    Pending pending = future.get();
-                    if (pending != null) pendings.add(pending);
-                } catch (Exception ignored) {
+                    List<LocalItem> local = loadLocal();
+                    Map<String, LocalItem> byFingerprint = new LinkedHashMap<>();
+                    for (LocalItem item : local) {
+                        String fp = itemFingerprint(item);
+                        if (!fp.isEmpty() && !byFingerprint.containsKey(fp)) byFingerprint.put(fp, item);
+                    }
+                    Set<String> used = usedKeys(local);
+                    List<LocalItem> fresh = new ArrayList<>();
+                    for (Pending pending : selected) {
+                        String fp = pendingFingerprint(pending);
+                        LocalItem existing = fp.isEmpty() ? null : byFingerprint.get(fp);
+                        if (existing != null) {
+                            applyPendingFields(existing, pending);
+                            existing.downloaded = false;
+                            existing.hasUpdate = false;
+                            updated++;
+                            continue;
+                        }
+                        String base = !TextUtils.isEmpty(pending.key) ? pending.key
+                                : "local_" + sanitize(pending.name);
+                        String key = uniqueKey(base, used);
+                        used.add(key);
+                        LocalItem item = new LocalItem(key, pending.name, "", pending.type);
+                        applyPendingFields(item, pending);
+                        item.downloaded = false;
+                        fresh.add(item);
+                        if (!fp.isEmpty()) byFingerprint.put(fp, item);
+                        added++;
+                    }
+                    local.addAll(0, fresh);
+                    saveLocal(local);
+                } catch (Exception e) {
+                    runOnUiThread(() -> toast("导入失败：" + e.getMessage()));
+                    return;
                 }
             }
-            pool.shutdown();
-            runOnUiThread(() -> doImport(pendings, null, total, failed, null));
+            int doneAdded = added, doneUpdated = updated;
+            runOnUiThread(() -> {
+                String msg = "共 " + total + " 个源，在线引用新增 " + doneAdded + " 个"
+                        + (doneUpdated > 0 ? "，更新已有 " + doneUpdated + " 个" : "")
+                        + (failed.isEmpty() ? "" : "，失败 " + failed.size() + " 个")
+                        + (TextUtils.isEmpty(note) ? "" : "，" + note);
+                toast(msg);
+                refreshList();
+                if (!failed.isEmpty() || !TextUtils.isEmpty(note)) {
+                    StringBuilder body = new StringBuilder(msg);
+                    if (!failed.isEmpty()) {
+                        body.append("\n\n失败的链接：\n");
+                        for (String f : failed) body.append("· ").append(f).append("\n");
+                    }
+                    showInfoDialog("导入结果", body.toString());
+                }
+            });
         }).start();
     }
 
-    private Pending downloadPending(String link, int connectTimeout, int readTimeout) throws Exception {
-        String[] fetched = fetchUrl(link, connectTimeout, readTimeout);
-        String fileName = fetched[1];
-        if (TextUtils.isEmpty(fileName) || !isSourceFile(fileName)) fileName = fileNameOfUrl(link);
-        String code = fetched[2];
-        if (TextUtils.isEmpty(code.trim())) throw new Exception("下载到的内容是空的");
-        String type = typeOfFile(fileName);
-        String name = resolveName(stripExt(fileName), code, type);
-        Pending pending = new Pending(name, code, fileName, type);
-        pending.noSpider = "py".equals(type) && !code.contains("class Spider");
-        return pending;
+    private static String jarAddress(String jarField) {
+        if (TextUtils.isEmpty(jarField)) return "";
+        return jarField.split(";", -1)[0].trim();
+    }
+
+    private static String jarMd5(String jarField) {
+        if (TextUtils.isEmpty(jarField)) return "";
+        String[] parts = jarField.split(";", -1);
+        for (int i = 0; i + 1 < parts.length; i++) {
+            if ("md5".equalsIgnoreCase(parts[i].trim())) return parts[i + 1].trim().toLowerCase(Locale.ROOT);
+        }
+        return "";
+    }
+
+    private static String md5Hex(byte[] data) {
+        try {
+            byte[] digest = MessageDigest.getInstance("MD5").digest(data);
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) sb.append(String.format(Locale.ROOT, "%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 可取消的等待：取消标志置位立刻醒。 */
+    private static boolean sleepCancellable(long millis) {
+        long end = System.currentTimeMillis() + millis;
+        while (System.currentTimeMillis() < end) {
+            if (downloadCancel.get()) return false;
+            try {
+                Thread.sleep(Math.min(200, Math.max(1, end - System.currentTimeMillis())));
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+        return !downloadCancel.get();
+    }
+
+    private void updateDownloadUi() {
+        runOnUiThread(() -> {
+            if (downloadBar == null || isDestroyed()) return;
+            downloadBar.setVisibility(downloadRunning.get() ? View.VISIBLE : View.GONE);
+            if (downloadText != null) downloadText.setText(downloadStatus);
+            if (downloadProgress != null) {
+                downloadProgress.setMax(Math.max(1, downloadTotal));
+                downloadProgress.setProgress(downloadDone);
+            }
+        });
+    }
+
+    private void notifyDownload(String title, String text, boolean ongoing) {
+        try {
+            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (manager == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                manager.createNotificationChannel(new NotificationChannel(
+                        "ty_download", "源下载导入", NotificationManager.IMPORTANCE_LOW));
+            }
+            Intent intent = new Intent(this, TyAppActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent pending = PendingIntent.getActivity(this, 4203, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, "ty_download")
+                    : new Notification.Builder(this);
+            builder.setSmallIcon(android.R.drawable.stat_sys_download)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setContentIntent(pending)
+                    .setOngoing(ongoing)
+                    .setAutoCancel(!ongoing);
+            if (ongoing) builder.setProgress(Math.max(1, downloadTotal), downloadDone, false);
+            manager.notify(4203, builder.build());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 单线程下载导入：逐个下 py/js/html/jar（采集记配置），间隔 2-3 秒随机装正常拉取；
+     * 429/403 判定限流先暂停 20 秒、续下间隔改 5 秒，再碰停下报数。
+     * 后台进度（应用页顶部+通知栏）可取消：已下完的逐个原子写入清单，
+     * 半截文件丢弃。jar 共用只下一次、统一 .jar 后缀、验 md5 不对不覆盖。
+     */
+    private void startDownloadImport(List<Pending> selected, int total,
+                                     List<String> failed, String note) {
+        if (!downloadRunning.compareAndSet(false, true)) {
+            toast("已有下载在进行，等它下完或先取消");
+            return;
+        }
+        downloadCancel.set(false);
+        downloadDone = 0;
+        downloadTotal = selected.size();
+        downloadStatus = "准备下载 " + selected.size() + " 个源…";
+        updateDownloadUi();
+        notifyDownload("下载导入源", downloadStatus, true);
+        new Thread(() -> {
+            int added = 0, updated = 0, unchanged = 0, skipped = 0;
+            boolean rateLimitedStop = false;
+            boolean cancelled = false;
+            long intervalBase = 2000;
+            boolean rateLimitSeen = false;
+            Map<String, String> downloadedJars = new LinkedHashMap<>();
+            Random random = new Random();
+            boolean firstFetch = true;
+            for (int index = 0; index < selected.size(); index++) {
+                Pending pending = selected.get(index);
+                if (downloadCancel.get()) {
+                    cancelled = true;
+                    skipped += selected.size() - index;
+                    break;
+                }
+                downloadDone = index;
+                downloadStatus = "下载中 " + (index + 1) + "/" + selected.size() + "：" + pending.name;
+                updateDownloadUi();
+                notifyDownload("下载导入源", downloadStatus, true);
+                boolean needsFetch = !"caiji".equals(pending.type)
+                        && !("jar".equals(pending.type) && downloadedJars.containsKey(jarAddress(pending.jar) + "|" + jarMd5(pending.jar)));
+                // 已有源且字段没变、本地文件还在：不用重新下，算无变化。
+                LocalItem existingSnapshot;
+                synchronized (LOCK) {
+                    existingSnapshot = findByFingerprint(loadLocal(), pendingFingerprint(pending));
+                }
+                if (existingSnapshot != null && existingSnapshot.downloaded
+                        && fieldsEqual(existingSnapshot, pending)
+                        && localFileExists(existingSnapshot)) {
+                    unchanged++;
+                    downloadDone = index + 1;
+                    continue;
+                }
+                if (needsFetch && !firstFetch) {
+                    long wait = intervalBase + random.nextInt(1000);
+                    if (!sleepCancellable(wait)) {
+                        cancelled = true;
+                        skipped += selected.size() - index;
+                        break;
+                    }
+                }
+                boolean done = false;
+                boolean retriedAfterLimit = false;
+                while (!done) {
+                    try {
+                        int result = downloadOne(pending, downloadedJars);
+                        if (result == 1) added++;
+                        else if (result == 2) updated++;
+                        else unchanged++;
+                        done = true;
+                        if (needsFetch) firstFetch = false;
+                    } catch (CancelledException e) {
+                        cancelled = true;
+                        skipped += selected.size() - index;
+                        done = true;
+                    } catch (RateLimitException e) {
+                        if (rateLimitSeen || retriedAfterLimit) {
+                            rateLimitedStop = true;
+                            skipped += selected.size() - index;
+                            synchronized (failed) {
+                                failed.add(pending.name + "（" + e.getMessage() + "，已停下，稍后再下）");
+                            }
+                            done = true;
+                        } else {
+                            rateLimitSeen = true;
+                            retriedAfterLimit = true;
+                            intervalBase = 5000;
+                            downloadStatus = "接口限流，暂停等待后放慢续下…";
+                            updateDownloadUi();
+                            notifyDownload("下载导入源", downloadStatus, true);
+                            if (!sleepCancellable(20000)) {
+                                cancelled = true;
+                                skipped += selected.size() - index;
+                                done = true;
+                            }
+                        }
+                    } catch (Exception e) {
+                        synchronized (failed) {
+                            failed.add(pending.name + "（" + e.getMessage() + "）");
+                        }
+                        done = true;
+                        if (needsFetch) firstFetch = false;
+                    }
+                }
+                downloadDone = index + 1;
+                updateDownloadUi();
+                if (cancelled || rateLimitedStop) break;
+            }
+            downloadRunning.set(false);
+            downloadStatus = "";
+            String msg = "共 " + total + " 个源，下载新增 " + added + " 个"
+                    + (updated > 0 ? "，更新已有 " + updated + " 个" : "")
+                    + (unchanged > 0 ? "，无变化 " + unchanged + " 个" : "")
+                    + (failed.isEmpty() ? "" : "，失败 " + failed.size() + " 个")
+                    + (skipped > 0 ? "，未下载 " + skipped + " 个" : "")
+                    + (cancelled ? "（已取消，已下的已进列表）" : "")
+                    + (rateLimitedStop ? "（接口限流已停下，稍后再下）" : "")
+                    + (TextUtils.isEmpty(note) ? "" : "，" + note);
+            boolean limited = rateLimitedStop;
+            updateDownloadUi();
+            notifyDownload("下载导入完成", msg, false);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                toast(msg);
+                refreshList();
+                if (!failed.isEmpty() || limited) {
+                    StringBuilder body = new StringBuilder(msg);
+                    if (!failed.isEmpty()) {
+                        body.append("\n\n失败的源：\n");
+                        for (String f : failed) body.append("· ").append(f).append("\n");
+                    }
+                    showInfoDialog("下载导入结果", body.toString());
+                }
+            });
+        }).start();
+    }
+
+    private LocalItem findByFingerprint(List<LocalItem> local, String fingerprint) {
+        if (TextUtils.isEmpty(fingerprint)) return null;
+        for (LocalItem item : local) if (fingerprint.equals(itemFingerprint(item))) return item;
+        return null;
+    }
+
+    private boolean localFileExists(LocalItem item) {
+        if ("caiji".equals(item.type)) return true;
+        if ("jar".equals(item.type)) {
+            return !TextUtils.isEmpty(item.jarFile)
+                    && new File(new File(localDir(), "jars"), item.jarFile).isFile();
+        }
+        return !TextUtils.isEmpty(item.file)
+                && new File(new File(localDir(), item.key), item.file).isFile();
+    }
+
+    /** 写文件先写临时名再改名覆盖，半截文件不顶掉好文件。 */
+    private static void writeBytesAtomic(File target, byte[] data) throws Exception {
+        File parent = target.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(parent, target.getName() + ".part");
+        try (OutputStream out = new FileOutputStream(tmp)) {
+            out.write(data);
+        }
+        if (target.exists()) target.setWritable(true);
+        if (!tmp.renameTo(target)) {
+            copyFile(tmp, target);
+            tmp.delete();
+        }
+    }
+
+    /**
+     * 下载单个源并写入清单（每完成一个就原子保存一次，取消/被杀已下的都在列表）。
+     * 返回 1 新增、2 更新已有、0 无变化。
+     */
+    private int downloadOne(Pending pending, Map<String, String> downloadedJars) throws Exception {
+        String fingerprint = pendingFingerprint(pending);
+        LocalItem existing;
+        synchronized (LOCK) {
+            existing = findByFingerprint(loadLocal(), fingerprint);
+        }
+        String key;
+        if (existing != null) {
+            key = existing.key;
+        } else {
+            synchronized (LOCK) {
+                Set<String> used = usedKeys(loadLocal());
+                String base = !TextUtils.isEmpty(pending.key) ? pending.key
+                        : "local_" + sanitize(pending.name);
+                key = uniqueKey(base, used);
+            }
+        }
+        String fileName = existing != null && !TextUtils.isEmpty(existing.file)
+                ? existing.file : sanitize(pending.name) + extOfType(pending.type);
+        String jarFile = existing == null ? "" : existing.jarFile;
+        String hash = existing == null ? "" : existing.hash;
+        if ("caiji".equals(pending.type)) {
+            // 采集站没有文件可下，配置原样记清单。
+        } else if ("jar".equals(pending.type)) {
+            String address = jarAddress(pending.jar);
+            String md5 = jarMd5(pending.jar);
+            if (TextUtils.isEmpty(address)) throw new Exception("jar 地址为空");
+            String jarKey = address + "|" + md5;
+            String shared = downloadedJars.get(jarKey);
+            if (shared != null) {
+                jarFile = shared;
+            } else {
+                Object[] fetched = fetchBytes(address, 10000, 30000, 30 * 1024 * 1024, true);
+                byte[] data = (byte[]) fetched[2];
+                if (data.length < 4 || data[0] != 'P' || data[1] != 'K') {
+                    throw new Exception("下载到的不是 jar 包（内容校验失败）");
+                }
+                String actualMd5 = md5Hex(data);
+                if (!md5.isEmpty() && !md5.equals(actualMd5)) {
+                    throw new Exception("jar md5 校验不对，不覆盖旧版");
+                }
+                // 统一 .jar 后缀（服务器图片伪装认内容）；文件名带 md5 版本，
+                // 上游更新换新文件，类加载不吃旧缓存。共用 jar 只下一次。
+                jarFile = sha256(address.getBytes(StandardCharsets.UTF_8)).substring(0, 16)
+                        + "_" + (md5.isEmpty() ? actualMd5 : md5) + ".jar";
+                writeBytesAtomic(new File(new File(localDir(), "jars"), jarFile), data);
+                downloadedJars.put(jarKey, jarFile);
+            }
+        } else {
+            String link = !TextUtils.isEmpty(pending.url) ? pending.url : pending.downloadLink;
+            if (TextUtils.isEmpty(link)) throw new Exception("下载地址为空");
+            Object[] fetched = fetchBytes(link, 10000, 20000, 5 * 1024 * 1024, true);
+            byte[] data = (byte[]) fetched[2];
+            if (data.length == 0) throw new Exception("下载到的内容是空的");
+            File target = new File(new File(localDir(), key), fileName);
+            writeBytesAtomic(target, data);
+            hash = sha256(data);
+        }
+        synchronized (LOCK) {
+            List<LocalItem> local = loadLocal();
+            LocalItem target = findByFingerprint(local, fingerprint);
+            boolean isNew = target == null;
+            if (isNew) {
+                target = new LocalItem(key, pending.name, "jar".equals(pending.type) || "caiji".equals(pending.type) ? "" : fileName, pending.type);
+                local.add(0, target);
+            }
+            applyPendingFields(target, pending);
+            target.downloaded = true;
+            target.hasUpdate = false;
+            if (!"jar".equals(pending.type) && !"caiji".equals(pending.type)) target.file = fileName;
+            if ("jar".equals(pending.type)) target.jarFile = jarFile;
+            if (!TextUtils.isEmpty(hash)) target.hash = hash;
+            saveLocal(local);
+            return isNew ? 1 : 2;
+        }
     }
 
     private static String fileNameOfUrl(String link) {
@@ -2323,15 +2942,35 @@ public class TyAppActivity extends Activity {
         }
     }
 
-    /** 下载带后缀直链（服务器跳转照跟），返回 {最终地址, Content-Disposition 文件名, 内容}。 */
-    private String[] fetchUrl(String link, int connectTimeout, int readTimeout) throws Exception {
+    /** 接口限流信号（429/403）：下载引擎据此暂停放慢，不硬撞。 */
+    private static class RateLimitException extends Exception {
+        RateLimitException(int code) {
+            super("接口限流（服务器返回 " + code + "）");
+        }
+    }
+
+    private static class CancelledException extends Exception {
+    }
+
+    /** 正常拉取的请求头：跟壳子点开站源一样，不带批量下载特征。 */
+    private static void applyNormalHeaders(HttpURLConnection conn) {
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+        conn.setRequestProperty("Accept", "*/*");
+        conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9");
+    }
+
+    /**
+     * 拉取字节（跳转照跟），返回 {最终地址, Content-Disposition 文件名, 内容字节}。
+     * 429/403 抛 RateLimitException；下载取消标志置位时抛 CancelledException（半截丢弃）。
+     */
+    private Object[] fetchBytes(String link, int connectTimeout, int readTimeout, int maxBytes, boolean cancellable) throws Exception {
         String current = link;
         for (int hop = 0; hop < 6; hop++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(connectTimeout);
             conn.setReadTimeout(readTimeout);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+            applyNormalHeaders(conn);
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String location = conn.getHeaderField("Location");
@@ -2339,6 +2978,10 @@ public class TyAppActivity extends Activity {
                 if (TextUtils.isEmpty(location)) throw new Exception("跳转地址为空");
                 current = new URL(new URL(current), location).toString();
                 continue;
+            }
+            if (code == 429 || code == 403) {
+                conn.disconnect();
+                throw new RateLimitException(code);
             }
             if (code != 200) {
                 conn.disconnect();
@@ -2355,15 +2998,23 @@ public class TyAppActivity extends Activity {
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = in.read(buf)) > 0) {
+                    if (cancellable && downloadCancel.get()) throw new CancelledException();
                     out.write(buf, 0, n);
-                    if (out.size() > 5 * 1024 * 1024) throw new Exception("源文件超过 5MB，不像源文件");
+                    if (out.size() > maxBytes) throw new Exception("文件超过 " + (maxBytes / 1024 / 1024) + "MB，不像源文件");
                 }
-                return new String[]{current, fileName, out.toString(StandardCharsets.UTF_8.name())};
+                return new Object[]{current, fileName, out.toByteArray()};
             } finally {
                 conn.disconnect();
             }
         }
         throw new Exception("跳转次数太多");
+    }
+
+    /** 下载带后缀直链（服务器跳转照跟），返回 {最终地址, Content-Disposition 文件名, 内容}。 */
+    private String[] fetchUrl(String link, int connectTimeout, int readTimeout) throws Exception {
+        Object[] fetched = fetchBytes(link, connectTimeout, readTimeout, 5 * 1024 * 1024, false);
+        return new String[]{(String) fetched[0], (String) fetched[1],
+                new String((byte[]) fetched[2], StandardCharsets.UTF_8)};
     }
 
     private void pasteDialog() {
@@ -2430,7 +3081,8 @@ public class TyAppActivity extends Activity {
     }
 
     private interface ChecklistCallback {
-        void onSelected(List<Pending> selected);
+        /** download=true 下载导入，false 在线引用（文件批量导入忽略此参数）。 */
+        void onSelected(List<Pending> selected, boolean download);
     }
 
     /**
@@ -2438,7 +3090,7 @@ public class TyAppActivity extends Activity {
      * 标题显示已选/总数，每行勾选框+源名+类型标签。ListView 行回收虚拟滚动，
      * 几百个源也只渲染屏幕内行，不卡。不可选的源（本地 json 相对路径）灰显不可勾。
      */
-    private void showChecklist(List<Pending> pendings, String note, ChecklistCallback callback) {
+    private void showChecklist(List<Pending> pendings, String note, boolean modeButtons, ChecklistCallback callback) {
         // 导入前筛选重复：与已有源及本批前面的源比指纹，重复标「已存在」默认不勾。
         // 算哈希读文件放后台，几百个小源文件几秒内，算完再弹勾选清单。
         toast("正在筛选重复源…");
@@ -2450,11 +3102,11 @@ public class TyAppActivity extends Activity {
                 pending.exists = pending.selectable && !fp.isEmpty() && seen.contains(fp);
                 if (!fp.isEmpty()) seen.add(fp);
             }
-            runOnUiThread(() -> showChecklistDialog(pendings, note, callback));
+            runOnUiThread(() -> showChecklistDialog(pendings, note, modeButtons, callback));
         }).start();
     }
 
-    private void showChecklistDialog(List<Pending> pendings, String note, ChecklistCallback callback) {
+    private void showChecklistDialog(List<Pending> pendings, String note, boolean modeButtons, ChecklistCallback callback) {
         boolean[] checked = new boolean[pendings.size()];
         int selectableCount = 0;
         for (int i = 0; i < pendings.size(); i++) {
@@ -2618,22 +3270,58 @@ public class TyAppActivity extends Activity {
         cancel.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(48), 1);
-        half.rightMargin = dp(6);
-        buttonRow.addView(cancel, half);
-        Button positive = button("导入所选", v -> {
-            List<Pending> selected = new ArrayList<>();
-            for (int i = 0; i < pendings.size(); i++) if (checked[i]) selected.add(pendings.get(i));
-            if (selected.isEmpty()) {
-                toast("还没勾选要导入的源");
-                return;
-            }
-            if (holder[0] != null) holder[0].dismiss();
-            callback.onSelected(selected);
-        });
-        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(48), 1);
-        half2.leftMargin = dp(6);
-        buttonRow.addView(positive, half2);
+        buttonRow.addView(cancel, new LinearLayout.LayoutParams(0, dp(48), 1));
+        if (modeButtons) {
+            // 网络/json 抽源三按钮：取消 / 在线引用（描边）/ 下载导入（实心红）。
+            Button online = new Button(this);
+            online.setText("在线引用");
+            online.setTextColor(RED);
+            online.setTextSize(15);
+            online.setAllCaps(false);
+            GradientDrawable onlineBg = rounded(CARD, 12);
+            onlineBg.setStroke(dp(1), RED);
+            online.setBackground(onlineBg);
+            online.setOnClickListener(v -> {
+                List<Pending> selected = new ArrayList<>();
+                for (int i = 0; i < pendings.size(); i++) if (checked[i]) selected.add(pendings.get(i));
+                if (selected.isEmpty()) {
+                    toast("还没勾选要导入的源");
+                    return;
+                }
+                if (holder[0] != null) holder[0].dismiss();
+                callback.onSelected(selected, false);
+            });
+            LinearLayout.LayoutParams onlineLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            onlineLp.leftMargin = dp(8);
+            buttonRow.addView(online, onlineLp);
+            Button download = button("下载导入", v -> {
+                List<Pending> selected = new ArrayList<>();
+                for (int i = 0; i < pendings.size(); i++) if (checked[i]) selected.add(pendings.get(i));
+                if (selected.isEmpty()) {
+                    toast("还没勾选要导入的源");
+                    return;
+                }
+                if (holder[0] != null) holder[0].dismiss();
+                callback.onSelected(selected, true);
+            });
+            LinearLayout.LayoutParams downloadLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            downloadLp.leftMargin = dp(8);
+            buttonRow.addView(download, downloadLp);
+        } else {
+            Button positive = button("导入所选", v -> {
+                List<Pending> selected = new ArrayList<>();
+                for (int i = 0; i < pendings.size(); i++) if (checked[i]) selected.add(pendings.get(i));
+                if (selected.isEmpty()) {
+                    toast("还没勾选要导入的源");
+                    return;
+                }
+                if (holder[0] != null) holder[0].dismiss();
+                callback.onSelected(selected, false);
+            });
+            LinearLayout.LayoutParams positiveLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            positiveLp.leftMargin = dp(8);
+            buttonRow.addView(positive, positiveLp);
+        }
         box.addView(buttonRow, buttonLp);
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
@@ -2722,7 +3410,14 @@ public class TyAppActivity extends Activity {
 
     /** 批量导入前勾选：默认全选，不喜欢的勾掉，只导入勾着的，重名 key 自动加后缀不覆盖。 */
     private void confirmBatch(List<Pending> pendings, String note) {
-        showChecklist(pendings, note, selected -> doImport(selected, null, selected.size(), new ArrayList<>(), note));
+        // 本地 json 抽出的源（带原站 key）也给在线引用/下载导入二选一；文件批量只有导入所选。
+        boolean fromJson = false;
+        for (Pending pending : pendings) if (pending.siteKey != null) fromJson = true;
+        boolean network = fromJson;
+        showChecklist(pendings, note, network, (selected, download) -> {
+            if (network) importSelected(selected, download, selected.size(), new ArrayList<>(), note);
+            else doImport(selected, null, selected.size(), new ArrayList<>(), note);
+        });
     }
 
     private TextView label(String s) {
