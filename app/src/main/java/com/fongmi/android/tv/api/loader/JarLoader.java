@@ -183,6 +183,17 @@ public class JarLoader {
     }
 
     public void parseJar(String key, String jar) {
+        // 配置加载预加载顶层 spider 也走这里：DexClassLoader 构造等异常在此兜住，
+        // 不让坏 jar 把接口加载带崩（getSpider 路径原有 catch 之外再加一层）。
+        try {
+            parseJarInternal(key, jar);
+        } catch (Throwable e) {
+            SpiderDebug.log("jar-loader", "parse jar error key=%s error=%s", key, error(e));
+            e.printStackTrace();
+        }
+    }
+
+    private void parseJarInternal(String key, String jar) {
         if (loaders.containsKey(key)) return;
         if (jar.startsWith("assets")) jar = UrlUtil.convert(jar);
         Object lock = locks.computeIfAbsent(key, k -> new Object());
