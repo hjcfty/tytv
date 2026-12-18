@@ -4,6 +4,7 @@ import android.text.TextUtils;
 
 import androidx.appcompat.app.AlertDialog;
 
+import com.cfty.tv.app.LocalSiteFactory;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.CatSource;
@@ -17,13 +18,11 @@ import com.fongmi.android.tv.bean.GroupRule;
 import com.fongmi.android.tv.bean.HlsAdRule;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Rule;
-import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.TmdbConfig;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.Callback;
-import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.setting.InterfaceFailoverPolicy;
 import com.fongmi.android.tv.setting.InterfaceFailoverState;
@@ -75,6 +74,66 @@ public class VodConfig extends BaseConfig {
     /** py 配置延迟清站：脚本执行成功并校验通过后才清旧站，失败旧配置原样保留。 */
     private volatile boolean clearBeforeParse;
     private volatile AlertDialog failoverDialog;
+    /** 天扬应用抽源的来源顶层环境（按命名空间作用域，当前 home 是该本地源时才生效）。 */
+    private volatile LocalEnv localEnv;
+    /** headers/proxy/hosts 走 OkHttp 全局累加，按来源环境哈希去重只加一次。 */
+    private final Set<String> appliedLocalEnvHashes = Collections.synchronizedSet(new HashSet<>());
+
+    private static final class LocalEnv {
+        String namespace = "";
+        List<Rule> rules;
+        List<HlsAdRule> hlsRules;
+        List<Doh> doh;
+        List<String> flags;
+        List<String> ads;
+        List<Parse> parses;
+        Parse parse;
+    }
+
+    /**
+     * 应用抽源来源接口的顶层环境。rules/doh/parses/ads/flags 只在当前 home 是该命名空间
+     * 本地源时由 getter 返回，切回接口站自动失效，不改当前点播配置本身；
+     * headers/proxy/hosts 是 OkHttp 全局累加（host 作用域），按环境哈希去重只加一次。
+     * 调用方须在后台线程（fetchArray 可能拉远程数组）。
+     */
+    public void setLocalEnvironment(String namespace, JsonObject env) {
+        if (TextUtils.isEmpty(namespace) || env == null || env.size() == 0) {
+            localEnv = null;
+            return;
+        }
+        LocalEnv local = new LocalEnv();
+        local.namespace = namespace;
+        if (env.has("rules")) local.rules = Rule.arrayFrom(fetchArray(env, "rules"));
+        if (env.has("hlsRules")) local.hlsRules = HlsAdRule.arrayFrom(fetchArray(env, "hlsRules"));
+        if (env.has("doh")) local.doh = Doh.arrayFrom(fetchArray(env, "doh"));
+        if (env.has("flags")) local.flags = Json.safeListString(env, "flags");
+        if (env.has("ads")) local.ads = Json.safeListString(env, "ads");
+        if (env.has("parses")) {
+            local.parses = Json.safeListElement(env, "parses").stream().map(Parse::objectFrom).distinct().collect(Collectors.toCollection(ArrayList::new));
+            if (!local.parses.isEmpty()) local.parses.add(0, Parse.god());
+            local.parse = local.parses.isEmpty() ? null : local.parses.get(0);
+        }
+        String hash = namespace + "|" + env.toString().hashCode();
+        if (appliedLocalEnvHashes.add(hash)) {
+            if (env.has("headers")) setHeaders(Header.arrayFrom(fetchArray(env, "headers")));
+            if (env.has("proxy")) setProxy(Proxy.arrayFrom(fetchArray(env, "proxy")));
+            if (env.has("hosts")) setHosts(Json.safeListString(env, "hosts"));
+        }
+        localEnv = local;
+        RuleConfig.get().invalidate();
+        HlsRuleConfig.invalidate();
+        SpiderDebug.log("ty-local", "local env applied namespace=%s rules=%s doh=%s parses=%s ads=%s",
+                namespace, local.rules == null ? -1 : local.rules.size(),
+                local.doh == null ? -1 : local.doh.size(),
+                local.parses == null ? -1 : local.parses.size(),
+                local.ads == null ? -1 : local.ads.size());
+    }
+
+    private LocalEnv activeLocalEnv() {
+        LocalEnv local = localEnv;
+        if (local == null || home == null) return null;
+        return local.namespace.equals(home.getNamespace()) ? local : null;
+    }
 
     public static VodConfig get() {
         return Loader.INSTANCE;
@@ -162,6 +221,7 @@ public class VodConfig extends BaseConfig {
         rules = null;
         hlsRules = null;
         parses = null;
+        localEnv = null;
         WebHomeExtensionRegistry.get().setGlobalSources(null, "");
         BaseLoader.get().clear(reason);
         RuleConfig.get().invalidate();
@@ -644,7 +704,9 @@ public class VodConfig extends BaseConfig {
 
     private void initParse(Config config, JsonObject object) {
         setParses(Json.safeListElement(object, "parses").stream().map(Parse::objectFrom).distinct().collect(Collectors.toCollection(ArrayList::new)));
-        setParse(config, getParses().isEmpty() ? new Parse() : getParses().stream().filter(item -> item.getName().equals(config.getParse())).findFirst().orElse(getParses().get(0)), false);
+        // home 是本地抽源时 getParses 返回来源环境 parses，不能拿它覆盖接口配置的解析选择。
+        List<Parse> own = parses == null ? Collections.emptyList() : parses;
+        setParse(config, own.isEmpty() ? new Parse() : own.stream().filter(item -> item.getName().equals(config.getParse())).findFirst().orElse(own.get(0)), false);
     }
 
     public List<Site> getSites() {
@@ -655,7 +717,7 @@ public class VodConfig extends BaseConfig {
         this.sites = sites;
     }
 
-    /** 按 TV/TyLocalPy/registry.json 重建本地源临时站（与应用页点行构造一致），找不到返回 null。 */
+    /** 按 TV/TyLocalPy/registry.json 重建本地源临时站（与应用页点行同一工厂），找不到返回 null。 */
     private Site localSite(String key) {
         if (TextUtils.isEmpty(key)) return null;
         try {
@@ -670,67 +732,15 @@ public class VodConfig extends BaseConfig {
                 String api = obj.optString("api");
                 if (TextUtils.isEmpty(file) && TextUtils.isEmpty(onlineUrl) && TextUtils.isEmpty(api)) return null;
                 String type = obj.optString("type");
-                if ("jar".equals(type)) {
-                    // jar 站照快照重建：type 3 + csp_ api + ext/playUrl + jar 地址;md5。
-                    // md5 现读更新在应用页点开/刷新时做，重开先用快照。
-                    Site jarSite = new Site();
-                    jarSite.setKey(key);
-                    jarSite.setName(TextUtils.isEmpty(obj.optString("name")) ? key : obj.optString("name"));
-                    jarSite.setType(3);
-                    jarSite.setApi(api);
-                    if (!TextUtils.isEmpty(obj.optString("ext"))) jarSite.setExt(obj.optString("ext"));
-                    if (!TextUtils.isEmpty(obj.optString("playUrl"))) jarSite.setPlayUrl(obj.optString("playUrl"));
-                    if (!TextUtils.isEmpty(obj.optString("jar"))) jarSite.setJar(obj.optString("jar"));
-                    jarSite.setStyle(Style.rect());
-                    jarSite.setSearchable(1);
-                    jarSite.setQuickSearch(1);
-                    jarSite.setChangeable(1);
-                    return jarSite;
+                if (!"jar".equals(type) && !"caiji".equals(type) && TextUtils.isEmpty(onlineUrl)
+                        && !new File(new File(Path.root("TV/TyLocalPy"), key), file).isFile()) return null;
+                // 原站完整配置 + 来源环境 + 下载版 jar 复制缓存预加载，与点开同一条路；
+                // 配置加载本就在后台线程，jar 预加载时机与整接口直连对齐。
+                LocalSiteFactory.Prepared prepared = LocalSiteFactory.prepare(obj);
+                if (!prepared.error.isEmpty()) {
+                    SpiderDebug.log("ty-local", "restore local site jar error key=%s error=%s", key, prepared.error);
                 }
-                if ("caiji".equals(type)) {
-                    // 采集站照原配置重建：type 1 + api/ext/playUrl。
-                    Site caiji = new Site();
-                    caiji.setKey(key);
-                    caiji.setName(TextUtils.isEmpty(obj.optString("name")) ? key : obj.optString("name"));
-                    caiji.setType(1);
-                    caiji.setApi(api);
-                    if (!TextUtils.isEmpty(obj.optString("ext"))) caiji.setExt(obj.optString("ext"));
-                    if (!TextUtils.isEmpty(obj.optString("playUrl"))) caiji.setPlayUrl(obj.optString("playUrl"));
-                    caiji.setStyle(Style.rect());
-                    caiji.setSearchable(1);
-                    caiji.setQuickSearch(1);
-                    caiji.setChangeable(1);
-                    return caiji;
-                }
-                if (TextUtils.isEmpty(onlineUrl) && !new File(new File(Path.root("TV/TyLocalPy"), key), file).isFile()) return null;
-                String lower = file.toLowerCase(Locale.ROOT);
-                if (!"py".equals(type) && !"js".equals(type) && !"html".equals(type)) {
-                    type = lower.endsWith(".js") ? "js" : lower.endsWith(".html") || lower.endsWith(".htm") ? "html" : "py";
-                }
-                Site site = new Site();
-                site.setKey(key);
-                site.setName(TextUtils.isEmpty(obj.optString("name")) ? key : obj.optString("name"));
-                site.setType(3);
-                // 在线引用：api/homePage 直接写直链实时拉取；本地源转本地服务器地址。
-                String url;
-                if (!TextUtils.isEmpty(onlineUrl)) {
-                    url = onlineUrl;
-                } else {
-                    Server.get().start();
-                    url = UrlUtil.convert("file://TV/TyLocalPy/" + key + "/" + file);
-                }
-                if ("html".equals(type)) {
-                    site.setApi("csp_Builtin");
-                    site.setHomePage(url);
-                } else {
-                    site.setApi(url);
-                }
-                if (!TextUtils.isEmpty(obj.optString("ext"))) site.setExt(obj.optString("ext"));
-                site.setStyle(Style.rect());
-                site.setSearchable(1);
-                site.setQuickSearch(1);
-                site.setChangeable(1);
-                return site;
+                return prepared.site;
             }
         } catch (Exception ignored) {
         }
@@ -738,6 +748,8 @@ public class VodConfig extends BaseConfig {
     }
 
     public List<Parse> getParses() {
+        LocalEnv local = activeLocalEnv();
+        if (local != null && local.parses != null) return local.parses;
         return parses == null ? Collections.emptyList() : parses;
     }
 
@@ -748,9 +760,11 @@ public class VodConfig extends BaseConfig {
 
     public List<Doh> getDoh() {
         List<Doh> items = Doh.get(App.get());
-        if (doh == null) return items;
-        items.removeAll(doh);
-        items.addAll(doh);
+        LocalEnv local = activeLocalEnv();
+        List<Doh> source = local != null && local.doh != null ? local.doh : doh;
+        if (source == null) return items;
+        items.removeAll(source);
+        items.addAll(source);
         return items;
     }
 
@@ -759,10 +773,14 @@ public class VodConfig extends BaseConfig {
     }
 
     public List<Rule> getRules() {
+        LocalEnv local = activeLocalEnv();
+        if (local != null && local.rules != null) return local.rules;
         return rules == null ? Collections.emptyList() : rules;
     }
 
     public List<HlsAdRule> getHlsRules() {
+        LocalEnv local = activeLocalEnv();
+        if (local != null && local.hlsRules != null) return local.hlsRules;
         return hlsRules == null ? Collections.emptyList() : hlsRules;
     }
 
@@ -791,6 +809,8 @@ public class VodConfig extends BaseConfig {
     }
 
     public List<String> getFlags() {
+        LocalEnv local = activeLocalEnv();
+        if (local != null && local.flags != null) return local.flags;
         return flags == null ? Collections.emptyList() : flags;
     }
 
@@ -799,6 +819,8 @@ public class VodConfig extends BaseConfig {
     }
 
     public List<String> getAds() {
+        LocalEnv local = activeLocalEnv();
+        if (local != null && local.ads != null) return local.ads;
         return ads == null ? Collections.emptyList() : ads;
     }
 
@@ -808,10 +830,20 @@ public class VodConfig extends BaseConfig {
     }
 
     public Parse getParse() {
+        LocalEnv local = activeLocalEnv();
+        if (local != null && local.parses != null && !local.parses.isEmpty()) {
+            return local.parse == null ? local.parses.get(0) : local.parse;
+        }
         return parse == null ? new Parse() : parse;
     }
 
     public void setParse(Parse parse) {
+        LocalEnv local = activeLocalEnv();
+        if (local != null && local.parses != null && local.parses.contains(parse)) {
+            local.parse = parse;
+            local.parses.forEach(item -> item.setSelected(parse));
+            return;
+        }
         setParse(getConfig(), parse, true);
     }
 
@@ -833,10 +865,11 @@ public class VodConfig extends BaseConfig {
     }
 
     public Site getSite(String key) {
+        // 当前 home 是带命名空间的本地抽源时优先返回它：内部 key 即使与接口站同名，
+        // 分类/详情/搜索/历史也不能串到接口站。站源列表仍不出现本地源。
+        if (home != null && !home.getNamespace().isEmpty() && home.getKey().equals(key)) return home;
         Site exact = getSites().stream().filter(item -> item.getKey().equals(key)).findFirst().orElse(null);
         if (exact != null) return exact;
-        // 本地源临时站不在接口站点表内：分类/详情/搜索按 key 回查时回退到当前 home 临时站，
-        // 否则拿到空 Site（type 0）导致点开空白。站源列表仍不出现本地源。
         if (home != null && home.getKey().equals(key)) return home;
         // History identities intentionally normalize source keys to lowercase. Preserve
         // compatibility with saved routes when a current configuration changes only key case.

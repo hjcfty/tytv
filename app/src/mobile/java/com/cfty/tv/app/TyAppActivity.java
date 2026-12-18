@@ -49,7 +49,6 @@ import android.widget.Toast;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Site;
-import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.utils.UrlUtil;
@@ -66,6 +65,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.ref.WeakReference;
 import java.net.HttpURLConnection;
 import java.net.IDN;
 import java.net.URL;
@@ -141,6 +141,7 @@ public class TyAppActivity extends Activity {
             searchInput.setSelection(query.length());
         }
         refreshList();
+        renderDownloadBar();
     }
 
     /** 右上角主题切换钮：红白时显月亮（点切黑色），黑色时显太阳（点切红白）。 */
@@ -186,13 +187,32 @@ public class TyAppActivity extends Activity {
     private TextView countText;
     private LinearLayout downloadBar;
     private TextView downloadText;
+    private TextView downloadActionBtn;
+    private TextView downloadSecondBtn;
     private ProgressBar downloadProgress;
-    /** 单线程下载状态（静态，主题切换重建 UI 后进度条还能接上显示）。 */
+    /** 单线程下载状态（静态，退出页面/主题切换/重进后当前页面接管进度，不绑旧 Activity）。 */
     private static final AtomicBoolean downloadRunning = new AtomicBoolean(false);
     private static final AtomicBoolean downloadCancel = new AtomicBoolean(false);
     private static volatile String downloadStatus = "";
     private static volatile int downloadDone;
     private static volatile int downloadTotal;
+    /** 当前活着的应用页（弱引用）：下载/刷新进度与完成提示只发给它。 */
+    private static volatile WeakReference<TyAppActivity> activeRef;
+    private static volatile Context appContext;
+    /** 下载完成时页面不存在：完成提示先存着，下次进应用页再弹。 */
+    private static volatile String pendingDownloadMsg;
+    private static volatile List<String> pendingDownloadFailed;
+
+    private static TyAppActivity activeActivity() {
+        WeakReference<TyAppActivity> ref = activeRef;
+        TyAppActivity active = ref == null ? null : ref.get();
+        return active == null || active.isDestroyed() || active.isFinishing() ? null : active;
+    }
+
+    private void registerActive() {
+        activeRef = new WeakReference<>(this);
+        appContext = getApplicationContext();
+    }
     private EditText searchInput;
     private List<LocalItem> items = new ArrayList<>();
     private String filterType = "all";
@@ -233,7 +253,7 @@ public class TyAppActivity extends Activity {
         /** 本地源文件内容哈希（防重判定），旧清单没有时首次查重复自动补算存回。 */
         String hash = "";
         /** jar 源（type=jar）：jar 地址;md5 快照、来源接口 json 地址、原站 key。
-            点开时回接口 json 按原 key 现读最新 jar/md5，拉不到用快照。 */
+            纯手动刷新才回接口比对更新，点开直接用快照。 */
         String jar = "";
         String jsonUrl = "";
         String siteKey = "";
@@ -243,6 +263,14 @@ public class TyAppActivity extends Activity {
         boolean hasUpdate;
         /** 下载版 jar 的本地文件名（localDir/jars/ 下，带 md5 版本后缀防类加载缓存旧版）。 */
         String jarFile = "";
+        /** 抽源原站完整 JSON（原样保存，点开原样构造 Site）；旧清单没有时手动刷新补全。 */
+        JSONObject siteConfig;
+        /** 来源接口顶层环境（spider/headers/rules/doh/parses/ads 等），按命名空间作用域应用。 */
+        JSONObject sourceEnv;
+        /** 来源分组标识（入口地址哈希），隔离不同接口同 key 的缓存/历史/搜索。 */
+        String sourceId = "";
+        /** registry 原始对象：保存时以它为底合并，代码不认识的未知字段不丢。 */
+        JSONObject raw;
 
         LocalItem(String key, String name, String file) {
             this(key, name, file, typeOfFile(file));
@@ -288,6 +316,10 @@ public class TyAppActivity extends Activity {
         String jar;
         String jsonUrl;
         String siteKey;
+        /** 抽源原站完整 JSON 与来源顶层环境、来源分组，导入时一并存进 registry。 */
+        JSONObject siteConfig;
+        JSONObject sourceEnv;
+        String sourceId;
 
         Pending(String name, String code, String source) {
             this(name, code, source, typeOfFile(source));
@@ -362,6 +394,13 @@ public class TyAppActivity extends Activity {
             item.downloaded = obj.optInt("downloaded") == 1;
             item.hasUpdate = obj.optInt("hasUpdate") == 1;
             item.jarFile = obj.optString("jarFile");
+            item.siteConfig = obj.optJSONObject("siteConfig");
+            item.sourceEnv = obj.optJSONObject("sourceEnv");
+            item.sourceId = obj.optString("sourceId");
+            try {
+                item.raw = new JSONObject(obj.toString());
+            } catch (Exception ignored) {
+            }
             out.add(item);
         }
         return out;
@@ -431,27 +470,52 @@ public class TyAppActivity extends Activity {
 
     private static void saveLocal(List<LocalItem> list) throws Exception {
         JSONArray array = new JSONArray();
-        for (LocalItem item : list) {
-            JSONObject obj = new JSONObject();
-            obj.put("key", item.key);
-            obj.put("name", item.name);
-            obj.put("file", item.file);
-            obj.put("type", item.type);
-            if (!TextUtils.isEmpty(item.url)) obj.put("url", item.url);
-            if (!TextUtils.isEmpty(item.api)) obj.put("api", item.api);
-            if (!TextUtils.isEmpty(item.ext)) obj.put("ext", item.ext);
-            if (!TextUtils.isEmpty(item.playUrl)) obj.put("playUrl", item.playUrl);
-            if (!TextUtils.isEmpty(item.hash)) obj.put("hash", item.hash);
-            if (!TextUtils.isEmpty(item.jar)) obj.put("jar", item.jar);
-            if (!TextUtils.isEmpty(item.jsonUrl)) obj.put("jsonUrl", item.jsonUrl);
-            if (!TextUtils.isEmpty(item.siteKey)) obj.put("siteKey", item.siteKey);
-            if (item.downloaded) obj.put("downloaded", 1);
-            if (item.hasUpdate) obj.put("hasUpdate", 1);
-            if (!TextUtils.isEmpty(item.jarFile)) obj.put("jarFile", item.jarFile);
-            array.put(obj);
-        }
+        for (LocalItem item : list) array.put(itemToJson(item));
         rotateRegistryBackup();
         writeRegistryText(array.toString());
+    }
+
+    /**
+     * LocalItem 转 registry 对象：以原始对象为底合并已知字段，
+     * 手动加的未知字段、原站完整配置、来源环境在删除/导入/刷新重写时都不丢。
+     */
+    private static JSONObject itemToJson(LocalItem item) throws Exception {
+        JSONObject obj = item.raw == null ? new JSONObject() : new JSONObject(item.raw.toString());
+        obj.put("key", item.key);
+        obj.put("name", item.name);
+        obj.put("file", item.file);
+        obj.put("type", item.type);
+        putOrRemove(obj, "url", item.url);
+        putOrRemove(obj, "api", item.api);
+        putOrRemove(obj, "ext", item.ext);
+        putOrRemove(obj, "playUrl", item.playUrl);
+        putOrRemove(obj, "hash", item.hash);
+        putOrRemove(obj, "jar", item.jar);
+        putOrRemove(obj, "jsonUrl", item.jsonUrl);
+        putOrRemove(obj, "siteKey", item.siteKey);
+        putOrRemove(obj, "sourceId", item.sourceId);
+        putOrRemove(obj, "jarFile", item.jarFile);
+        if (item.siteConfig != null) obj.put("siteConfig", new JSONObject(item.siteConfig.toString()));
+        else obj.remove("siteConfig");
+        if (item.sourceEnv != null) obj.put("sourceEnv", new JSONObject(item.sourceEnv.toString()));
+        else obj.remove("sourceEnv");
+        if (item.downloaded) obj.put("downloaded", 1); else obj.remove("downloaded");
+        if (item.hasUpdate) obj.put("hasUpdate", 1); else obj.remove("hasUpdate");
+        return obj;
+    }
+
+    private static void putOrRemove(JSONObject obj, String key, String value) throws Exception {
+        if (TextUtils.isEmpty(value)) obj.remove(key);
+        else obj.put(key, value);
+    }
+
+    private static JSONObject copyJson(JSONObject obj) {
+        if (obj == null) return null;
+        try {
+            return new JSONObject(obj.toString());
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static String sanitize(String name) {
@@ -520,8 +584,9 @@ public class TyAppActivity extends Activity {
 
     /** 已有源指纹：采集按 api、在线引用按直链、本地文件按内容哈希（缺哈希现算）。 */
     private static String itemFingerprint(LocalItem item) {
-        if (!TextUtils.isEmpty(item.jsonUrl) && !TextUtils.isEmpty(item.siteKey)) {
-            return "s:" + item.jsonUrl.trim() + "|" + item.siteKey.trim() + "|" + item.type;
+        if (!TextUtils.isEmpty(item.siteKey) && (!TextUtils.isEmpty(item.jsonUrl) || !TextUtils.isEmpty(item.sourceId))) {
+            String source = !TextUtils.isEmpty(item.jsonUrl) ? item.jsonUrl.trim() : item.sourceId.trim();
+            return "s:" + source + "|" + item.siteKey.trim() + "|" + item.type;
         }
         if ("jar".equals(item.type)) return "j:" + item.jsonUrl.trim() + "|" + item.siteKey.trim() + "|" + item.api.trim();
         if ("caiji".equals(item.type) && !TextUtils.isEmpty(item.api)) return "a:" + item.api.trim();
@@ -571,7 +636,7 @@ public class TyAppActivity extends Activity {
     private String pendingFingerprint(Pending pending) {
         if (!TextUtils.isEmpty(pending.fingerprint)) return pending.fingerprint;
         String fp = "";
-        if (!TextUtils.isEmpty(pending.jsonUrl) && !TextUtils.isEmpty(pending.siteKey)) fp = "s:" + pending.jsonUrl.trim() + "|" + pending.siteKey.trim() + "|" + pending.type;
+        if (!TextUtils.isEmpty(pending.siteKey) && (!TextUtils.isEmpty(pending.jsonUrl) || !TextUtils.isEmpty(pending.sourceId))) fp = "s:" + (!TextUtils.isEmpty(pending.jsonUrl) ? pending.jsonUrl.trim() : pending.sourceId.trim()) + "|" + pending.siteKey.trim() + "|" + pending.type;
         else if ("jar".equals(pending.type)) fp = "j:" + (pending.jsonUrl == null ? "" : pending.jsonUrl.trim()) + "|" + (pending.siteKey == null ? "" : pending.siteKey.trim()) + "|" + (pending.api == null ? "" : pending.api.trim());
         else if ("caiji".equals(pending.type) && !TextUtils.isEmpty(pending.api)) fp = "a:" + pending.api.trim();
         else if (!TextUtils.isEmpty(pending.url)) fp = "u:" + pending.url.trim();
@@ -591,6 +656,7 @@ public class TyAppActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        registerActive();
         registerBackCallback();
         loadTheme();
         applyBarColors();
@@ -709,8 +775,33 @@ public class TyAppActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        registerActive();
         refreshList();
+        renderDownloadBar();
+        showPendingDownloadMsg();
         maybeShowRestoreHint();
+    }
+
+    @Override
+    protected void onDestroy() {
+        WeakReference<TyAppActivity> ref = activeRef;
+        if (ref != null && ref.get() == this) activeRef = null;
+        super.onDestroy();
+    }
+
+    private void showPendingDownloadMsg() {
+        String msg = pendingDownloadMsg;
+        if (msg == null) return;
+        pendingDownloadMsg = null;
+        List<String> failed = pendingDownloadFailed;
+        pendingDownloadFailed = null;
+        toast(msg);
+        if (failed != null && !failed.isEmpty()) {
+            StringBuilder body = new StringBuilder(msg);
+            body.append("\n\n失败的源：\n");
+            for (String f : failed) body.append("· ").append(f).append("\n");
+            showInfoDialog("下载导入结果", body.toString());
+        }
     }
 
     /** 状态栏/导航栏与页面同色，图标明暗随主题：红白深色图标、黑色白图标。 */
@@ -923,21 +1014,33 @@ public class TyAppActivity extends Activity {
         downloadBar.setBackground(cardBg(14));
         applyRoundedOutline(downloadBar, 14);
         downloadBar.setPadding(dp(16), dp(12), dp(16), dp(12));
-        downloadBar.setVisibility(downloadRunning.get() ? View.VISIBLE : View.GONE);
+        downloadBar.setVisibility(View.GONE);
         LinearLayout downloadRow = new LinearLayout(this);
         downloadRow.setOrientation(LinearLayout.HORIZONTAL);
         downloadRow.setGravity(Gravity.CENTER_VERTICAL);
-        downloadText = text(downloadStatus, 14, FG, false);
+        downloadText = text("", 14, FG, false);
         downloadText.setSingleLine(true);
         downloadText.setEllipsize(TextUtils.TruncateAt.END);
         downloadRow.addView(downloadText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView downloadCancelBtn = text("取消下载", 14, RED, true);
-        downloadCancelBtn.setPadding(dp(12), dp(6), dp(2), dp(6));
-        downloadCancelBtn.setOnClickListener(v -> {
-            downloadCancel.set(true);
-            toast("正在取消，已下载的会保留");
+        downloadSecondBtn = text("放弃", 14, FG2, true);
+        downloadSecondBtn.setPadding(dp(12), dp(6), dp(2), dp(6));
+        downloadSecondBtn.setOnClickListener(v -> {
+            clearDownloadQueue();
+            renderDownloadBar();
+            toast("已放弃未完成的下载，已下的源保留");
         });
-        downloadRow.addView(downloadCancelBtn);
+        downloadRow.addView(downloadSecondBtn);
+        downloadActionBtn = text("取消下载", 14, RED, true);
+        downloadActionBtn.setPadding(dp(12), dp(6), dp(2), dp(6));
+        downloadActionBtn.setOnClickListener(v -> {
+            if (downloadRunning.get()) {
+                downloadCancel.set(true);
+                toast("正在取消，已下载的会保留，可稍后继续下载");
+            } else {
+                continueDownloadQueue();
+            }
+        });
+        downloadRow.addView(downloadActionBtn);
         downloadBar.addView(downloadRow);
         downloadProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         downloadProgress.setMax(Math.max(1, downloadTotal));
@@ -964,9 +1067,9 @@ public class TyAppActivity extends Activity {
                         + "目录导入：选整个文件夹，递归批量导入。\n"
                         + "粘贴导入：把源代码直接粘贴进来。\n"
                         + "网络导入：粘贴 .py/.js/.html 直链、json 接口或域名型接口地址（一行一个可批量），可下载存本地，也可在线引用不下载。\n"
-                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址、jar 按接口+原站key+api），重复的标「已存在」默认不勾，勾上重新导入就是全字段对比更新（源名/key 不动）；「已导入源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
+                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址、抽源按来源+原站key+类型），重复的标「已存在」默认不勾，勾上重新导入就是全字段对比更新（源名/key 不动）；「已导入源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
                         + "接口抽源：网络导入粘贴 json 或域名型接口地址（无后缀、跳转、伪装图片后缀都按内容识别），抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站勾选导入，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。\n"
-                        + "在线引用与下载导入：勾选后二选一。在线引用只记地址，点开/刷新时全字段现读上游最新值（api/ext/playUrl/jar/md5），自动跟更新。下载导入把 py/js/html/jar 文件单线程逐个下到本地（采集记配置），断网能用，但不自动跟更新，上游变了列表标「有更新」，重新下载覆盖。\n"
+                        + "在线引用与下载导入：勾选后二选一。在线引用只记地址与原站配置快照，点开直接用快照秒开，不自动检查更新；源不能用了点「已导入源」行「刷新」手动检查（按接口分组每份配置只拉一次，全字段比对更新）。下载导入把 py/js/html/jar 文件单线程逐个下到本地（采集记配置），断网能用，手动刷新发现上游变了列表标「有更新」，重新下载覆盖。下载中途退出/取消/被杀，进应用页可继续下载只补未完成。\n"
                         + "限流：下载间隔 2-3 秒随机、装正常拉取，碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰就停下报数，不硬撞封接口。下载在后台跑有进度条，可取消，已下的正常进列表。\n"
                         + "自动备份：源清单每次改动自动备份三份轮换，清单损坏自动恢复；点「已导入源」旁倒三角或长按标题，可手动退回上一步/更早一份。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1018,7 +1121,7 @@ public class TyAppActivity extends Activity {
         triangleLp.rightMargin = dp(6);
         headRow.addView(triangle, triangleLp);
         headRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        // 刷新放查重复左边：批量更新 JAR 源的 jar/md5 快照（回接口 json 现读）。
+        // 刷新放查重复左边：手动检查更新，按接口分组每份配置只拉一次。
         TextView refresh = text("刷新", 12, FG, false);
         refresh.setGravity(Gravity.CENTER);
         refresh.setSingleLine(true);
@@ -1572,16 +1675,8 @@ public class TyAppActivity extends Activity {
      * 故点源前先确保配置加载完（已加载则直达），再 setHome。
      */
     private void useLocal(LocalItem item) {
-        if (!item.downloaded && !TextUtils.isEmpty(item.jsonUrl)) {
-            // 在线引用点开先回接口 json 全字段现读最新值（api/ext/playUrl/jar/md5），
-            // 拉不到/找不到站就用导入时快照顶，不挡使用。下载版用本地份，不现读。
-            toast("正在更新源信息…");
-            new Thread(() -> {
-                refreshItem(item);
-                runOnUiThread(() -> useLocalInternal(item));
-            }).start();
-            return;
-        }
+        // 纯手动刷新：点开直接用导入/上次刷新时的快照秒开，不再回接口现读。
+        // 源不能用了用户自己点「刷新」检查更新，避免点几次拉几次接口招限流。
         useLocalInternal(item);
     }
 
@@ -1595,16 +1690,22 @@ public class TyAppActivity extends Activity {
         return v == null ? "" : v.trim();
     }
 
-    /** 待导入项与已有源全字段是否一致（api/ext/playUrl/jar/url 逐字段比）。 */
+    private static String jsonText(JSONObject obj) {
+        return obj == null ? "" : obj.toString();
+    }
+
+    /** 待导入项与已有源全字段是否一致（api/ext/playUrl/jar/url + 原站配置/来源环境逐字段比）。 */
     private static boolean fieldsEqual(LocalItem item, Pending pending) {
         return nz(item.api).equals(nz(pending.api))
                 && nz(item.ext).equals(nz(pending.ext))
                 && nz(item.playUrl).equals(nz(pending.playUrl))
                 && nz(item.jar).equals(nz(pending.jar))
-                && nz(item.url).equals(nz(pending.url));
+                && nz(item.url).equals(nz(pending.url))
+                && jsonText(item.siteConfig).equals(jsonText(pending.siteConfig))
+                && jsonText(item.sourceEnv).equals(jsonText(pending.sourceEnv));
     }
 
-    /** 把上游最新字段写进已有源（源名/key 不动，用户改过的保留）。 */
+    /** 把上游最新字段写进已有源（源名/内部 key 不动，用户改过的保留）。 */
     private static void applyPendingFields(LocalItem item, Pending pending) {
         item.api = nz(pending.api);
         item.ext = nz(pending.ext);
@@ -1613,83 +1714,96 @@ public class TyAppActivity extends Activity {
         if (!TextUtils.isEmpty(pending.url)) item.url = pending.url.trim();
         if (!TextUtils.isEmpty(pending.jsonUrl)) item.jsonUrl = pending.jsonUrl.trim();
         if (!TextUtils.isEmpty(pending.siteKey)) item.siteKey = pending.siteKey.trim();
+        if (!TextUtils.isEmpty(pending.sourceId)) item.sourceId = pending.sourceId.trim();
+        if (pending.siteConfig != null) item.siteConfig = copyJson(pending.siteConfig);
+        if (pending.sourceEnv != null) item.sourceEnv = copyJson(pending.sourceEnv);
     }
 
     /**
-     * 回来源 json 按原站 key 全字段现读（api/ext/playUrl/jar/md5/url 逐字段对比）：
-     * 在线引用直接更新清单快照；下载版只更新字段快照并标「有更新」，本地文件不动，
-     * 等用户重新下载覆盖。拉不到/找不到站返回 REFRESH_FAIL，用旧快照顶。
+     * 手动刷新：按来源接口分组，每份配置只拉一次，批量比对该接口全部源。
+     * 在线源全字段更新并补原站完整配置；下载版只标「有更新」，本地文件不动。
+     * 整组拉取失败该组全部保留旧快照并报数。
      */
-    private int refreshItem(LocalItem item) {
-        if (TextUtils.isEmpty(item.jsonUrl)) return REFRESH_FAIL;
-        try {
-            String[] fetched = fetchConfig(item.jsonUrl, 8000, 12000);
-            List<Pending> pendings = new ArrayList<>();
-            parseJsonSources(fetched[1], fetched[0], item.jsonUrl, pendings, new int[]{0});
-            Pending match = null;
-            for (Pending pending : pendings) {
-                boolean keyMatch = !TextUtils.isEmpty(item.siteKey)
-                        && item.siteKey.equals(nz(pending.siteKey));
-                boolean apiMatch = !TextUtils.isEmpty(item.api)
-                        && item.api.equals(nz(pending.api));
-                if ((keyMatch || apiMatch) && item.type.equals(pending.type)) {
-                    match = pending;
-                    break;
-                }
-            }
-            if (match == null) return REFRESH_FAIL;
-            boolean changed = !fieldsEqual(item, match);
-            synchronized (LOCK) {
-                List<LocalItem> local = loadLocal();
-                for (LocalItem target : local) {
-                    if (!target.key.equals(item.key)) continue;
-                    applyPendingFields(target, match);
-                    if (target.downloaded) {
-                        if (changed) target.hasUpdate = true;
-                    } else {
-                        target.hasUpdate = false;
-                    }
-                    applyPendingFields(item, match);
-                    item.hasUpdate = target.hasUpdate;
-                    break;
-                }
-                if (changed) saveLocal(local);
-            }
-            if (!changed) return REFRESH_SAME;
-            return item.downloaded ? REFRESH_HAS_UPDATE : REFRESH_UPDATED;
-        } catch (Exception ignored) {
-            return REFRESH_FAIL;
-        }
-    }
-
-    /** 刷新按钮：所有带来源 json 的源全字段现读更新，下载版标有更新，报数。 */
     private void refreshAllJar() {
-        List<LocalItem> targets = new ArrayList<>();
-        for (LocalItem item : items) if (!TextUtils.isEmpty(item.jsonUrl)) targets.add(item);
-        if (targets.isEmpty()) {
+        Map<String, List<LocalItem>> groups = new LinkedHashMap<>();
+        for (LocalItem item : items) {
+            if (TextUtils.isEmpty(item.jsonUrl)) continue;
+            groups.computeIfAbsent(item.jsonUrl.trim(), k -> new ArrayList<>()).add(item);
+        }
+        if (groups.isEmpty()) {
             toast("没有可刷新的源（从接口抽的源才能刷新）");
             return;
         }
-        toast("正在刷新 " + targets.size() + " 个源…");
+        int totalCount = 0;
+        for (List<LocalItem> group : groups.values()) totalCount += group.size();
+        final int total = totalCount;
+        toast("正在刷新 " + total + " 个源（" + groups.size() + " 个接口）…");
         new Thread(() -> {
             int ok = 0, updated = 0, hasUpdate = 0, fail = 0;
-            for (LocalItem item : targets) {
-                int result = refreshItem(item);
-                if (result == REFRESH_FAIL) fail++;
-                else {
-                    ok++;
-                    if (result == REFRESH_UPDATED) updated++;
-                    if (result == REFRESH_HAS_UPDATE) hasUpdate++;
+            for (Map.Entry<String, List<LocalItem>> entry : groups.entrySet()) {
+                String jsonUrl = entry.getKey();
+                List<LocalItem> targets = entry.getValue();
+                List<Pending> pendings = new ArrayList<>();
+                try {
+                    String[] fetched = fetchConfig(jsonUrl, 8000, 12000);
+                    parseJsonSources(fetched[1], fetched[0], jsonUrl, pendings, new int[]{0});
+                } catch (Exception e) {
+                    fail += targets.size();
+                    continue;
+                }
+                synchronized (LOCK) {
+                    try {
+                        List<LocalItem> local = loadLocal();
+                        Map<String, LocalItem> byKey = new LinkedHashMap<>();
+                        for (LocalItem localItem : local) byKey.put(localItem.key, localItem);
+                        boolean dirty = false;
+                        for (LocalItem item : targets) {
+                            Pending match = null;
+                            for (Pending pending : pendings) {
+                                boolean keyMatch = !TextUtils.isEmpty(item.siteKey)
+                                        && item.siteKey.equals(nz(pending.siteKey));
+                                boolean apiMatch = TextUtils.isEmpty(item.siteKey)
+                                        && !TextUtils.isEmpty(item.api)
+                                        && item.api.equals(nz(pending.api));
+                                if ((keyMatch || apiMatch) && item.type.equals(pending.type)) {
+                                    match = pending;
+                                    break;
+                                }
+                            }
+                            LocalItem target = byKey.get(item.key);
+                            if (match == null || target == null) {
+                                fail++;
+                                continue;
+                            }
+                            boolean changed = !fieldsEqual(target, match);
+                            applyPendingFields(target, match);
+                            if (target.downloaded) {
+                                if (changed) target.hasUpdate = true;
+                            } else {
+                                target.hasUpdate = false;
+                            }
+                            if (changed) dirty = true;
+                            ok++;
+                            if (changed && target.downloaded) hasUpdate++;
+                            else if (changed) updated++;
+                        }
+                        if (dirty) saveLocal(local);
+                    } catch (Exception e) {
+                        fail += targets.size();
+                    }
                 }
             }
-            String msg = "刷新完成：成功 " + ok + " / " + targets.size()
+            String msg = "刷新完成：成功 " + ok + " / " + total
                     + (updated > 0 ? "，字段更新 " + updated + " 个" : "")
                     + (hasUpdate > 0 ? "，下载版有更新 " + hasUpdate + " 个（重新下载覆盖）" : "")
                     + (fail > 0 ? "，失败 " + fail + " 个用旧快照" : "");
-            runOnUiThread(() -> {
-                toast(msg);
-                refreshList();
-            });
+            TyAppActivity active = activeActivity();
+            if (active != null) {
+                active.runOnUiThread(() -> {
+                    active.toast(msg);
+                    active.refreshList();
+                });
+            }
         }).start();
     }
 
@@ -1717,87 +1831,41 @@ public class TyAppActivity extends Activity {
         });
     }
 
+    /**
+     * 点开本地源：按原站完整配置 + 来源环境原样构造临时站（LocalSiteFactory），
+     * jar 先后台预加载（下载版复制到应用缓存、在线版下载到缓存，Init 时机与整接口直连对齐），
+     * 加载失败明确提示留在列表，不进空白页。内部 key 防打架，spider 用原站 key。
+     */
     private void applyLocal(LocalItem item) {
         if (isFinishing() || isDestroyed()) return;
-        Site site = new Site();
-        site.setKey(item.key);
-        site.setName(item.name);
-        if ("jar".equals(item.type)) {
-            // jar 站照原配置：type 3 + csp_ api + ext/playUrl + jar 地址;md5。
-            site.setType(3);
-            site.setApi(item.api);
-            if (!TextUtils.isEmpty(item.ext)) site.setExt(item.ext);
-            if (!TextUtils.isEmpty(item.playUrl)) site.setPlayUrl(item.playUrl);
-            File localJar = TextUtils.isEmpty(item.jarFile) ? null
-                    : new File(new File(localDir(), "jars"), item.jarFile);
-            if (item.downloaded && localJar != null && localJar.isFile()) {
-                // 下载版 jar 用本地文件（图片伪装已统一 .jar 后缀，加载器认内容）。
-                site.setJar("file://" + localJar.getAbsolutePath());
-            } else if (!TextUtils.isEmpty(item.jar)) {
-                site.setJar(item.jar);
+        toast("正在打开「" + item.name + "」…");
+        new Thread(() -> {
+            LocalSiteFactory.Prepared prepared;
+            try {
+                prepared = LocalSiteFactory.prepare(itemToJson(item));
+            } catch (Exception e) {
+                prepared = null;
             }
-            site.setStyle(Style.rect());
-            site.setSearchable(1);
-            site.setQuickSearch(1);
-            site.setChangeable(1);
-            VodConfig.get().setHome(site);
-            Intent jarIntent = new Intent(this, HomeActivity.class);
-            jarIntent.putExtra(HomeActivity.EXTRA_NAV_POSITION, 0);
-            jarIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(jarIntent);
-            finish();
-            return;
-        }
-        if ("caiji".equals(item.type)) {
-            // 采集站照原配置：type 1 + api/ext/playUrl，点开按采集接口加载。
-            site.setType(1);
-            site.setApi(item.api);
-            if (!TextUtils.isEmpty(item.ext)) site.setExt(item.ext);
-            if (!TextUtils.isEmpty(item.playUrl)) site.setPlayUrl(item.playUrl);
-            site.setStyle(Style.rect());
-            site.setSearchable(1);
-            site.setQuickSearch(1);
-            site.setChangeable(1);
-            VodConfig.get().setHome(site);
-            Intent caijiIntent = new Intent(this, HomeActivity.class);
-            caijiIntent.putExtra(HomeActivity.EXTRA_NAV_POSITION, 0);
-            caijiIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            startActivity(caijiIntent);
-            finish();
-            return;
-        }
-        site.setType(3);
-        // 必须经 UrlUtil.convert 把 file:// 转成本地服务器 http://127.0.0.1:port/file/...：
-        // PyLoader/JsLoader 只下载 http 脚本，直塞 file:// 会把地址当源码解析失败变空站；
-        // html 的 homePage 同理，WebView 要能打开的 http 地址。
-        // 在线引用：api/homePage 直接写网络直链，壳子每次用时实时拉取，不下载存本地。
-        // 本地源：经 UrlUtil.convert 转本地服务器 http 地址（PyLoader/JsLoader 只下载 http 脚本）。
-        String url;
-        if (!item.downloaded && !TextUtils.isEmpty(item.url)) {
-            url = item.url;
-        } else {
-            Server.get().start();
-            url = UrlUtil.convert("file://" + DIR + "/" + item.key + "/" + item.file);
-        }
-        if ("html".equals(item.type)) {
-            // 壳子 WebHome 定义：type3 + api csp_Builtin + homePage 网页地址。
-            site.setApi("csp_Builtin");
-            site.setHomePage(url);
-        } else {
-            // py/js 都是 type3，api 指向 .py/.js 脚本地址，BaseLoader 按后缀分发。
-            site.setApi(url);
-        }
-        if (!TextUtils.isEmpty(item.ext)) site.setExt(item.ext);
-        site.setStyle(Style.rect());
-        site.setSearchable(1);
-        site.setQuickSearch(1);
-        site.setChangeable(1);
-        VodConfig.get().setHome(site);
-        Intent intent = new Intent(this, HomeActivity.class);
-        intent.putExtra(HomeActivity.EXTRA_NAV_POSITION, 0);
-        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        startActivity(intent);
-        finish();
+            LocalSiteFactory.Prepared result = prepared;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (result == null) {
+                    toast("打开失败：源配置损坏，请手动刷新或重新导入");
+                    return;
+                }
+                if (!result.error.isEmpty()) {
+                    showInfoDialog("打开失败", "「" + item.name + "」" + result.error
+                            + "\n\n可点「刷新」检查更新，或重新下载导入该源。");
+                    return;
+                }
+                VodConfig.get().setHome(result.site);
+                Intent intent = new Intent(this, HomeActivity.class);
+                intent.putExtra(HomeActivity.EXTRA_NAV_POSITION, 0);
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(intent);
+                finish();
+            });
+        }).start();
     }
 
     // ---------- 修改名称/key ----------
@@ -1813,7 +1881,7 @@ public class TyAppActivity extends Activity {
             box.addView(value(TextUtils.isEmpty(item.api) ? item.url : item.api));
         }
         if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jar)) {
-            box.addView(label(item.downloaded ? "jar 上游地址;md5（本地已下载）" : "jar 地址;md5（点开自动现读更新）"));
+            box.addView(label(item.downloaded ? "jar 上游地址;md5（本地已下载）" : "jar 地址;md5（手动刷新检查更新）"));
             box.addView(value(item.jar));
         }
         box.addView(label("名称"));
@@ -1900,7 +1968,7 @@ public class TyAppActivity extends Activity {
                     if ("jar".equals(item.type)) home.setJar(item.jar);
                 } else {
                     String url;
-                    if (!TextUtils.isEmpty(item.url)) {
+                    if (!item.downloaded && !TextUtils.isEmpty(item.url)) {
                         url = item.url;
                     } else {
                         Server.get().start();
@@ -2142,8 +2210,8 @@ public class TyAppActivity extends Activity {
     /**
      * json 抽源：混合接口全类型抽——py/js/html（按 api 后缀）、采集站（type 1）、
      * csp_cfty 网页站（ext 就是网页地址，壳子自带 WebHome 不用 jar，抽成 html 源）
-     * 与其它 csp_ jar 站（type=jar，只记 api/ext/playUrl 与 jar 地址;md5 快照、
-     * 来源 json 地址、原站 key；在线引用点开现读最新 md5，下载导入把 jar 下到本地）。
+     * 与其它 csp_ jar 站（type=jar，保存原站完整 JSON、来源顶层环境与 jar 地址;md5 快照；
+     * 纯手动刷新才回接口比对更新，点开直接用快照）。
      * jar 地址认站自带 jar 字段、没有则用顶层 spider。相对路径按 json 地址目录拼；
      * baseUrl 为空（本地 json）时相对路径拼不出，该源进勾选清单但不可选。
      * 在线 js 只认 cat：drpy js 跳过计数（本地 js 不走这里、不筛）。
@@ -2155,6 +2223,22 @@ public class TyAppActivity extends Activity {
         JSONArray sites = root.optJSONArray("sites");
         if (sites == null) throw new Exception("json 里没有 sites 站源列表");
         String topSpider = root.optString("spider").trim();
+        // 来源顶层环境原样保存（spider 相对路径拼好），点开时按命名空间作用域应用，
+        // 不污染用户当前点播配置；Guard 类 jar 依赖的 headers/rules/doh/parses/ads 都在内。
+        JSONObject sourceEnv = new JSONObject();
+        for (String field : new String[]{"spider", "headers", "proxy", "rules", "hlsRules",
+                "groupRules", "doh", "flags", "hosts", "ads", "parses"}) {
+            if (!root.has(field) || JSONObject.NULL.equals(root.opt(field))) continue;
+            if ("spider".equals(field)) {
+                String resolvedSpider = resolveJarField(topSpider, baseUrl);
+                sourceEnv.put(field, resolvedSpider == null ? topSpider : resolvedSpider);
+            } else {
+                sourceEnv.put(field, root.opt(field));
+            }
+        }
+        String sourceId = !TextUtils.isEmpty(configSourceUrl)
+                ? "src-" + sha256(configSourceUrl.trim().getBytes(StandardCharsets.UTF_8)).substring(0, 16)
+                : "local-" + sha256(jsonText.getBytes(StandardCharsets.UTF_8)).substring(0, 16);
         for (int i = 0; i < sites.length(); i++) {
             JSONObject obj = sites.optJSONObject(i);
             if (obj == null) continue;
@@ -2228,9 +2312,29 @@ public class TyAppActivity extends Activity {
                 }
             }
             pending.playUrl = obj.optString("playUrl");
-            // 全类型都记来源 json + 原站 key：在线点开/刷新全字段现读、下载版比对更新都靠它。
+            if (!TextUtils.isEmpty(pending.playUrl)) {
+                String resolvedPlay = resolveApiUrl(pending.playUrl, baseUrl);
+                if (resolvedPlay != null) pending.playUrl = resolvedPlay;
+            }
+            // 全类型都记来源 json + 原站 key + 原站完整配置 + 来源环境：
+            // 手动刷新全字段比对、点开原样构造 Site 都靠它，用户改的源名/内部 key 不被覆盖。
             pending.jsonUrl = configSourceUrl == null ? "" : configSourceUrl;
             pending.siteKey = key;
+            pending.sourceId = sourceId;
+            pending.sourceEnv = copyJson(sourceEnv);
+            JSONObject siteConfig = copyJson(obj);
+            if (siteConfig != null) {
+                // 原站字段全保留，只把相对路径换成拼好的地址，点开构造不再猜基准。
+                if (jarSite) {
+                    if (resolvedJar != null) siteConfig.put("jar", resolvedJar);
+                    else if (!jarField.isEmpty()) siteConfig.put("jar", jarField);
+                } else if (resolved != null && !"html".equals(type)) {
+                    siteConfig.put("api", resolved);
+                }
+                if (!cfty && pending.ext != null && !(extObj instanceof JSONObject) && !(extObj instanceof JSONArray)) siteConfig.put("ext", pending.ext);
+                if (!TextUtils.isEmpty(pending.playUrl)) siteConfig.put("playUrl", pending.playUrl);
+                pending.siteConfig = siteConfig;
+            }
             if (jarSite) {
                 pending.api = api;
                 if (resolvedJar == null) {
@@ -2496,7 +2600,7 @@ public class TyAppActivity extends Activity {
         row.addView(parse, new LinearLayout.LayoutParams(0, dp(48), 1));
         row.addView(helpMark("网络导入说明",
                 "粘贴 .py/.js/.html 直链、json 接口或域名型接口地址（一行一个可批量；域名/短链/跳转地址按内容识别接口配置），解析出源后勾选，底部选「在线引用」或「下载导入」。\n\n"
-                        + "在线引用：只记地址，点开/刷新全字段现读上游最新值，自动跟更新；断网或上游失效就用不了。\n"
+                        + "在线引用：只记地址与原站配置快照，点开用快照秒开不自动检查；源不能用了回应用页点「刷新」手动检查更新。断网或上游失效就用不了。\n"
                         + "下载导入：单线程逐个把 py/js/html/jar 下到本地（采集记配置），间隔 2-3 秒随机防限流，后台进度可取消；断网能用，但不自动跟更新，上游变了标「有更新」，重新下载覆盖。\n"
                         + "限流：碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰停下报数，不硬撞封接口。\n"
                         + "接口抽源含 py/js/html、采集站、csp_cfty 网页站与 csp_ jar 站，混合接口一个清单带类型筛选；在线 js 只认 cat，drpy js 跳过。"));
@@ -2692,33 +2796,194 @@ public class TyAppActivity extends Activity {
         return !downloadCancel.get();
     }
 
-    private void updateDownloadUi() {
-        runOnUiThread(() -> {
-            if (downloadBar == null || isDestroyed()) return;
-            downloadBar.setVisibility(downloadRunning.get() ? View.VISIBLE : View.GONE);
+    // ---------- 下载队列持久化（进程被杀/取消后可继续） ----------
+
+    private static File downloadQueueFile() {
+        return new File(localDir(), "download-queue.json");
+    }
+
+    private static JSONObject pendingToJson(Pending pending) throws Exception {
+        JSONObject obj = new JSONObject();
+        obj.put("name", nz(pending.name));
+        obj.put("type", nz(pending.type));
+        obj.put("url", nz(pending.url));
+        obj.put("downloadLink", nz(pending.downloadLink));
+        obj.put("api", nz(pending.api));
+        obj.put("ext", nz(pending.ext));
+        obj.put("playUrl", nz(pending.playUrl));
+        obj.put("jar", nz(pending.jar));
+        obj.put("jsonUrl", nz(pending.jsonUrl));
+        obj.put("siteKey", nz(pending.siteKey));
+        obj.put("key", nz(pending.key));
+        obj.put("sourceId", nz(pending.sourceId));
+        obj.put("fingerprint", nz(pending.fingerprint));
+        obj.put("note", nz(pending.note));
+        if (pending.siteConfig != null) obj.put("siteConfig", new JSONObject(pending.siteConfig.toString()));
+        if (pending.sourceEnv != null) obj.put("sourceEnv", new JSONObject(pending.sourceEnv.toString()));
+        return obj;
+    }
+
+    private static Pending pendingFromJson(JSONObject obj) {
+        Pending pending = new Pending(obj.optString("name"), "", "", obj.optString("type", "py"));
+        pending.url = emptyToNull(obj.optString("url"));
+        pending.downloadLink = emptyToNull(obj.optString("downloadLink"));
+        pending.api = emptyToNull(obj.optString("api"));
+        pending.ext = emptyToNull(obj.optString("ext"));
+        pending.playUrl = emptyToNull(obj.optString("playUrl"));
+        pending.jar = emptyToNull(obj.optString("jar"));
+        pending.jsonUrl = obj.optString("jsonUrl");
+        pending.siteKey = obj.optString("siteKey");
+        pending.key = emptyToNull(obj.optString("key"));
+        pending.sourceId = emptyToNull(obj.optString("sourceId"));
+        pending.fingerprint = emptyToNull(obj.optString("fingerprint"));
+        pending.note = emptyToNull(obj.optString("note"));
+        pending.siteConfig = obj.optJSONObject("siteConfig");
+        pending.sourceEnv = obj.optJSONObject("sourceEnv");
+        pending.selectable = true;
+        return pending;
+    }
+
+    private static String emptyToNull(String value) {
+        return TextUtils.isEmpty(value) ? null : value;
+    }
+
+    /** 下载队列原子写：开始下载时存整批，取消/限流停/失败保留，全部成功才清。 */
+    private static void saveDownloadQueue(List<Pending> selected, int total, String note, int done) {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("version", 1);
+            root.put("total", total);
+            root.put("note", nz(note));
+            root.put("done", done);
+            JSONArray array = new JSONArray();
+            for (Pending pending : selected) array.put(pendingToJson(pending));
+            root.put("items", array);
+            File target = downloadQueueFile();
+            File tmp = new File(localDir(), "download-queue.json.tmp");
+            Path.write(tmp, root.toString().getBytes(StandardCharsets.UTF_8));
+            if (!tmp.renameTo(target)) {
+                Path.write(target, root.toString().getBytes(StandardCharsets.UTF_8));
+                tmp.delete();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void clearDownloadQueue() {
+        try {
+            downloadQueueFile().delete();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static class DownloadQueue {
+        List<Pending> items = new ArrayList<>();
+        int total;
+        int done;
+        String note = "";
+    }
+
+    private static DownloadQueue loadDownloadQueue() {
+        try {
+            File file = downloadQueueFile();
+            if (!file.isFile()) return null;
+            JSONObject root = new JSONObject(Path.read(file));
+            JSONArray array = root.optJSONArray("items");
+            if (array == null || array.length() == 0) return null;
+            DownloadQueue queue = new DownloadQueue();
+            queue.total = root.optInt("total", array.length());
+            queue.done = root.optInt("done", 0);
+            queue.note = root.optString("note");
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.optJSONObject(i);
+                if (obj != null) queue.items.add(pendingFromJson(obj));
+            }
+            return queue.items.isEmpty() ? null : queue;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void continueDownloadQueue() {
+        DownloadQueue queue = loadDownloadQueue();
+        if (queue == null) {
+            renderDownloadBar();
+            toast("没有未完成的下载");
+            return;
+        }
+        // 继续只补未完成：已下好且无变化的在下载线程里跳过，半截的源重下该源。
+        startDownloadImport(queue.items, queue.total, new ArrayList<>(), queue.note);
+    }
+
+    /** 当前页面渲染下载条：运行中显进度+取消；有未完成队列显继续/放弃；都没有隐藏。 */
+    private void renderDownloadBar() {
+        if (downloadBar == null || isDestroyed()) return;
+        if (downloadRunning.get()) {
+            downloadBar.setVisibility(View.VISIBLE);
             if (downloadText != null) downloadText.setText(downloadStatus);
+            if (downloadActionBtn != null) downloadActionBtn.setText("取消下载");
+            if (downloadSecondBtn != null) downloadSecondBtn.setVisibility(View.GONE);
             if (downloadProgress != null) {
+                downloadProgress.setVisibility(View.VISIBLE);
                 downloadProgress.setMax(Math.max(1, downloadTotal));
                 downloadProgress.setProgress(downloadDone);
+            }
+            return;
+        }
+        DownloadQueue queue = loadDownloadQueue();
+        if (queue != null) {
+            downloadBar.setVisibility(View.VISIBLE);
+            if (downloadText != null) {
+                downloadText.setText("有未完成的下载导入（共 " + queue.items.size() + " 个），继续只补未完成");
+            }
+            if (downloadActionBtn != null) downloadActionBtn.setText("继续下载");
+            if (downloadSecondBtn != null) downloadSecondBtn.setVisibility(View.VISIBLE);
+            if (downloadProgress != null) {
+                downloadProgress.setVisibility(View.VISIBLE);
+                downloadProgress.setMax(Math.max(1, queue.items.size()));
+                downloadProgress.setProgress(Math.min(queue.done, queue.items.size()));
+            }
+            return;
+        }
+        downloadBar.setVisibility(View.GONE);
+    }
+
+    /** 进度只发给当前活着的页面；页面不在时只靠通知栏，完成提示存着下次进页再弹。 */
+    private static void updateDownloadUi() {
+        TyAppActivity active = activeActivity();
+        if (active == null) return;
+        active.runOnUiThread(() -> {
+            active.renderDownloadBar();
+            if (downloadRunning.get() && TextUtils.isEmpty(active.searchQuery())
+                    && !active.selectMode) {
+                active.refreshList();
             }
         });
     }
 
-    private void notifyDownload(String title, String text, boolean ongoing) {
+    private String searchQuery() {
+        return searchInput == null ? "" : searchInput.getText().toString().trim();
+    }
+
+    private static void notifyDownload(String title, String text, boolean ongoing) {
         try {
-            NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            Context context = appContext;
+            TyAppActivity active = activeActivity();
+            if (context == null && active != null) context = active.getApplicationContext();
+            if (context == null) return;
+            NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (manager == null) return;
             if (Build.VERSION.SDK_INT >= 26) {
                 manager.createNotificationChannel(new NotificationChannel(
                         "ty_download", "源下载导入", NotificationManager.IMPORTANCE_LOW));
             }
-            Intent intent = new Intent(this, TyAppActivity.class);
+            Intent intent = new Intent(context, TyAppActivity.class);
             intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            PendingIntent pending = PendingIntent.getActivity(this, 4203, intent,
+            PendingIntent pending = PendingIntent.getActivity(context, 4203, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                    ? new Notification.Builder(this, "ty_download")
-                    : new Notification.Builder(this);
+                    ? new Notification.Builder(context, "ty_download")
+                    : new Notification.Builder(context);
             builder.setSmallIcon(android.R.drawable.stat_sys_download)
                     .setContentTitle(title)
                     .setContentText(text)
@@ -2747,6 +3012,7 @@ public class TyAppActivity extends Activity {
         downloadDone = 0;
         downloadTotal = selected.size();
         downloadStatus = "准备下载 " + selected.size() + " 个源…";
+        saveDownloadQueue(selected, total, note, 0);
         updateDownloadUi();
         notifyDownload("下载导入源", downloadStatus, true);
         new Thread(() -> {
@@ -2835,11 +3101,15 @@ public class TyAppActivity extends Activity {
                     }
                 }
                 downloadDone = index + 1;
+                saveDownloadQueue(selected, total, note, downloadDone);
                 updateDownloadUi();
                 if (cancelled || rateLimitedStop) break;
             }
             downloadRunning.set(false);
             downloadStatus = "";
+            // 全部成功（含无变化跳过）清队列；取消/限流停/有失败保留队列，进应用页可继续。
+            if (!cancelled && !rateLimitedStop && failed.isEmpty()) clearDownloadQueue();
+            else saveDownloadQueue(selected, total, note, downloadDone);
             String msg = "共 " + total + " 个源，下载新增 " + added + " 个"
                     + (updated > 0 ? "，更新已有 " + updated + " 个" : "")
                     + (unchanged > 0 ? "，无变化 " + unchanged + " 个" : "")
@@ -2851,19 +3121,25 @@ public class TyAppActivity extends Activity {
             boolean limited = rateLimitedStop;
             updateDownloadUi();
             notifyDownload("下载导入完成", msg, false);
-            runOnUiThread(() -> {
-                if (isDestroyed()) return;
-                toast(msg);
-                refreshList();
-                if (!failed.isEmpty() || limited) {
-                    StringBuilder body = new StringBuilder(msg);
-                    if (!failed.isEmpty()) {
-                        body.append("\n\n失败的源：\n");
-                        for (String f : failed) body.append("· ").append(f).append("\n");
+            TyAppActivity active = activeActivity();
+            if (active == null) {
+                pendingDownloadMsg = msg;
+                pendingDownloadFailed = new ArrayList<>(failed);
+            } else {
+                active.runOnUiThread(() -> {
+                    active.toast(msg);
+                    active.refreshList();
+                    active.renderDownloadBar();
+                    if (!failed.isEmpty() || limited) {
+                        StringBuilder body = new StringBuilder(msg);
+                        if (!failed.isEmpty()) {
+                            body.append("\n\n失败的源：\n");
+                            for (String f : failed) body.append("· ").append(f).append("\n");
+                        }
+                        active.showInfoDialog("下载导入结果", body.toString());
                     }
-                    showInfoDialog("下载导入结果", body.toString());
-                }
-            });
+                });
+            }
         }).start();
     }
 
@@ -2931,8 +3207,15 @@ public class TyAppActivity extends Activity {
             if (TextUtils.isEmpty(address)) throw new Exception("jar 地址为空");
             String jarKey = address + "|" + md5;
             String shared = downloadedJars.get(jarKey);
+            // 续下/共用 jar：本地已有同地址同 md5 的 jar 文件就不重复下载。
+            String expectedJarFile = md5.isEmpty() ? ""
+                    : sha256(address.getBytes(StandardCharsets.UTF_8)).substring(0, 16) + "_" + md5 + ".jar";
             if (shared != null) {
                 jarFile = shared;
+            } else if (!expectedJarFile.isEmpty()
+                    && new File(new File(localDir(), "jars"), expectedJarFile).isFile()) {
+                jarFile = expectedJarFile;
+                downloadedJars.put(jarKey, jarFile);
             } else {
                 Object[] fetched = fetchBytes(address, 10000, 30000, 30 * 1024 * 1024, true);
                 byte[] data = (byte[]) fetched[2];
@@ -3775,6 +4058,9 @@ public class TyAppActivity extends Activity {
                             item.jar = p.jar == null ? "" : p.jar;
                             item.jsonUrl = p.jsonUrl == null ? "" : p.jsonUrl;
                             item.siteKey = p.siteKey == null ? "" : p.siteKey;
+                            item.sourceId = p.sourceId == null ? "" : p.sourceId;
+                            item.siteConfig = copyJson(p.siteConfig);
+                            item.sourceEnv = copyJson(p.sourceEnv);
                             used.add(key);
                             added.add(item);
                             count++;
@@ -3789,6 +4075,15 @@ public class TyAppActivity extends Activity {
                         used.add(key);
                         LocalItem localItem = new LocalItem(key, p.name, fileName, p.type);
                         localItem.hash = hashFile(file);
+                        localItem.jsonUrl = p.jsonUrl == null ? "" : p.jsonUrl;
+                        localItem.siteKey = p.siteKey == null ? "" : p.siteKey;
+                        localItem.sourceId = p.sourceId == null ? "" : p.sourceId;
+                        localItem.siteConfig = copyJson(p.siteConfig);
+                        localItem.sourceEnv = copyJson(p.sourceEnv);
+                        localItem.api = p.api == null ? "" : p.api;
+                        localItem.ext = p.ext == null ? "" : p.ext;
+                        localItem.playUrl = p.playUrl == null ? "" : p.playUrl;
+                        localItem.jar = p.jar == null ? "" : p.jar;
                         added.add(localItem);
                         count++;
                     }

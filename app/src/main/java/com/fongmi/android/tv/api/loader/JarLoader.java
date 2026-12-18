@@ -49,6 +49,7 @@ public class JarLoader {
     private final ConcurrentHashMap<String, Method> methods;
     private final ConcurrentHashMap<String, Spider> spiders;
     private final ConcurrentHashMap<String, Object> locks;
+    private final ConcurrentHashMap<String, String> errors;
     private volatile String recent;
 
     public JarLoader() {
@@ -56,6 +57,18 @@ public class JarLoader {
         methods = new ConcurrentHashMap<>();
         spiders = new ConcurrentHashMap<>();
         locks = new ConcurrentHashMap<>();
+        errors = new ConcurrentHashMap<>();
+    }
+
+    /** 最近一次 jar 加载失败原因（按 jar 字段 md5），供本地源点开时明确提示，不静默空白。 */
+    public String errorOf(String jar) {
+        if (jar == null || jar.isEmpty()) return "jar 地址为空";
+        String error = errors.get(Util.md5(jar));
+        return error == null ? "" : error;
+    }
+
+    public boolean isLoaded(String jar) {
+        return jar != null && !jar.isEmpty() && loaders.containsKey(Util.md5(jar));
     }
 
     public void clear() {
@@ -68,6 +81,7 @@ public class JarLoader {
             methods.clear();
             spiders.clear();
             locks.clear();
+            errors.clear();
             recent = null;
         }
     }
@@ -98,10 +112,12 @@ public class JarLoader {
             return;
         }
         if (!Path.exists(file)) {
+            errors.put(key, "jar 文件不存在或下载失败：" + file.getName());
             SpiderDebug.log("jar-loader", "load skip missing key=%s file=%s", key, file);
             return;
         }
         if (!file.setReadOnly()) {
+            errors.put(key, "jar 文件无法设为只读：" + file.getAbsolutePath());
             SpiderDebug.log("jar-loader", "load skip readonly failed key=%s file=%s size=%s", key, file.getAbsolutePath(), file.length());
             return;
         }
@@ -112,6 +128,7 @@ public class JarLoader {
         invokeNetworkCompat(key, loader);
         invokeProxy(key, loader);
         loaders.put(key, loader);
+        errors.remove(key);
         SpiderDebug.log("jar-loader", "load done key=%s cost=%sms", key, System.currentTimeMillis() - start);
     }
 
@@ -188,6 +205,7 @@ public class JarLoader {
         try {
             parseJarInternal(key, jar);
         } catch (Throwable e) {
+            errors.put(key, "jar 加载异常：" + error(e));
             SpiderDebug.log("jar-loader", "parse jar error key=%s error=%s", key, error(e));
             e.printStackTrace();
         }
@@ -247,6 +265,7 @@ public class JarLoader {
                 parseJar(jaKey, jar);
                 DexClassLoader loader = loaders.get(jaKey);
                 if (loader == null) {
+                    errors.putIfAbsent(jaKey, "jar 未能加载（下载失败或文件损坏）");
                     SpiderDebug.log("jar-loader", "spider init skip loader missing site=%s api=%s jar=%s cost=%sms", key, api, jaKey, System.currentTimeMillis() - start);
                     return new SpiderNull();
                 }
@@ -257,6 +276,7 @@ public class JarLoader {
                 return spider;
             } catch (Throwable e) {
                 if (isInterrupted(e)) Thread.currentThread().interrupt();
+                errors.put(jaKey, "spider 初始化失败：" + error(e));
                 SpiderDebug.log("jar-loader", "spider init error site=%s api=%s jar=%s cost=%sms error=%s", key, api, jaKey, System.currentTimeMillis() - start, error(e));
                 SpiderDebug.log("jar-loader", e);
                 e.printStackTrace();

@@ -140,6 +140,14 @@ public class Site implements Parcelable {
     @Ignore
     private transient String namespace;
 
+    /**
+     * 递给 spider 的原站 key。本地抽源的内部 key 为防不同接口同名打架会加后缀，
+     * 但 Guard 类 jar 可能按原站 key 校验，spider.siteKey 必须用原值。
+     * 为空时与 getKey() 相同（接口站源路径不变）。
+     */
+    @Ignore
+    private transient String spiderKey;
+
     public Site() {
     }
 
@@ -163,6 +171,8 @@ public class Site implements Parcelable {
         this.categories = in.createStringArrayList();
         this.style = in.readParcelable(Style.class.getClassLoader());
         this.selected = in.readByte() != 0;
+        this.namespace = in.readString();
+        this.spiderKey = in.readString();
     }
 
     public static Site objectFrom(JsonElement element, String spider) {
@@ -496,17 +506,27 @@ public class Site implements Parcelable {
         return this;
     }
 
+    /** 递给 spider 的原站 key；未设置时回退内部 key。 */
+    public String getSpiderKey() {
+        return spiderKey == null || spiderKey.isEmpty() ? getKey() : spiderKey;
+    }
+
+    public Site setSpiderKey(String spiderKey) {
+        this.spiderKey = spiderKey == null || spiderKey.isEmpty() ? null : spiderKey;
+        return this;
+    }
+
     public Site recent() {
         // recent 是 ?do=js/?do=py 子路由唯一的定位凭据，必须和 getSpider 的槽位键同形，
         // 否则桥接配置的脚本请求会落到别的配置（或落空）。命名空间为空时与改动前一致。
-        BaseLoader.get().setRecent(getNamespace(), getKey(), getApi(), getJar());
+        BaseLoader.get().setRecent(getNamespace(), getSpiderKey(), getApi(), getJar());
         return this;
     }
 
     public Spider spider() {
         // 带命名空间：桥接配置（非激活）的 spider 必须落在自己的缓存槽里，否则同名 siteKey
         // 会把别的配置的实例写进激活配置的槽位。命名空间为空时键与改动前逐字节相同。
-        return BaseLoader.get().getSpider(getNamespace(), getKey(), getApi(), getExt(), getJar());
+        return BaseLoader.get().getSpider(getNamespace(), getSpiderKey(), getApi(), getExt(), getJar());
     }
 
     public void save() {
@@ -550,6 +570,8 @@ public class Site implements Parcelable {
         dest.writeStringList(this.categories);
         dest.writeParcelable(this.style, flags);
         dest.writeByte(this.selected ? (byte) 1 : (byte) 0);
+        dest.writeString(this.namespace);
+        dest.writeString(this.spiderKey);
     }
 
     public static final Creator<Site> CREATOR = new Creator<>() {

@@ -210,6 +210,14 @@ public class BaseLoader {
         return jarLoader.dex(jar);
     }
 
+    public boolean isJarLoaded(String jar) {
+        return jarLoader.isLoaded(jar);
+    }
+
+    public String jarError(String jar) {
+        return jarLoader.errorOf(jar);
+    }
+
     public java.util.Set<String> activePluginKeys() {
         java.util.HashSet<String> keys = new java.util.HashSet<>();
         keys.addAll(jarLoader.activeKeys());
