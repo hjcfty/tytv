@@ -59,14 +59,6 @@ public final class WebHomeViewport {
         return new WebHomeViewport(safeTop, safeRight, safeBottom, safeLeft, safeBottom, 0, 0, 0, 0, 0, 0, mode, false);
     }
 
-    /**
-     * 壳子已强制留出底部安全区时，把传给网页的 safeBottom 归零，
-     * 防止自己用该变量留白的网页源重复留白。navigationBarHeight 保留真实值供参考。
-     */
-    public WebHomeViewport withSafeBottom(int value) {
-        return new WebHomeViewport(safeTop, safeRight, value, safeLeft, value, gestureLeft, gestureRight, gestureBottom, statusBarHeight, navigationBarHeight, keyboardBottom, chromeMode, systemBarsHidden);
-    }
-
     public WebHomeViewport withChrome(String mode, boolean hidden) {
         return new WebHomeViewport(safeTop, safeRight, safeBottom, safeLeft, safeBottomMax, gestureLeft, gestureRight, gestureBottom, statusBarHeight, navigationBarHeight, keyboardBottom, mode, hidden);
     }
