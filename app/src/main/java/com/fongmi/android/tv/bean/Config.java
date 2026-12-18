@@ -62,6 +62,13 @@ public class Config {
     @SerializedName("danmaku")
     private String danmaku;
 
+    /**
+     * 天扬应用 jar 抽源的来源整配置环境标记：这类 Config 只在内存里复刻直连接口，
+     * 绝不写数据库、不写 config_0 偏好，避免把来源接口塞进用户接口列表或顶掉原接口。
+     */
+    @Ignore
+    private transient boolean transientLocal;
+
     public static List<Config> arrayFrom(String str) {
         Type listType = TypeToken.getParameterized(List.class, Config.class).getType();
         List<Config> items = App.gson().fromJson(str, listType);
@@ -163,6 +170,15 @@ public class Config {
     public static Config find(Depot depot, int type) {
         Config item = AppDatabase.get().getConfigDao().find(depot.getUrl(), type);
         return item == null ? create(type, depot.getUrl(), depot.getName()) : item.type(type).name(depot.getName());
+    }
+
+    public boolean isTransientLocal() {
+        return transientLocal;
+    }
+
+    public Config setTransientLocal(boolean transientLocal) {
+        this.transientLocal = transientLocal;
+        return this;
     }
 
     public int getId() {
@@ -449,7 +465,7 @@ public class Config {
     }
 
     public Config insert() {
-        if (isEmpty()) return this;
+        if (transientLocal || isEmpty()) return this;
         ensureInterfaceKey();
         rememberAddressAliases(getUrls());
         if (TextUtils.isEmpty(identityResolutionState)) identityResolutionState = "unresolved";
@@ -460,7 +476,7 @@ public class Config {
     }
 
     public Config save() {
-        if (isEmpty()) return this;
+        if (transientLocal || isEmpty()) return this;
         ensureInterfaceKey();
         rememberAddressAliases(getUrls());
         if (TextUtils.isEmpty(identityResolutionState)) identityResolutionState = "unresolved";
@@ -471,13 +487,14 @@ public class Config {
     }
 
     public Config update() {
-        if (isEmpty()) return this;
+        if (transientLocal || isEmpty()) return this;
         setTime(System.currentTimeMillis());
         Prefers.put("config_" + getType(), getUrl());
         return save();
     }
 
     public void delete() {
+        if (transientLocal) return;
         AppDatabase.get().getConfigDao().delete(getUrl(), getType());
         History.delete(getId());
         Keep.delete(getId());

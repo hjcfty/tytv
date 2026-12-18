@@ -13,11 +13,13 @@ import com.github.catvod.utils.Util;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
@@ -40,10 +42,17 @@ public final class LocalSiteFactory {
         public final Site site;
         /** 非空表示 jar 预加载失败原因，调用方应明确提示而不是进空白页。 */
         public final String error;
+        /** true 表示已按来源整配置复刻直连环境（VodConfig 已切到来源配置）。 */
+        public final boolean fullEnv;
 
         Prepared(Site site, String error) {
+            this(site, error, false);
+        }
+
+        Prepared(Site site, String error, boolean fullEnv) {
             this.site = site;
             this.error = error == null ? "" : error;
+            this.fullEnv = fullEnv;
         }
     }
 
@@ -62,6 +71,82 @@ public final class LocalSiteFactory {
 
     public static String namespace(JSONObject obj) {
         return "ty-local:" + sourceId(obj);
+    }
+
+    // ---------- 来源整配置快照（按 sourceId 一份，不每源重复存 97 站） ----------
+
+    public static File snapshotFile(String sourceId) {
+        String safe = sourceId == null ? "local" : sourceId.replaceAll("[^A-Za-z0-9._-]", "_");
+        return new File(new File(localDir(), "sources"), safe + ".json");
+    }
+
+    public static boolean hasSnapshot(JSONObject obj) {
+        return loadSnapshot(obj) != null;
+    }
+
+    /** 保存来源整配置快照（导入/手动刷新解析时调用），原子写。root 须已拼好相对路径。 */
+    public static void saveSnapshot(String sourceId, String entryUrl, String baseUrl, JSONObject root) {
+        if (TextUtils.isEmpty(sourceId) || root == null || root.optJSONArray("sites") == null) return;
+        try {
+            JSONObject wrapper = new JSONObject();
+            wrapper.put("version", 1);
+            wrapper.put("sourceId", sourceId);
+            wrapper.put("entryUrl", entryUrl == null ? "" : entryUrl);
+            wrapper.put("baseUrl", baseUrl == null ? "" : baseUrl);
+            wrapper.put("updatedAt", System.currentTimeMillis());
+            wrapper.put("config", new JSONObject(root.toString()));
+            File file = snapshotFile(sourceId);
+            File dir = file.getParentFile();
+            if (dir != null && !dir.exists()) dir.mkdirs();
+            File temp = new File(dir, file.getName() + ".part");
+            try (OutputStreamWriter writer = new OutputStreamWriter(new FileOutputStream(temp), StandardCharsets.UTF_8)) {
+                writer.write(wrapper.toString());
+            }
+            if (file.exists() && !file.delete()) {
+                temp.delete();
+                return;
+            }
+            if (!temp.renameTo(file)) {
+                Path.copy(temp, file);
+                temp.delete();
+            }
+            SpiderDebug.log("ty-local", "source snapshot saved sourceId=%s sites=%s",
+                    sourceId, root.optJSONArray("sites").length());
+        } catch (Exception e) {
+            SpiderDebug.log("ty-local", "source snapshot save error sourceId=%s error=%s", sourceId, e.toString());
+        }
+    }
+
+    public static JSONObject loadSnapshot(JSONObject obj) {
+        try {
+            File file = snapshotFile(sourceId(obj));
+            if (!file.isFile()) return null;
+            String text = Path.read(file);
+            if (TextUtils.isEmpty(text)) return null;
+            JSONObject wrapper = new JSONObject(text);
+            JSONObject config = wrapper.optJSONObject("config");
+            if (config == null || config.optJSONArray("sites") == null) return null;
+            return wrapper;
+        } catch (Exception e) {
+            SpiderDebug.log("ty-local", "source snapshot load error error=%s", e.toString());
+            return null;
+        }
+    }
+
+    /** registry 里是否有这个内部 key（判断旧版把本地 key 写进接口 home 的遗留）。 */
+    public static boolean isLocalKey(String key) {
+        if (TextUtils.isEmpty(key)) return false;
+        try {
+            String text = Path.read(new File(localDir(), "registry.json"));
+            if (TextUtils.isEmpty(text)) return false;
+            JSONArray array = new JSONArray(text);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.optJSONObject(i);
+                if (obj != null && key.equals(obj.optString("key"))) return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
     }
 
     public static String sha256(String text) {
@@ -168,6 +253,9 @@ public final class LocalSiteFactory {
      * 必须在后台线程调用：在线 jar 会下载，下载版 jar 会复制到应用缓存。
      */
     public static Prepared prepare(JSONObject obj) {
+        // jar 抽源有来源整配置快照时走全环境：Guard 类 jar 可能校验当前配置域名、
+        // 站源表与 home 原 key，临时站挂在用户接口下会被静默拒成空白（第六十五刀真机实证）。
+        if ("jar".equals(obj.optString("type", "")) && hasSnapshot(obj)) return prepareFull(obj);
         Site site = build(obj);
         if (!"jar".equals(obj.optString("type", ""))) return new Prepared(site, "");
         String jar = site.getJar();
@@ -186,6 +274,57 @@ public final class LocalSiteFactory {
         } catch (Throwable e) {
             SpiderDebug.log("ty-local", "prepare jar error key=%s error=%s", site.getKey(), e.toString());
             return new Prepared(site, "jar 加载失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * jar 抽源全环境打开：以来源整配置快照为当前 VodConfig 环境、home 设原站 key，
+     * 完整复刻把来源接口填进点播接口直连的路径。原用户接口由 VodConfig 备份，
+     * 切回接口/打开非 jar 本地源时恢复，不写接口列表、不顶掉 config_0。
+     * 必须在后台线程调用。
+     */
+    public static Prepared prepareFull(JSONObject obj) {
+        JSONObject snapshot = loadSnapshot(obj);
+        if (snapshot == null) return new Prepared(build(obj), "来源整配置快照缺失，请手动刷新一次补全", false);
+        JSONObject root = snapshot.optJSONObject("config");
+        String entryUrl = obj.optString("jsonUrl", "");
+        if (TextUtils.isEmpty(entryUrl)) entryUrl = snapshot.optString("entryUrl", "");
+        if (TextUtils.isEmpty(entryUrl)) entryUrl = snapshot.optString("baseUrl", "");
+        String homeKey = obj.optString("siteKey", "");
+        JSONObject siteConfig = obj.optJSONObject("siteConfig");
+        if (TextUtils.isEmpty(homeKey) && siteConfig != null) homeKey = siteConfig.optString("key", "");
+        if (TextUtils.isEmpty(homeKey)) homeKey = obj.optString("key", "");
+        String jar = obj.optString("jar", "");
+        if (TextUtils.isEmpty(jar) && siteConfig != null) jar = siteConfig.optString("jar", "");
+        if (TextUtils.isEmpty(jar)) jar = root.optString("spider", "");
+        try {
+            if (obj.optInt("downloaded", 0) == 1 && !TextUtils.isEmpty(jar)) {
+                String error = copyDownloadedJarToCache(obj, jar);
+                if (!TextUtils.isEmpty(error)) return new Prepared(build(obj), error, false);
+            }
+            JSONObject effectiveRoot = new JSONObject(root.toString());
+            // 下载版全环境仍用本地已下载 jar 身份（已复制缓存），不因快照 spider 更新偷偷在线下载新 jar；
+            // 上游有更新仍靠手动刷新标「有更新」+重新下载覆盖。
+            if (obj.optInt("downloaded", 0) == 1 && !TextUtils.isEmpty(jar)) effectiveRoot.put("spider", jar);
+            JsonObject config = JsonParser.parseString(effectiveRoot.toString()).getAsJsonObject();
+            Site home = VodConfig.get().activateLocalSource(sourceId(obj), entryUrl, config, homeKey, obj.optString("key", ""));
+            if (home == null || home.isEmpty()) {
+                return new Prepared(build(obj), "来源配置里找不到原站「" + homeKey + "」，请手动刷新一次", false);
+            }
+            String siteJar = TextUtils.isEmpty(home.getJar()) ? jar : home.getJar();
+            if (!TextUtils.isEmpty(siteJar)) {
+                BaseLoader.get().parseJar(siteJar, true);
+                if (!BaseLoader.get().isJarLoaded(siteJar)) {
+                    String error = BaseLoader.get().jarError(siteJar);
+                    return new Prepared(home, TextUtils.isEmpty(error) ? "jar 加载失败，请手动刷新或重新下载该源" : error, true);
+                }
+            }
+            SpiderDebug.log("ty-local", "full env ready sourceId=%s home=%s sites=%s configUrl=%s",
+                    sourceId(obj), home.getKey(), VodConfig.get().getSites().size(), VodConfig.getUrl());
+            return new Prepared(home, "", true);
+        } catch (Throwable e) {
+            SpiderDebug.log("ty-local", "prepare full error key=%s error=%s", obj.optString("key", ""), e.toString());
+            return new Prepared(build(obj), "来源整配置加载失败：" + e.getMessage(), false);
         }
     }
 

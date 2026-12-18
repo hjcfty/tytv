@@ -8,8 +8,10 @@ import androidx.collection.ArrayMap;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.api.loader.BaseLoader;
 import com.fongmi.android.tv.bean.Class;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.event.CatWebEvent;
@@ -67,6 +69,12 @@ public class SiteApi {
             return result;
         } catch (Exception e) {
             SiteHealthStore.recordHome(site, false, 0, System.currentTimeMillis() - start, e.getMessage());
+            if (VodConfig.get().isLocalJarHome(site)) {
+                String msg = "本地 jar 源首页失败：" + e.getClass().getSimpleName() + " " + e.getMessage()
+                        + "（jar " + (BaseLoader.get().isJarLoaded(site.getJar()) ? "已加载" : "未加载")
+                        + "，配置 " + VodConfig.getUrl() + "，站数 " + VodConfig.get().getSites().size() + "）";
+                com.fongmi.android.tv.App.post(() -> Notify.show(msg));
+            }
             throw e;
         }
     }
@@ -85,6 +93,20 @@ public class SiteApi {
             List<Vod> list = Result.fromJson(video).getList();
             if (!list.isEmpty()) result.setList(list);
             setTypes(site, result);
+            // 本地 jar 源首页为空不再静默空白：把 jar/Init/home 返回长度摆出来，
+            // 正常源不弹，只有天扬应用抽的 jar 源为空时才提示。
+            if (result.getTypes().isEmpty() && result.getList().isEmpty()
+                    && VodConfig.get().isLocalJarHome(site)) {
+                String jarError = BaseLoader.get().jarError(site.getJar());
+                String msg = "本地 jar 源首页为空：homeContent 返回 " + (home == null ? 0 : home.length())
+                        + " 字，homeVideo 返回 " + (video == null ? 0 : video.length()) + " 字，jar "
+                        + (BaseLoader.get().isJarLoaded(site.getJar()) ? "已加载" : "未加载")
+                        + (jarError.isEmpty() ? "" : "（" + jarError + "）")
+                        + "，配置 " + VodConfig.getUrl() + "，站数 " + VodConfig.get().getSites().size()
+                        + "，home " + site.getKey();
+                SpiderDebug.log("ty-local", msg);
+                com.fongmi.android.tv.App.post(() -> Notify.show(msg));
+            }
             return result;
         } else if (site.getType() == 4) {
             ArrayMap<String, String> params = new ArrayMap<>();

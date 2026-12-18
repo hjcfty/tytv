@@ -124,11 +124,13 @@ public class JarLoader {
         String cachePath = Path.jar().getAbsolutePath();
         SpiderDebug.log("jar-loader", "load start key=%s file=%s size=%s cache=%s", key, file.getAbsolutePath(), file.length(), cachePath);
         DexClassLoader loader = new CspDexClassLoader(file.getAbsolutePath(), cachePath, cachePath, App.get().getClassLoader());
-        invokeInit(key, loader);
+        String initError = invokeInit(key, loader);
         invokeNetworkCompat(key, loader);
         invokeProxy(key, loader);
         loaders.put(key, loader);
-        errors.remove(key);
+        // Init 失败不等于 dex 没加载：保留原因供首页空白诊断，不再被 load 成功清掉。
+        if (initError.isEmpty()) errors.remove(key);
+        else errors.put(key, initError);
         SpiderDebug.log("jar-loader", "load done key=%s cost=%sms", key, System.currentTimeMillis() - start);
     }
 
@@ -171,7 +173,7 @@ public class JarLoader {
         }
     }
 
-    private void invokeInit(String key, DexClassLoader loader) {
+    private String invokeInit(String key, DexClassLoader loader) {
         long start = System.currentTimeMillis();
         try {
             SpiderDebug.log("jar-loader", "jar init start key=%s", key);
@@ -179,10 +181,12 @@ public class JarLoader {
             Method method = clz.getMethod("init", Context.class);
             method.invoke(clz, SpiderContext.wrap(App.get()));
             SpiderDebug.log("jar-loader", "jar init done key=%s cost=%sms", key, System.currentTimeMillis() - start);
+            return "";
         } catch (Throwable e) {
             SpiderDebug.log("jar-loader", "jar init error key=%s cost=%sms error=%s", key, System.currentTimeMillis() - start, error(e));
             SpiderDebug.log("jar-loader", e);
             e.printStackTrace();
+            return "jar Init 失败：" + error(e);
         }
     }
 

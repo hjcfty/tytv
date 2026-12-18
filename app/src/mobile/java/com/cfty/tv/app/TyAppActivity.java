@@ -1819,6 +1819,17 @@ public class TyAppActivity extends Activity {
             refreshList();
             return;
         }
+        // 当前在 jar 来源整配置全环境里打开非 jar 本地源：先恢复原用户接口，
+        // 临时站不能挂在来源配置的站源表上。恢复失败也继续打开，不把用户晾在列表。
+        if (VodConfig.get().isLocalSourceActive() && !"jar".equals(item.type)) {
+            toast("正在恢复原接口…");
+            VodConfig.load(VodConfig.get().getUserConfigBackup(), new Callback() {
+                @Override public void success() { runOnUiThread(() -> applyLocal(item)); }
+                @Override public void error(String msg) { runOnUiThread(() -> applyLocal(item)); }
+                @Override public void noConfig() { runOnUiThread(() -> applyLocal(item)); }
+            });
+            return;
+        }
         if (!VodConfig.get().getSites().isEmpty()) {
             applyLocal(item);
             return;
@@ -1842,6 +1853,17 @@ public class TyAppActivity extends Activity {
         new Thread(() -> {
             LocalSiteFactory.Prepared prepared;
             try {
+                // 旧已导入 jar 源没有来源整配置快照：只补拉一次来源配置存快照再全环境打开。
+                // 这是迁移补全不是更新检查；已有快照后点开不再拉接口，更新仍纯手动刷新。
+                if ("jar".equals(item.type) && !TextUtils.isEmpty(item.jsonUrl)
+                        && !LocalSiteFactory.hasSnapshot(itemToJson(item))) {
+                    try {
+                        String[] fetched = fetchConfig(item.jsonUrl, 8000, 12000);
+                        parseJsonSources(fetched[1], fetched[0], item.jsonUrl, new ArrayList<>(), new int[]{0});
+                    } catch (Exception ignored) {
+                        // 补拉失败走临时站兜底，首页空白诊断会说明原因。
+                    }
+                }
                 prepared = LocalSiteFactory.prepare(itemToJson(item));
             } catch (Exception e) {
                 prepared = null;
@@ -2239,6 +2261,38 @@ public class TyAppActivity extends Activity {
         String sourceId = !TextUtils.isEmpty(configSourceUrl)
                 ? "src-" + sha256(configSourceUrl.trim().getBytes(StandardCharsets.UTF_8)).substring(0, 16)
                 : "local-" + sha256(jsonText.getBytes(StandardCharsets.UTF_8)).substring(0, 16);
+        // 来源整配置快照按 sourceId 存一份（相对路径拼好）：jar 源打开时以它复刻直连环境，
+        // Guard 校验当前配置域名/站源表/home 原 key 时不再被临时站静默拒成空白。
+        try {
+            JSONObject snapshotRoot = new JSONObject(root.toString());
+            String resolvedTopSpider = resolveJarField(topSpider, baseUrl);
+            if (resolvedTopSpider != null) snapshotRoot.put("spider", resolvedTopSpider);
+            JSONArray snapshotSites = snapshotRoot.optJSONArray("sites");
+            if (snapshotSites != null) {
+                for (int i = 0; i < snapshotSites.length(); i++) {
+                    JSONObject site = snapshotSites.optJSONObject(i);
+                    if (site == null) continue;
+                    String siteJar = site.optString("jar").trim();
+                    if (!siteJar.isEmpty()) {
+                        String resolved = resolveJarField(siteJar, baseUrl);
+                        if (resolved != null) site.put("jar", resolved);
+                    }
+                    for (String field : new String[]{"api", "playUrl", "homePage"}) {
+                        String value = site.optString(field).trim();
+                        if (value.isEmpty() || value.startsWith("csp_")) continue;
+                        String resolved = resolveApiUrl(value, baseUrl);
+                        if (resolved != null) site.put(field, resolved);
+                    }
+                    Object extValue = site.opt("ext");
+                    if (extValue instanceof String && !((String) extValue).trim().isEmpty()) {
+                        String resolved = resolveApiUrl(((String) extValue).trim(), baseUrl);
+                        if (resolved != null) site.put("ext", resolved);
+                    }
+                }
+            }
+            LocalSiteFactory.saveSnapshot(sourceId, configSourceUrl, baseUrl, snapshotRoot);
+        } catch (Exception ignored) {
+        }
         for (int i = 0; i < sites.length(); i++) {
             JSONObject obj = sites.optJSONObject(i);
             if (obj == null) continue;
