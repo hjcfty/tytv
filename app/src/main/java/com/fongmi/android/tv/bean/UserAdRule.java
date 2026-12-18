@@ -60,16 +60,6 @@ public class UserAdRule {
         this.createdAt = System.currentTimeMillis();
     }
 
-    public static UserAdRule fromAiResult(AdDetectionResult result, String siteKey) {
-        UserAdRule rule = new UserAdRule();
-        rule.name = "AI生成_" + System.currentTimeMillis();
-        rule.source = SOURCE_AI;
-        rule.siteKey = siteKey;
-        rule.hosts = new ArrayList<>(result.getHostsBlacklist());
-        rule.regex = new ArrayList<>(result.getRegexPatterns());
-        rule.exclude = new ArrayList<>(result.getExcludePatterns());
-        return rule;
-    }
 
     public static UserAdRule createManual(String name) {
         UserAdRule rule = new UserAdRule();

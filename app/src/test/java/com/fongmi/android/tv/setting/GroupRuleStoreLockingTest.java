@@ -13,14 +13,10 @@ public class GroupRuleStoreLockingTest {
 
     @Test
     public void storesInvalidateConfigOnlyAfterLeavingTheirPrivateLock() throws Exception {
-        String aiStore = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "setting", "AiGroupRuleStore.java")));
         String userStore = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "setting", "GroupRuleStore.java")));
 
-        assertFalse(aiStore.contains("public static synchronized"));
         assertFalse(userStore.contains("public static synchronized"));
-        assertTrue(aiStore.contains("private static final Object LOCK"));
         assertTrue(userStore.contains("private static final Object LOCK"));
-        assertTrue(aiStore.contains("}\n        GroupRuleConfig.invalidate();"));
         assertTrue(userStore.contains("}\n        GroupRuleConfig.invalidate();"));
     }
 

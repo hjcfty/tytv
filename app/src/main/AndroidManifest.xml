@@ -51,11 +51,6 @@
             android:name="android.max_aspect"
             android:value="2.5" />
 
-        <activity
-            android:name=".ui.activity.FollowingActivity"
-            android:exported="false"
-            android:launchMode="singleTop" />
-
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.provider"
@@ -80,13 +75,11 @@
             <meta-data
                 android:name="com.fongmi.android.tv.Startup"
                 android:value="androidx.startup" />
-            <!-- Some TV firmware defaults the app to device-protected storage. -->
+            <!-- Some TV firmware defaults the app to device-protected storage; App initializes
+                 WorkManager manually (legacy following-work cleanup only). -->
             <meta-data
                 android:name="androidx.work.WorkManagerInitializer"
                 tools:node="remove" />
-            <meta-data
-                android:name="com.fongmi.android.tv.following.FollowingWorkInitializer"
-                android:value="androidx.startup" />
         </provider>
 
         <activity
@@ -109,31 +102,6 @@
             android:name=".ui.web.CatWebActivity"
             android:exported="false"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode" />
-
-        <activity
-            android:name=".lab.LabActivity"
-            android:exported="false"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
-            android:theme="@style/Theme.App.Lab" />
-
-        <activity
-            android:name=".lab.LabDetailActivity"
-            android:exported="false"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
-            android:theme="@style/Theme.App.Lab" />
-
-        <activity
-            android:name=".lab.LabOutputActivity"
-            android:exported="false"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
-            android:theme="@style/Theme.App.Lab" />
-
-        <activity
-            android:name=".lab.LabTerminalActivity"
-            android:exported="false"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
-            android:theme="@style/Theme.App.Lab"
-            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ui.activity.PlaybackRecoveryActivity"
@@ -183,12 +151,6 @@
             android:name=".remote.RemoteAgentService"
             android:exported="false"
             android:foregroundServiceType="dataSync|connectedDevice"
-            android:stopWithTask="false" />
-
-        <service
-            android:name=".lab.LabRuntimeService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync"
             android:stopWithTask="false" />
 
         <service

@@ -120,10 +120,6 @@ public class ThemeBinderFocusRingBehaviorTest {
             "selector_config_history_item",
             "selector_site_item",
             "selector_group_button",
-            // 与 shape_search_hot_word_focused 的填充/圆角/内边距完全相同（black_40 + 8dp + 无内边距），
-            // 只有描边不同（2dp @color/accent vs token ?attr/tvFocusRing）。描边无公开 getter，
-            // 因此靠位图指纹区分——本项就是防止「签名相同即改写」的碰撞回归。
-            "selector_lab_icon_btn",
     };
 
     @Test

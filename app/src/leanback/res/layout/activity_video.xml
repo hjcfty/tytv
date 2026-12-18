@@ -842,28 +842,6 @@
                 app:drawableStartCompat="@drawable/ic_detail_keep_off" />
 
             <com.google.android.material.textview.MaterialTextView
-                android:id="@+id/following"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="16dp"
-                android:background="@drawable/selector_video_item"
-                android:drawablePadding="6dp"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:gravity="center"
-                android:minWidth="96dp"
-                android:visibility="gone"
-                android:nextFocusLeft="@id/keep"
-                android:nextFocusRight="@id/tmdbRematch"
-                android:nextFocusUp="@id/actor"
-                android:nextFocusDown="@id/tmdbCast"
-                android:singleLine="true"
-                android:text="@string/following_add"
-                android:textColor="?attr/webhtvColorOnWallpaper"
-                android:textSize="16sp"
-                app:drawableStartCompat="@drawable/ic_home_following" />
-
-            <com.google.android.material.textview.MaterialTextView
                 android:id="@+id/tmdbRematch"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -1320,112 +1298,17 @@
             android:clipToPadding="false"
             android:descendantFocusability="afterDescendants"
             android:focusable="true"
-            android:nextFocusDown="@id/tmdbPersonalTmdbRecommendations"
             android:nextFocusUp="@id/tmdbCrew"
             android:paddingStart="24dp"
             android:paddingEnd="24dp"
             android:visibility="gone" />
 
-        <!-- 个性推荐 · TMDB -->
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/tmdbPersonalTmdbRecommendationsLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="24dp"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="8dp"
-            android:text="@string/tmdb_personal_recommendations_tmdb_label"
-            android:textColor="?attr/webhtvColorOnWallpaper"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
 
-        <androidx.leanback.widget.HorizontalGridView
-            android:id="@+id/tmdbPersonalTmdbRecommendations"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:descendantFocusability="afterDescendants"
-            android:focusable="true"
-            android:nextFocusDown="@id/tmdbPersonalDoubanRecommendations"
-            android:nextFocusUp="@id/tmdbRecommendations"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:visibility="gone" />
 
-        <!-- 个性推荐 · 豆瓣 -->
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/tmdbPersonalDoubanRecommendationsLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="24dp"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="8dp"
-            android:text="@string/tmdb_personal_recommendations_douban_label"
-            android:textColor="?attr/webhtvColorOnWallpaper"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
 
-        <androidx.leanback.widget.HorizontalGridView
-            android:id="@+id/tmdbPersonalDoubanRecommendations"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:descendantFocusability="afterDescendants"
-            android:focusable="true"
-            android:nextFocusDown="@id/tmdbPersonalAiRecommendations"
-            android:nextFocusUp="@id/tmdbPersonalTmdbRecommendations"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:visibility="gone" />
 
-        <!-- 个性推荐 · 智能 -->
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/tmdbPersonalAiRecommendationsLabel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="24dp"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="8dp"
-            android:text="@string/tmdb_personal_recommendations_ai_label"
-            android:textColor="?attr/webhtvColorOnWallpaper"
-            android:textSize="18sp"
-            android:textStyle="bold"
-            android:visibility="gone" />
 
-        <androidx.leanback.widget.HorizontalGridView
-            android:id="@+id/tmdbPersonalAiRecommendations"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:descendantFocusability="afterDescendants"
-            android:focusable="true"
-            android:nextFocusDown="@id/quick"
-            android:nextFocusUp="@id/tmdbPersonalDoubanRecommendations"
-            android:paddingStart="24dp"
-            android:paddingEnd="24dp"
-            android:visibility="gone" />
 
-        <com.google.android.material.textview.MaterialTextView
-            android:id="@+id/tmdbPersonalAiReason"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="24dp"
-            android:layout_marginTop="4dp"
-            android:layout_marginEnd="24dp"
-            android:layout_marginBottom="16dp"
-            android:ellipsize="end"
-            android:lineSpacingExtra="2dp"
-            android:maxLines="2"
-            android:textColor="?attr/webhtvColorOnWallpaper"
-            android:textSize="15sp"
-            android:visibility="gone" />
 
         <androidx.leanback.widget.HorizontalGridView
             android:id="@+id/part"

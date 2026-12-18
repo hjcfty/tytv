@@ -21,14 +21,10 @@ import static org.junit.Assert.assertTrue;
  * 用户报告（两张实机截图）：
  * 1. 关于 WebHomeTV 弹窗的 `检查更新 / 加速源 / 我已知悉` 三个按钮和右下角齿轮图标，
  *    D-pad 焦点移上去基本看不出来；
- * 2. 追更页顶栏 `检查更新/全部已读/显示全部/导入订阅` 与卡片内
- *    `继续看/检查/标记已读/提醒开/换源/取消追更` 同样看不出焦点位置。
  *
  * 根因是"焦点态只改填充色，而填充色本身就是主题色"：
  * `ThemeTokens` 冻结色板里 `colorFocus == colorPrimary`（light `#0B57D0` / dark `#A8C7FA`），
- * 于是 `dialog_primary_button_bg.xml` 的 focused 与 default 解析结果字节相同，
- * `following_button_primary_bg.xml` 的 focused(`webhtv_color_focus`) 与
- * default(`following_accent` = `webhtv_color_primary`) 在 TV 上也字节相同。
+ * 于是 `dialog_primary_button_bg.xml` 的 focused 与 default 解析结果字节相同。
  *
  * 2026-10-19 第二轮（用户反馈"高亮边框颜色和按钮本身的颜色太接近"）：只补环仍然不够。
  * 环色对浅色填充确实有 7.50:1，但环的**外沿**贴在弹窗面板上只有 1.05:1（夜间）/
@@ -50,8 +46,6 @@ public class TvFocusRingContractTest {
     private static final String DIMENS = "app/src/main/res/values/webhtv_dimens.xml";
     private static final String ABOUT_LAYOUT = "app/src/main/res/layout/dialog_about.xml";
     private static final String ABOUT_ICON = "app/src/main/res/drawable/about_primary_icon_button.xml";
-    private static final String FOLLOWING_ITEM = "app/src/main/res/layout/item_following.xml";
-    private static final String FOLLOWING_LEANBACK = "app/src/leanback/res/layout/activity_following.xml";
 
     private static final String RING_PRIMARY = "app/src/main/res/color/focus_ring_primary.xml";
     private static final String RING_PRIMARY_CONTAINER = "app/src/main/res/color/focus_ring_primary_container.xml";
@@ -96,8 +90,7 @@ public class TvFocusRingContractTest {
     }
 
     /**
-     * 环色只能配对**焦点态实际填充色**。这是实机验收暴露出的一类真缺陷：
-     * `following_button_*_bg` 聚焦时填充会变成 FOCUS 色（冻结色板里 == primary），
+     * 环色只能配对**焦点态实际填充色**：聚焦填充变成 FOCUS 色（冻结色板里 == primary）时，
      * 若环仍取 `on_secondary_container`，环与填充只有 1.33:1，焦点依旧看不见；
      * 同理 `?attr/colorErrorContainer` 填充配 `on_error` 只有 1.40:1。
      *
@@ -960,9 +953,8 @@ public class TvFocusRingContractTest {
         assertTrue("焦点环宽度 token 只能声明一次",
                 read(DIMENS).split("webhtv_focus_ring_width", -1).length == 2);
         // 报告涉及的两个页面必须引用同一个 token，且带焦点环的控件不允许写死描边宽度。
-        // 注意：布局里可能有与焦点无关的描边（例如 item_following 的 MaterialCardView
-        // 卡片外框 1dp），因此只约束真正带 focus_ring_ 环色的那个控件。
-        for (String layout : new String[]{ABOUT_LAYOUT, FOLLOWING_ITEM, FOLLOWING_LEANBACK}) {
+        // 注意：布局里可能有与焦点无关的描边，因此只约束真正带 focus_ring_ 环色的那个控件。
+        for (String layout : new String[]{ABOUT_LAYOUT}) {
             String body = values(read(layout));
             assertTrue(layout + " 必须引用统一焦点环宽度 token", body.contains(WIDTH));
             int cursor = 0;
@@ -1017,59 +1009,13 @@ public class TvFocusRingContractTest {
                 gear.contains("android:color=\"@color/transparent\""));
     }
 
-    @Test
-    public void followingActionButtonsShowABorderRingMatchingTheirFill() throws Exception {
-        // 卡片内 action 按钮：填充家族决定环色。
-        String item = values(read(FOLLOWING_ITEM));
-        String[][] expected = {
-                {"nextSeason", "@color/focus_ring_secondary"},
-                {"continuePlay", "@color/focus_ring_primary_container"},
-                {"check", "@color/focus_ring_secondary"},
-                // read 的 backgroundTint 是 following_button_secondary_bg，它在聚焦时把填充
-                // 换成 FOCUS 色，所以环必须按 primary 家族配对，不能按常态的 secondary 容器。
-                {"read", "@color/focus_ring_primary"},
-                {"notify", "@color/focus_ring_secondary"},
-                {"sourceChange", "@color/focus_ring_secondary"},
-                {"delete", "@color/focus_ring_error"},
-        };
-        for (String[] entry : expected) {
-            int start = item.indexOf("android:id=\"@+id/" + entry[0] + "\"");
-            assertTrue(entry[0] + " 必须存在于 item_following 布局", start >= 0);
-            int end = item.indexOf("/>", start);
-            String button = item.substring(start, end);
-            assertTrue(entry[0] + " 必须带统一宽度的描边环",
-                    button.contains("app:strokeWidth=\"" + WIDTH + "\""));
-            assertTrue(entry[0] + " 的环色必须与它的填充配对",
-                    button.contains("app:strokeColor=\"" + entry[1] + "\""));
-        }
-
-        // 顶栏 4 个按钮：check 与其余三个都用 following_button_*_bg，聚焦填充同为 FOCUS 色。
-        String bar = values(read(FOLLOWING_LEANBACK));
-        String[][] header = {
-                {"check", "@color/focus_ring_primary"},
-                {"readAll", "@color/focus_ring_primary"},
-                {"filter", "@color/focus_ring_primary"},
-                {"alistImport", "@color/focus_ring_primary"},
-        };
-        for (String[] entry : header) {
-            int start = bar.indexOf("android:id=\"@+id/" + entry[0] + "\"");
-            assertTrue(entry[0] + " 必须存在于 leanback activity_following 布局", start >= 0);
-            int end = bar.indexOf("/>", start);
-            String button = bar.substring(start, end);
-            assertTrue(entry[0] + " 必须带统一宽度的描边环",
-                    button.contains("app:strokeWidth=\"" + WIDTH + "\""));
-            assertTrue(entry[0] + " 的环色必须与它的填充配对",
-                    button.contains("app:strokeColor=\"" + entry[1] + "\""));
-        }
-    }
-
     /**
      * 不变量：带描边环的控件必须同时声明背景填充，否则"环色 = 填充的配对 on-色"
      * 这个前提就不成立，环会贴在面板背景上而失去对比度保证。
      */
     @Test
     public void everyRingedControlStillDeclaresItsFill() throws Exception {
-        for (String layout : new String[]{ABOUT_LAYOUT, FOLLOWING_ITEM, FOLLOWING_LEANBACK}) {
+        for (String layout : new String[]{ABOUT_LAYOUT}) {
             String body = values(read(layout));
             int cursor = 0;
             int checked = 0;

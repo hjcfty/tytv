@@ -103,15 +103,9 @@ public class PlayerPlaybackRegressionSourceTest {
         assertFocusRefreshAfter(leanback,
                 "private void setQualityVisible(boolean visible)",
                 "PlayerButtonSetting.apply(mBinding.control.action.actionQuality, PlayerButtonSetting.QUALITY,");
-        assertFocusRefreshAfter(leanback,
-                "private void setAdFeedbackVisible()",
-                "mBinding.control.action.adFeedback.setVisibility");
         assertFocusRefreshAfter(mobile,
                 "private void setQualityVisible(boolean visible)",
                 "PlayerButtonSetting.apply(mBinding.control.action.actionQuality, PlayerButtonSetting.QUALITY,");
-        assertFocusRefreshAfter(mobile,
-                "private void setAdFeedbackVisible()",
-                "mBinding.control.action.adFeedback.setVisibility");
 
         int refresh = leanback.indexOf("private void applyActionButtonVisibility()");
         int refreshEnd = leanback.indexOf("\n    private ", refresh + 1);
@@ -156,7 +150,6 @@ public class PlayerPlaybackRegressionSourceTest {
                 "new Item(SEARCH, R.string.play_search)",
                 "new Item(PARSE, R.string.parse)",
                 "new Item(DISPLAY, R.string.control_display)",
-                "new Item(AD_FEEDBACK, R.string.play_ad_feedback)",
                 "new Item(CAST, R.string.play_cast)",
                 "new Item(TIMER, R.string.play_timer)"
         };
@@ -168,7 +161,6 @@ public class PlayerPlaybackRegressionSourceTest {
                 "addActionButton(PlayerButtonSetting.QUALITY, mBinding.control.action.actionQuality);",
                 "addActionButton(PlayerButtonSetting.KARAOKE, mBinding.control.action.karaoke);",
                 "addActionButton(PlayerButtonSetting.IMMERSIVE_AUDIO, mBinding.control.action.immersiveAudio);",
-                "addActionButton(PlayerButtonSetting.AD_FEEDBACK, mBinding.control.action.adFeedback);",
                 "addActionButton(PlayerButtonSetting.CAST, mBinding.control.action.cast);",
                 "addActionButton(PlayerButtonSetting.TIMER, mBinding.control.action.timer);"
         };
@@ -177,17 +169,14 @@ public class PlayerPlaybackRegressionSourceTest {
         String[] mobileMappings = {
                 "addActionButton(PlayerButtonSetting.QUALITY, mBinding.control.action.actionQuality);",
                 "addActionButton(PlayerButtonSetting.KARAOKE, mBinding.control.action.karaoke);",
-                "addActionButton(PlayerButtonSetting.AD_FEEDBACK, mBinding.control.action.adFeedback);"
         };
         for (String mapping : mobileMappings) assertTrue("mobile VideoActivity is missing " + mapping, mobile.contains(mapping));
 
         String[] tmdbMappings = {
                 "buttons.put(PlayerButtonSetting.QUALITY, binding.playerQuality);",
                 "buttons.put(PlayerButtonSetting.PARSE, binding.playerParse);",
-                "buttons.put(PlayerButtonSetting.AD_FEEDBACK, binding.playerAdFeedback);",
                 "buttons.put(PlayerButtonSetting.DISPLAY, binding.playerDisplay);",
                 "buttons.put(PlayerButtonSetting.QUALITY, detailActionView(R.id.actionQuality, View.class));",
-                "buttons.put(PlayerButtonSetting.AD_FEEDBACK, detailActionView(R.id.adFeedback, View.class));"
         };
         for (String mapping : tmdbMappings) assertTrue("TmdbDetailActivity is missing " + mapping, tmdb.contains(mapping));
 
@@ -450,7 +439,6 @@ public class PlayerPlaybackRegressionSourceTest {
 
         assertUsesSharedSwitch("fusion inline", tmdb, new String[]{
                 "PlayerButtonSetting.apply(binding.playerParse, PlayerButtonSetting.PARSE,",
-                "PlayerButtonSetting.apply(binding.playerAdFeedback, PlayerButtonSetting.AD_FEEDBACK, inlineAdFeedback);",
                 "PlayerButtonSetting.apply(binding.playerQuality, PlayerButtonSetting.QUALITY, inlineQuality);",
                 // 融合模式悬浮图标按钮（上/下集、投屏、弹幕）按既有契约不随「播放器按钮」变，TmdbDetailActivityLayoutTest 已单独钉住。
                 "detailControlView(R.id.prev, View.class).setVisibility(!locked && hasPlayer && episodeCount >= 2 ? View.VISIBLE : View.GONE);",

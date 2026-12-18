@@ -32,9 +32,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>宿主复用已注册的 {@link AppBrandingActivity}：新增 Manifest 条目会扩大测试对生产配置的
  * 侵入面，而渲染逻辑对宿主类型并无要求。
  *
- * <p><b>为什么不用 FollowingActivity。</b>它缺少必需 Intent 参数时会在 onCreate 里直接
- * {@code finish()}（{@code FollowingActivity.java:114}），Activity 随即销毁，
- * {@code onActivity} 抛 "Activity has been destroyed already"。
+ * <p>宿主不能选那种缺少必需 Intent 参数时会在 onCreate 里直接 {@code finish()} 的
+ * Activity：它随即销毁，{@code onActivity} 会抛 "Activity has been destroyed already"。
  */
 @RunWith(AndroidJUnit4.class)
 public class PluginUiPresenterDeviceTest {

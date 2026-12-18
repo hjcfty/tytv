@@ -94,7 +94,6 @@ public class WebThemeDetailActivity extends BaseActivity implements HomeWebContr
             return;
         }
         tmdbAdapter = new TmdbUIAdapter(this);
-        tmdbAdapter.setPersonalAiUpdateListener(this::publishTmdbMetadata);
         controller = new HomeWebController(this, mBinding.web, this);
         controller.setViewport(getViewport());
         boolean accepted;
@@ -138,7 +137,7 @@ public class WebThemeDetailActivity extends BaseActivity implements HomeWebContr
         if (event == null || controller == null || tmdbAdapter == null || event.getVod() != tmdbVod) return;
         RefreshEvent.Type type = event.getType();
         if (type != RefreshEvent.Type.VOD_CORE && type != RefreshEvent.Type.VOD_RECOMMENDATIONS
-                && type != RefreshEvent.Type.VOD_PERSONAL && type != RefreshEvent.Type.VOD_EPISODE_TITLES) return;
+                && type != RefreshEvent.Type.VOD_EPISODE_TITLES) return;
         publishTmdbMetadata();
     }
 
@@ -150,10 +149,7 @@ public class WebThemeDetailActivity extends BaseActivity implements HomeWebContr
                 tmdbAdapter.getCast(),
                 tmdbAdapter.getCreators(),
                 tmdbAdapter.getPhotos(),
-                tmdbAdapter.getRecommendations(),
-                tmdbAdapter.getPersonalTmdbRecommendations(),
-                tmdbAdapter.getPersonalDoubanRecommendations(),
-                tmdbAdapter.getPersonalAiRecommendations()));
+                tmdbAdapter.getRecommendations()));
         controller.dispatchDetailChanged();
     }
 

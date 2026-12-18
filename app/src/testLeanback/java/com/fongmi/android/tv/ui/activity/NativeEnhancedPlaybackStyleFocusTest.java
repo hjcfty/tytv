@@ -233,8 +233,7 @@ public class NativeEnhancedPlaybackStyleFocusTest {
         assertTrue("TMDB 行初始化方法必须存在", start >= 0 && end > start);
         String body = source.substring(start, end);
         for (String row : new String[]{"tmdbCast", "tmdbPhotos", "tmdbPosters", "tmdbCrew", "tmdbRelatedVideos",
-                "tmdbRecommendations", "tmdbPersonalTmdbRecommendations", "tmdbPersonalDoubanRecommendations",
-                "tmdbPersonalAiRecommendations"}) {
+                "tmdbRecommendations"}) {
             assertTrue(row + " 必须配置 rowHeight，否则行高塌陷为 0、卡片不可见",
                     body.contains("mBinding." + row + ".setRowHeight("));
         }

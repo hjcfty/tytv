@@ -16,8 +16,7 @@ import java.util.Objects;
 /**
  * 观影报告本地统计生成器。
  * <p>
- * 纯本地计算,不依赖网络与 AI。即使未配置 AI,也能产出完整的基础报告。
- * AI 深度分析由 {@link ViewingReportAiAnalyzer} 在此结果之上叠加。
+ * 纯本地计算,不依赖网络。
  */
 public class ViewingReportGenerator {
 

@@ -18,13 +18,6 @@ public class SettingPlaybackDefaultsTest {
         assertTrue(source.contains("Prefers.getBoolean(\"subtitle_auto_match\", false)"));
     }
 
-    @Test
-    public void subtitleAiConcurrencyDefaultsToTwo() throws Exception {
-        String source = read(sourcePath().resolve(Path.of("com", "fongmi", "android", "tv", "setting", "Setting.java")));
-
-        assertTrue(source.contains("Prefers.getInt(\"subtitle_ai_max_concurrency\", 2)"));
-        assertTrue(source.contains("Prefers.getInt(\"subtitle_ai_chunk_count\", 2)"));
-    }
 
     @Test
     public void tmdbSettingsLiveUnderDedicatedSettings() throws Exception {
@@ -52,33 +45,6 @@ public class SettingPlaybackDefaultsTest {
         assertFalse(leanbackLayout.contains("@+id/tmdbModel"));
     }
 
-    @Test
-    public void aiSettingsLiveUnderDedicatedSettings() throws Exception {
-        Path root = moduleRoot();
-        String mobileHome = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting.xml")));
-        String leanbackHome = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting.xml")));
-        String mobileLayout = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_ai.xml")));
-        String leanbackLayout = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_ai.xml")));
-        String mobilePersonal = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_personal.xml")));
-        String leanbackPersonal = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_personal.xml")));
-        String mobileEnhance = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_enhance.xml")));
-        String leanbackEnhance = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_enhance.xml")));
-        String mobileSubtitle = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_subtitle.xml")));
-        String leanbackSubtitle = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_subtitle.xml")));
-
-        assertTrue(mobileHome.contains("@+id/ai"));
-        assertTrue(leanbackHome.contains("@+id/ai"));
-        for (String id : new String[]{"aiRecommendation", "personalRecommendation", "recommendationFeedback", "subtitleRealtimeModel", "subtitleAiSettings"}) {
-            assertTrue(mobileLayout.contains("@+id/" + id));
-            assertTrue(leanbackLayout.contains("@+id/" + id));
-            assertFalse(mobilePersonal.contains("@+id/" + id));
-            assertFalse(leanbackPersonal.contains("@+id/" + id));
-            assertFalse(mobileEnhance.contains("@+id/" + id));
-            assertFalse(leanbackEnhance.contains("@+id/" + id));
-            assertFalse(mobileSubtitle.contains("@+id/" + id));
-            assertFalse(leanbackSubtitle.contains("@+id/" + id));
-        }
-    }
 
     @Test
     public void dedicatedSettingsNavigationIsWired() throws Exception {
@@ -89,15 +55,13 @@ public class SettingPlaybackDefaultsTest {
         String leanbackManifest = read(root.resolve(Path.of("src", "leanback", "AndroidManifest.xml")));
 
         assertTrue(mobileHome.contains("case 7 -> SettingTmdbFragment.newInstance()"));
-        assertTrue(mobileHome.contains("case 8 -> SettingAiFragment.newInstance()"));
+        assertTrue(mobileHome.contains("case 8 -> SettingAdFragment.newInstance()"));
         assertTrue(mobileHome.contains("mManager.isVisible(7)"));
         assertTrue(mobileHome.contains("mManager.isVisible(8)"));
         assertTrue(mobileSetting.contains("getRoot().change(7)"));
         assertTrue(mobileSetting.contains("getRoot().change(8)"));
         assertTrue(leanbackSetting.contains("SettingTmdbActivity.start(this)"));
-        assertTrue(leanbackSetting.contains("SettingAiActivity.start(this)"));
         assertTrue(leanbackManifest.contains(".ui.activity.SettingTmdbActivity"));
-        assertTrue(leanbackManifest.contains(".ui.activity.SettingAiActivity"));
     }
 
     @Test
@@ -164,19 +128,15 @@ public class SettingPlaybackDefaultsTest {
         String leanbackAd = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_ad.xml")));
         String mobileEnhance = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_enhance.xml")));
         String leanbackEnhance = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_enhance.xml")));
-        String mobileAi = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_ai.xml")));
-        String leanbackAi = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_ai.xml")));
         String mobilePlayer = read(root.resolve(Path.of("src", "mobile", "res", "layout", "fragment_setting_player.xml")));
         String leanbackPlayer = read(root.resolve(Path.of("src", "leanback", "res", "layout", "activity_setting_player.xml")));
 
-        for (String id : new String[]{"adblock", "aiAdDetection", "adRuleManage", "adBlockStats",
+        for (String id : new String[]{"adblock", "adRuleManage", "adBlockStats",
                 "autoSkipIntroOutro"}) {
             assertTrue(id, mobileAd.contains("@+id/" + id));
             assertTrue(id, leanbackAd.contains("@+id/" + id));
             assertFalse(id, mobileEnhance.contains("@+id/" + id));
             assertFalse(id, leanbackEnhance.contains("@+id/" + id));
-            assertFalse(id, mobileAi.contains("@+id/" + id));
-            assertFalse(id, leanbackAi.contains("@+id/" + id));
             assertFalse(id, mobilePlayer.contains("@+id/" + id));
             assertFalse(id, leanbackPlayer.contains("@+id/" + id));
         }

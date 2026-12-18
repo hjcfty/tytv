@@ -3,7 +3,6 @@ package com.fongmi.android.tv.ui.helper;
 import androidx.annotation.Nullable;
 
 import com.fongmi.android.tv.bean.TmdbItem;
-import com.fongmi.android.tv.service.PersonalRecommendationService;
 import com.google.gson.JsonObject;
 
 import java.util.ArrayList;
@@ -17,20 +16,14 @@ public final class TmdbRecommendationRows {
     }
 
     public static List<TmdbItem> rankedRelated(@Nullable JsonObject detail, List<TmdbItem> recommendations, List<TmdbItem> similar) {
-        return PersonalRecommendationService.rankTmdbItemsForContext(detail, recommendations, similar, Integer.MAX_VALUE);
+        List<TmdbItem> items = new ArrayList<>();
+        for (TmdbItem item : safeList(recommendations)) if (!containsRecommendation(items, item)) items.add(item);
+        for (TmdbItem item : safeList(similar)) if (!containsRecommendation(items, item)) items.add(item);
+        return items;
     }
 
-    public static List<TmdbItem> personalTmdb(List<TmdbItem> personalTmdb, List<TmdbItem> related) {
-        return personalRecommendations(personalTmdb);
-    }
 
-    public static List<TmdbItem> personalDouban(List<TmdbItem> personalDouban, List<TmdbItem> related, List<TmdbItem> personalTmdb) {
-        return personalRecommendations(personalDouban);
-    }
 
-    public static List<TmdbItem> personalAi(List<TmdbItem> personalAi, List<TmdbItem> related, List<TmdbItem> personalTmdb, List<TmdbItem> personalDouban) {
-        return personalRecommendations(personalAi);
-    }
 
     public static boolean sameDisplayList(List<TmdbItem> first, List<TmdbItem> second) {
         int firstSize = first == null ? 0 : first.size();
@@ -42,14 +35,6 @@ public final class TmdbRecommendationRows {
         return true;
     }
 
-    private static List<TmdbItem> personalRecommendations(List<TmdbItem> recommendations) {
-        List<TmdbItem> items = new ArrayList<>();
-        for (TmdbItem item : safeList(recommendations)) {
-            if (containsRecommendation(items, item)) continue;
-            items.add(item);
-        }
-        return items;
-    }
 
     private static List<TmdbItem> safeList(List<TmdbItem> items) {
         return items == null ? new ArrayList<>() : items;

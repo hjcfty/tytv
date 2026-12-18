@@ -779,7 +779,7 @@ public class VodConfig extends BaseConfig {
         // 本地源临时站不在接口站点表内：分类/详情/搜索按 key 回查时回退到当前 home 临时站，
         // 否则拿到空 Site（type 0）导致点开空白。站源列表仍不出现本地源。
         if (home != null && home.getKey().equals(key)) return home;
-        // Following and history identities intentionally normalize source keys to lowercase. Preserve
+        // History identities intentionally normalize source keys to lowercase. Preserve
         // compatibility with saved routes when a current configuration changes only key case.
         return getSites().stream().filter(item -> item.getKey().equalsIgnoreCase(key)).findFirst().orElse(new Site());
     }

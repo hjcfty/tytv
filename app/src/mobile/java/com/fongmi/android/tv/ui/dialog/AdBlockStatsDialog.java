@@ -20,7 +20,6 @@ import com.fongmi.android.tv.bean.AdBlockStats;
 import com.fongmi.android.tv.bean.RuleHitRecord;
 import com.fongmi.android.tv.databinding.AdapterAdBlockLogBinding;
 import com.fongmi.android.tv.databinding.DialogAdBlockStatsBinding;
-import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
 import com.fongmi.android.tv.utils.AdBlockTimeFormatter;
 import com.fongmi.android.tv.widget.AdBlockChartView;
@@ -196,14 +195,6 @@ public class AdBlockStatsDialog {
 
         // 统计概览
         binding.totalBlocked.setText(String.valueOf(stats.getTotalBlocked()));
-        binding.aiFeedbackCount.setText(String.valueOf(stats.getAiRuleFeedbackCount()));
-
-        int aiTotal = stats.getAiAnalysisTotal();
-        if (aiTotal > 0) {
-            binding.aiSuccessRate.setText(String.format(Locale.getDefault(), "%.1f%%", stats.getAiSuccessRate()));
-        } else {
-            binding.aiSuccessRate.setText("0%");
-        }
 
         // 站点维度统计概览与排行使用同一份快照
         List<SiteRankItem> siteRank = buildSiteRank(stats);

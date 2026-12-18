@@ -348,7 +348,6 @@ public class PlayerControlFocusIntegrationTest {
                 "change2.setOnClickListener(view -> onChange())",
                 "fullscreen.setOnClickListener(guarded(this::onFullscreen))",
                 "danmaku.setOnClickListener(guarded(this::onDanmaku))",
-                "adFeedback.setOnClickListener(view -> onAdFeedback())",
                 "opening.setOnClickListener(guarded(this::onOpening))",
                 "discMenu.setOnClickListener(view -> {"
         };

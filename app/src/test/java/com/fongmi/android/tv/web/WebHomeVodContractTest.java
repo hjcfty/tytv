@@ -411,7 +411,7 @@ public class WebHomeVodContractTest {
     }
 
     @Test
-    public void detail_exposesTmdbActionReferencesPersonalRailsAndExternalLinks() {
+    public void detail_exposesTmdbActionReferencesRelatedRailAndExternalLinks() {
         Site site = Site.get("current", "Current Source");
         Vod vod = TestVod.vod("vod-1", "Eclipse Detail")
                 .details("https://img.example/poster.jpg", "更新至 1 集", "2026", "剧情", "安全简介");
@@ -429,16 +429,13 @@ public class WebHomeVodContractTest {
                 """, JsonObject.class);
         TmdbPerson person = new TmdbPerson(7, "演员甲", "角色甲", "https://img.example/person.jpg", "Acting", "人物简介");
         TmdbItem related = recommendation(201, "普通推荐", "");
-        TmdbItem personalTmdb = recommendation(202, "TMDB 个性推荐", "");
-        TmdbItem personalDouban = recommendation(203, "豆瓣个性推荐", "");
-        TmdbItem personalAi = recommendation(204, "AI 个性推荐", "因为你最近观看了相似作品");
         WebThemeDetailMetadata metadata = WebThemeDetailMetadata.fromTmdb(
                 rootItem, detail, List.of(person), List.of(),
                 List.of("https://img.example/photo-1.jpg", "https://img.example/photo-2.jpg"),
-                List.of(related), List.of(personalTmdb), List.of(personalDouban), List.of(personalAi));
+                List.of(related));
         WebThemeDetailActionSession actions = new WebThemeDetailActionSession();
         Set<String> permissions = Set.of("person.open", "image.preview", "image.save",
-                "recommendation.open", "recommendation.info", "recommendation.feedback", "external.open",
+                "recommendation.open", "external.open",
                 "episode.info");
 
         JsonObject json = WebHomeVodContract.detail(site, vod, new WebThemePlaySession(), false, null,
@@ -459,15 +456,8 @@ public class WebHomeVodContractTest {
         assertEquals("第 1 集", actions.resolveEpisode(episodeRef).getName());
 
         JsonArray groups = json.getAsJsonArray("recommendationGroups");
-        assertEquals(4, groups.size());
+        assertEquals(1, groups.size());
         assertEquals("related", groups.get(0).getAsJsonObject().get("id").getAsString());
-        assertEquals("personal.tmdb", groups.get(1).getAsJsonObject().get("id").getAsString());
-        assertEquals("personal.douban", groups.get(2).getAsJsonObject().get("id").getAsString());
-        JsonObject aiGroup = groups.get(3).getAsJsonObject();
-        assertEquals("personal.ai", aiGroup.get("id").getAsString());
-        JsonObject aiItem = aiGroup.getAsJsonArray("items").get(0).getAsJsonObject();
-        assertEquals("因为你最近观看了相似作品", aiItem.get("reason").getAsString());
-        assertEquals("ai", actions.resolveRecommendation(aiItem.get("recommendationRef").getAsString()).source());
 
         JsonArray externalLinks = json.getAsJsonArray("externalLinks");
         assertTrue(externalLinks.size() >= 3);
@@ -481,13 +471,8 @@ public class WebHomeVodContractTest {
         assertTrue(capabilities.get("canPreviewImages").getAsBoolean());
         assertTrue(capabilities.get("canSaveImages").getAsBoolean());
         assertTrue(capabilities.get("canOpenRecommendations").getAsBoolean());
-        assertTrue(capabilities.get("canInspectRecommendations").getAsBoolean());
-        assertTrue(capabilities.get("canSendRecommendationFeedback").getAsBoolean());
         assertTrue(capabilities.get("canOpenExternalLinks").getAsBoolean());
         assertTrue(capabilities.get("canInspectEpisodes").getAsBoolean());
-        assertTrue(capabilities.get("hasPersonalTmdbRecommendations").getAsBoolean());
-        assertTrue(capabilities.get("hasPersonalDoubanRecommendations").getAsBoolean());
-        assertTrue(capabilities.get("hasPersonalAiRecommendations").getAsBoolean());
         assertTrue(capabilities.get("hasExternalLinks").getAsBoolean());
     }
 

@@ -8,12 +8,10 @@ import java.net.InetAddress;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /** Short-lived opaque references for native-only TMDB detail actions. */
@@ -36,7 +34,6 @@ final class WebThemeDetailActionSession {
     private final Map<String, String> recommendationIdentityByRef = new HashMap<>();
     private final Map<String, ExternalLink> externalByRef = new HashMap<>();
     private final Map<String, String> externalRefByUrl = new HashMap<>();
-    private final Set<String> hiddenRecommendations = new HashSet<>();
 
     synchronized String issuePerson(TmdbPerson person) {
         if (person == null || person.getPersonId() <= 0) return "";
@@ -97,7 +94,7 @@ final class WebThemeDetailActionSession {
 
     synchronized String issueRecommendation(TmdbItem item, String source) {
         String identity = recommendationIdentity(item, source);
-        if (identity.isEmpty() || hiddenRecommendations.contains(identity)) return "";
+        if (identity.isEmpty()) return "";
         String existing = recommendationRefByIdentity.get(identity);
         Recommendation recommendation = new Recommendation(item, normalizedSource(source));
         if (existing != null) {
@@ -116,19 +113,7 @@ final class WebThemeDetailActionSession {
         return recommendationByRef.get(value(ref));
     }
 
-    synchronized Recommendation markNotInterested(String ref) {
-        String safeRef = value(ref);
-        Recommendation recommendation = recommendationByRef.get(safeRef);
-        String identity = recommendationIdentityByRef.get(safeRef);
-        if (recommendation == null || identity == null) return null;
-        hiddenRecommendations.add(identity);
-        return recommendation;
-    }
 
-    synchronized boolean isRecommendationHidden(TmdbItem item, String source) {
-        String identity = recommendationIdentity(item, source);
-        return !identity.isEmpty() && hiddenRecommendations.contains(identity);
-    }
 
     synchronized String issueExternal(String label, String url) {
         String safe = safeHttpUrl(url, false);
@@ -163,7 +148,6 @@ final class WebThemeDetailActionSession {
         recommendationIdentityByRef.clear();
         externalByRef.clear();
         externalRefByUrl.clear();
-        hiddenRecommendations.clear();
     }
 
     private static String episodeIdentity(Episode episode) {

@@ -277,7 +277,7 @@ public class HistoryPlaybackTest {
     @Test
     public void unmappedEpisodeKeepsTheConfirmedSeasonWhenItsNumberIsKnown() {
         // 有 TMDB 身份后上游解析不出 TMDB 集号（tmdbEpisode==null）但源站集号可解析：
-        // 不得把已确认季号抹成 0，否则 FollowingDao 的季号精确匹配落空、追更进度永不前进。
+        // 不得把已确认季号抹成 0，否则季集进度的季号精确匹配落空、进度永不前进。
         History history = history("site@@vod@@1", "示例剧", "第5集", "url-5", 120_000, 300_000);
         history.setTmdbEpisodePosition(3, 5);
         Episode episode = Episode.create("第6集", "url-6");

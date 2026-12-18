@@ -829,10 +829,8 @@ public final class ThemeBinder {
         // 两级判定：先用廉价签名做预筛（绝大多数视图在这里就返回 false，不做任何绘制），
         // 只有签名命中时才做一次小位图指纹确认。
         //
-        // 为什么还需要第二级：描边宽度/颜色没有公开 getter，而
-        // {@code selector_lab_icon_btn} 的焦点态与 {@code shape_search_hot_word_focused}
-        // 填充/圆角/内边距完全相同（black_40 + 8dp + 无内边距），只有描边不同
-        //（2dp {@code @color/accent} vs token {@code ?attr/tvFocusRing}）。位图指纹把描边也
+        // 为什么还需要第二级：描边宽度/颜色没有公开 getter，存在与白名单资源
+        // 填充/圆角/内边距完全相同、只有描边不同的资源。位图指纹把描边也
         // 算进去，因此能把这类"签名相同但描边不同"的资源排除掉。
         java.util.Set<Long> expected = whitelistFingerprints(context, ringColorToken(context)).get(probe);
         if (expected == null) return false;

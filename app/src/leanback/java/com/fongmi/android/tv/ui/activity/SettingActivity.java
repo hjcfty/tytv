@@ -9,7 +9,6 @@ import android.view.View;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.Updater;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
@@ -130,7 +129,6 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.enhance.setOnClickListener(this::onEnhance);
         mBinding.tmdb.setOnClickListener(this::onTmdb);
-        mBinding.ai.setOnClickListener(this::onAi);
         mBinding.ad.setOnClickListener(this::onAd);
         mBinding.player.setOnClickListener(this::onPlayer);
         mBinding.danmaku.setOnClickListener(this::onDanmaku);
@@ -251,9 +249,6 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
         SettingTmdbActivity.start(this);
     }
 
-    private void onAi(View view) {
-        SettingAiActivity.start(this);
-    }
 
     private void onAd(View view) {
         SettingAdActivity.start(this);
@@ -276,7 +271,7 @@ public class SettingActivity extends BaseActivity implements ConfigListener, Sit
     }
 
     private void onVersion(View view) {
-        AboutDialog.show(this, () -> Updater.create().force().start(this));
+        AboutDialog.show(this);
     }
 
     private void setWallDefault(View view) {

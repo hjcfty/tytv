@@ -10,7 +10,6 @@ import androidx.annotation.Nullable;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.Updater;
 import com.fongmi.android.tv.api.config.LiveConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.api.config.WallConfig;
@@ -138,7 +137,6 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.backup.setOnClickListener(this::onBackup);
         mBinding.enhance.setOnClickListener(this::onEnhance);
         mBinding.tmdb.setOnClickListener(this::onTmdb);
-        mBinding.ai.setOnClickListener(this::onAi);
         mBinding.personal.setOnClickListener(this::onPersonal);
         mBinding.player.setOnClickListener(this::onPlayer);
         mBinding.ad.setOnClickListener(this::onAd);
@@ -251,7 +249,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     }
 
     private void onAd(View view) {
-        getRoot().change(9);
+        getRoot().change(8);
     }
 
     private void onDanmaku(View view) {
@@ -270,9 +268,6 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         getRoot().change(7);
     }
 
-    private void onAi(View view) {
-        getRoot().change(8);
-    }
 
     private void onPersonal(View view) {
         getRoot().change(5);
@@ -284,7 +279,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
 
 
     private void onVersion(View view) {
-        AboutDialog.show(requireActivity(), () -> Updater.create().force().start(requireActivity()));
+        AboutDialog.show(requireActivity());
     }
 
     private void setWallDefault(View view) {

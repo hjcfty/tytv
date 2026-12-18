@@ -7,7 +7,6 @@ public final class MediaTitleCandidate {
 
     public static final String SOURCE_MANUAL = "manual";
     public static final String SOURCE_TMDB = "tmdb";
-    public static final String SOURCE_AI = "ai";
     public static final String SOURCE_RULE = "rule";
     public static final String SOURCE_ALIAS = "alias";
     public static final String SOURCE_CONTEXT = "context";

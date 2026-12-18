@@ -123,13 +123,9 @@ public final class WebHomeVodContract {
         boolean canPreviewImages = actionSession != null && safePermissions.contains("image.preview");
         boolean canSaveImages = actionSession != null && safePermissions.contains("image.save");
         boolean canOpenRecommendations = actionSession != null && safePermissions.contains("recommendation.open");
-        boolean canInspectRecommendations = actionSession != null && safePermissions.contains("recommendation.info");
-        boolean canSendRecommendationFeedback = actionSession != null
-                && safePermissions.contains("recommendation.feedback");
         boolean canOpenExternalLinks = actionSession != null && safePermissions.contains("external.open");
         boolean canInspectEpisodes = actionSession != null && safePermissions.contains("episode.info");
-        boolean canReferenceRecommendations = canOpenRecommendations || canInspectRecommendations
-                || canSendRecommendationFeedback;
+        boolean canReferenceRecommendations = canOpenRecommendations;
 
         JsonObject root = new JsonObject();
         root.addProperty("version", VERSION);
@@ -275,17 +271,11 @@ public final class WebHomeVodContract {
         capabilities.addProperty("canPreviewImages", canPreviewImages && hasImageReferences);
         capabilities.addProperty("canSaveImages", canSaveImages && hasImageReferences);
         capabilities.addProperty("canOpenRecommendations", canOpenRecommendations && hasRecommendationReferences);
-        capabilities.addProperty("canInspectRecommendations", canInspectRecommendations && hasRecommendationReferences);
-        capabilities.addProperty("canSendRecommendationFeedback",
-                canSendRecommendationFeedback && hasRecommendationReferences);
         capabilities.addProperty("canOpenExternalLinks", canOpenExternalLinks && hasExternalReferences);
         capabilities.addProperty("canInspectEpisodes", canInspectEpisodes && hasEpisodeReferences);
         capabilities.addProperty("hasPeople", people.size() > 0);
         capabilities.addProperty("hasGallery", gallery.size() > 0);
         capabilities.addProperty("hasRecommendations", recommendations.size() > 0);
-        capabilities.addProperty("hasPersonalTmdbRecommendations", hasGroup(recommendationGroups, "personal.tmdb"));
-        capabilities.addProperty("hasPersonalDoubanRecommendations", hasGroup(recommendationGroups, "personal.douban"));
-        capabilities.addProperty("hasPersonalAiRecommendations", hasGroup(recommendationGroups, "personal.ai"));
         capabilities.addProperty("hasExternalLinks", externalLinks.size() > 0);
         capabilities.addProperty("hasEpisodeMetadata", hasEpisodeMetadata);
         capabilities.addProperty("tmdbEnriched", !safeMetadata.isEmpty());
@@ -414,12 +404,6 @@ public final class WebHomeVodContract {
         JsonArray groups = new JsonArray();
         addRecommendationGroup(groups, "related", "相关推荐", "related", metadata.getRecommendations(), budget,
                 actions, issueReferences);
-        addRecommendationGroup(groups, "personal.tmdb", "TMDB 个性推荐", "tmdb",
-                metadata.getPersonalTmdbRecommendations(), budget, actions, issueReferences);
-        addRecommendationGroup(groups, "personal.douban", "豆瓣个性推荐", "douban",
-                metadata.getPersonalDoubanRecommendations(), budget, actions, issueReferences);
-        addRecommendationGroup(groups, "personal.ai", "AI 为你推荐", "ai",
-                metadata.getPersonalAiRecommendations(), budget, actions, issueReferences);
         return groups;
     }
 
@@ -450,7 +434,7 @@ public final class WebHomeVodContract {
                 break;
             }
             if (recommendations.size() >= MAX_DETAIL_RECOMMENDATIONS) break;
-            if (value == null || (actions != null && actions.isRecommendationHidden(value, source))) continue;
+            if (value == null) continue;
             String name = value(value.getTitle());
             if (name.isEmpty()) continue;
             String identity = value.getMediaType() + ':'

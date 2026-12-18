@@ -47,10 +47,7 @@ public class TmdbUIAdapterSourceOnlyTest {
     public void sourceOnlyBlocksNetworkPagesAndReadsEmbeddedVideos() throws Exception {
         String source = readAdapter();
         String related = method(source, "public void loadRelatedVideosAsync", "public boolean hasMoreRecommendations");
-        String recommendations = method(source, "public void loadMoreRecommendations", "public void loadMorePersonalTmdbRecommendations");
-        String personal = method(source, "private void loadMorePersonalRecommendations", "private void applyRelatedRatingEnrichment");
-        String refresh = method(source, "public void refreshPersonalRecommendations", "private void loadMorePersonalRecommendations");
-        String ai = method(source, "private void loadPersonalAiRecommendationsAsync", "private void applyPersonalAiRatingEnrichment");
+        String recommendations = method(source, "public void loadMoreRecommendations", "private boolean hasMoreTmdbRelatedPages");
 
         assertTrue(related.contains("if (sourceOnly) {"));
         assertTrue(related.contains("TmdbSourceAdapter.videos("));
@@ -60,9 +57,6 @@ public class TmdbUIAdapterSourceOnlyTest {
         assertTrue(localStart >= 0 && readyCheck > localStart);
         assertFalse(related.substring(localStart, readyCheck).contains("tmdbService."));
         assertTrue(recommendations.contains("if (sourceOnly) {"));
-        assertTrue(personal.contains("if (sourceOnly) {"));
-        assertTrue(refresh.contains("if (sourceOnly) {"));
-        assertTrue(ai.contains("if (sourceOnly) return;"));
     }
 
     private static String readAdapter() throws Exception {

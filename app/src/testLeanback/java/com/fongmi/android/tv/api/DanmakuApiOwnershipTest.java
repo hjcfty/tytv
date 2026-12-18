@@ -131,7 +131,7 @@ public class DanmakuApiOwnershipTest {
 
     private static com.fongmi.android.tv.title.MediaTitleRequest titleRequest() {
         return com.fongmi.android.tv.title.MediaTitleRequest.builder().siteKey("site").vodId("vod")
-                .rawTitle("Original").episodeName("Episode 1").allowAi(true).build();
+                .rawTitle("Original").episodeName("Episode 1").build();
     }
 
     @Test public void fullOwnedTitleChainKeepsManualMemoryOriginalCleanAndAiOrder() throws Exception {

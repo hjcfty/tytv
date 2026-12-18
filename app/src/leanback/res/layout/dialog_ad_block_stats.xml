@@ -93,53 +93,7 @@
                             android:textSize="15sp" />
                     </androidx.appcompat.widget.LinearLayoutCompat>
 
-                    <androidx.appcompat.widget.LinearLayoutCompat
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:padding="8dp">
-                        <com.google.android.material.textview.MaterialTextView
-                            android:id="@+id/aiFeedbackCount"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="0"
-                            android:textColor="@color/fixed_light_focus_text"
-                            android:textSize="28sp"
-                            android:textStyle="bold" />
-                        <com.google.android.material.textview.MaterialTextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="@string/ad_feedback_count"
-                            android:textColor="@color/fixed_light_text_muted"
-                            android:textSize="15sp" />
-                    </androidx.appcompat.widget.LinearLayoutCompat>
 
-                    <androidx.appcompat.widget.LinearLayoutCompat
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:orientation="vertical"
-                        android:padding="8dp">
-                        <com.google.android.material.textview.MaterialTextView
-                            android:id="@+id/aiSuccessRate"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="0%"
-                            android:textColor="@color/fixed_light_focus_text"
-                            android:textSize="28sp"
-                            android:textStyle="bold" />
-                        <com.google.android.material.textview.MaterialTextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="@string/ad_ai_success_rate"
-                            android:textColor="@color/fixed_light_text_muted"
-                            android:textSize="15sp" />
-                    </androidx.appcompat.widget.LinearLayoutCompat>
                 </androidx.appcompat.widget.LinearLayoutCompat>
 
                 <View

@@ -3,7 +3,6 @@ package com.fongmi.android.tv.ui.dialog;
 import com.fongmi.android.tv.subtitle.model.SubtitleAsset;
 import com.fongmi.android.tv.subtitle.model.SubtitleCandidate;
 import com.fongmi.android.tv.subtitle.model.SubtitleMatchType;
-import com.fongmi.android.tv.subtitle.translate.SubtitleTranslationResult;
 
 import org.junit.Test;
 
@@ -19,24 +18,6 @@ import static org.junit.Assert.assertTrue;
 
 public class SubtitleManualSearchDialogTest {
 
-    @Test
-    public void withTranslatedCandidatePrependsGeneratedSubtitleAndSelectsIt() {
-        SubtitleCandidate original = new SubtitleCandidate("assrt", "sub-1", "English.srt", "en", "srt", "", 80, 2025, 1, 1, SubtitleMatchType.MANUAL, "query", true, "payload");
-        SubtitleAsset translated = new SubtitleAsset("/tmp/English.zh-Hans.srt", "/tmp/English.zh-Hans.srt", "English.zh-Hans.srt", "zh-Hans", "application/x-subrip", 0, true, 0L);
-        SubtitleTranslationResult result = SubtitleTranslationResult.of(SubtitleTranslationResult.Status.TRANSLATED, null, translated, "", 2, 1, 100L);
-
-        List<SubtitleCandidate> candidates = SubtitleManualSearchDialog.withTranslatedCandidate(List.of(original), result);
-        SubtitleCandidate selected = candidates.get(0);
-        SubtitleAsset asset = SubtitleManualSearchDialog.assetFromGeneratedCandidate(selected);
-
-        assertEquals(2, candidates.size());
-        assertTrue(SubtitleManualSearchDialog.isGeneratedAiCandidate(selected));
-        assertEquals(0, SubtitleManualSearchDialog.indexOfCandidate(candidates, selected));
-        assertEquals(original, candidates.get(1));
-        assertNotNull(asset);
-        assertEquals("/tmp/English.zh-Hans.srt", asset.getLocalPath());
-        assertEquals("zh-Hans", asset.getLanguage());
-    }
 
     @Test
     public void resolveManual_doesNotOfferAiTranslateAutomatically() throws Exception {

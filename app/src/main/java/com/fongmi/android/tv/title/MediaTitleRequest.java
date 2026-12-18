@@ -22,7 +22,6 @@ public final class MediaTitleRequest {
     private int tmdbId;
     private int tmdbSeasonNumber;
     private List<MediaTitleLearningExample> learningExamples;
-    private boolean allowAi;
 
     private MediaTitleRequest(Builder builder) {
         this.siteKey = clean(builder.siteKey);
@@ -39,7 +38,6 @@ public final class MediaTitleRequest {
         this.tmdbId = builder.tmdbId;
         this.tmdbSeasonNumber = builder.tmdbSeasonNumber;
         this.learningExamples = new ArrayList<>(builder.learningExamples);
-        this.allowAi = builder.allowAi;
     }
 
     public static Builder builder() {
@@ -109,9 +107,6 @@ public final class MediaTitleRequest {
         return Collections.unmodifiableList(learningExamples);
     }
 
-    public boolean isAllowAi() {
-        return allowAi;
-    }
 
     private static String clean(String value) {
         return value == null ? "" : value.trim();
@@ -133,7 +128,6 @@ public final class MediaTitleRequest {
         private int tmdbId;
         private int tmdbSeasonNumber;
         private final List<MediaTitleLearningExample> learningExamples = new ArrayList<>();
-        private boolean allowAi;
 
         public Builder siteKey(String siteKey) {
             this.siteKey = siteKey;
@@ -204,11 +198,6 @@ public final class MediaTitleRequest {
         public Builder learningExamples(List<MediaTitleLearningExample> values) {
             learningExamples.clear();
             if (values != null) for (MediaTitleLearningExample value : values) if (value != null) learningExamples.add(value);
-            return this;
-        }
-
-        public Builder allowAi(boolean allowAi) {
-            this.allowAi = allowAi;
             return this;
         }
 

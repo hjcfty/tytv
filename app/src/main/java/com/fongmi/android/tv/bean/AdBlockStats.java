@@ -15,9 +15,6 @@ import java.util.Objects;
 public class AdBlockStats {
 
     private long totalBlocked;              // 总拦截次数
-    private long aiRuleFeedbackCount;       // AI 反馈次数
-    private long aiAnalysisSuccess;         // AI 分析成功次数
-    private long aiAnalysisFailed;          // AI 分析失败次数
     private Map<String, Long> siteBlocked;  // 按站点统计拦截次数
     private Map<String, Long> ruleCounts;   // 按规则 ID 统计匹配次数
     private Map<String, Long> pipelineCounts; // 按播放链路统计拦截次数
@@ -40,29 +37,11 @@ public class AdBlockStats {
         this.totalBlocked = totalBlocked;
     }
 
-    public long getAiRuleFeedbackCount() {
-        return aiRuleFeedbackCount;
-    }
 
-    public void setAiRuleFeedbackCount(long aiRuleFeedbackCount) {
-        this.aiRuleFeedbackCount = aiRuleFeedbackCount;
-    }
 
-    public long getAiAnalysisSuccess() {
-        return aiAnalysisSuccess;
-    }
 
-    public void setAiAnalysisSuccess(long aiAnalysisSuccess) {
-        this.aiAnalysisSuccess = aiAnalysisSuccess;
-    }
 
-    public long getAiAnalysisFailed() {
-        return aiAnalysisFailed;
-    }
 
-    public void setAiAnalysisFailed(long aiAnalysisFailed) {
-        this.aiAnalysisFailed = aiAnalysisFailed;
-    }
 
     public Map<String, Long> getSiteBlocked() {
         return siteBlocked == null ? new HashMap<>() : siteBlocked;
@@ -239,23 +218,11 @@ public class AdBlockStats {
         return 0L;
     }
 
-    public void incrementAiFeedback() {
-        this.aiRuleFeedbackCount++;
-    }
 
-    public void incrementAiSuccess() {
-        this.aiAnalysisSuccess++;
-    }
 
-    public void incrementAiFailed() {
-        this.aiAnalysisFailed++;
-    }
 
     public void reset() {
         this.totalBlocked = 0;
-        this.aiRuleFeedbackCount = 0;
-        this.aiAnalysisSuccess = 0;
-        this.aiAnalysisFailed = 0;
         this.siteBlocked = new HashMap<>();
         this.ruleCounts = new HashMap<>();
         this.pipelineCounts = new HashMap<>();
@@ -283,14 +250,7 @@ public class AdBlockStats {
         return toLong(getPipelineCounts().get(pipeline));
     }
 
-    public int getAiAnalysisTotal() {
-        return (int) (aiAnalysisSuccess + aiAnalysisFailed);
-    }
 
-    public float getAiSuccessRate() {
-        int total = getAiAnalysisTotal();
-        return total == 0 ? 0 : (float) aiAnalysisSuccess / total * 100;
-    }
 
     @Override
     public boolean equals(Object o) {
@@ -298,9 +258,6 @@ public class AdBlockStats {
         if (o == null || getClass() != o.getClass()) return false;
         AdBlockStats that = (AdBlockStats) o;
         return totalBlocked == that.totalBlocked &&
-                aiRuleFeedbackCount == that.aiRuleFeedbackCount &&
-                aiAnalysisSuccess == that.aiAnalysisSuccess &&
-                aiAnalysisFailed == that.aiAnalysisFailed &&
                 lastResetAt == that.lastResetAt &&
                 Objects.equals(siteBlocked, that.siteBlocked) &&
                 Objects.equals(ruleCounts, that.ruleCounts) &&
@@ -309,6 +266,6 @@ public class AdBlockStats {
 
     @Override
     public int hashCode() {
-        return Objects.hash(totalBlocked, aiRuleFeedbackCount, aiAnalysisSuccess, aiAnalysisFailed, siteBlocked, ruleCounts, pipelineCounts, lastResetAt);
+        return Objects.hash(totalBlocked, siteBlocked, ruleCounts, pipelineCounts, lastResetAt);
     }
 }

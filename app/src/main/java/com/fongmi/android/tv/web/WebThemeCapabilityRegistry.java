@@ -34,8 +34,6 @@ public final class WebThemeCapabilityRegistry {
             permission("image.preview", "image.preview", false, WebThemePage.DETAIL),
             permission("image.save", "image.save", false, WebThemePage.DETAIL),
             permission("recommendation.open", "recommendation.open", false, WebThemePage.DETAIL),
-            permission("recommendation.info", "recommendation.info", false, WebThemePage.DETAIL),
-            permission("recommendation.feedback", "recommendation.feedback", false, WebThemePage.DETAIL),
             permission("external.open", "external.open", false, WebThemePage.DETAIL),
             permission("episode.info", "episode.info", false, WebThemePage.DETAIL));
     private static final Map<String, Capability> BY_METHOD = indexByMethod();

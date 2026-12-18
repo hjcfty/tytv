@@ -67,19 +67,6 @@ public class TvFixedDarkSurfaceContrastTest {
      */
     private static final double DARK_SURFACE_LUMINANCE = 0.35;
 
-    /**
-     * Layouts owned by the Lab module, which pins {@code colorOnSurface} to
-     * {@code #FFFFFFFF} in its own {@code Theme.App.Lab} / {@code Theme.App.Lab.Dialog}
-     * styles. Its {@code ?attr/colorOnSurface} therefore does <em>not</em> follow the
-     * app palette, and the module is already hard-coded dark by design
-     * ({@code android:colorBackground = #111318}); routing it through the app tokens is
-     * a separate concern from this defect class.
-     */
-    private static final String[] LAB_LAYOUTS = {
-            "adapter_lab_command_compact.xml", "adapter_lab_package.xml",
-            "activity_lab_output.xml", "dialog_lab_command_sheet.xml",
-    };
-
     private static final Pattern TAG = Pattern.compile("<(/?)([A-Za-z0-9_.]+)((?:\"[^\"]*\"|[^>\"])*?)(/?)>", Pattern.DOTALL);
     private static final Pattern BACKGROUND = Pattern.compile("(?:android:background|app:cardBackgroundColor|android:cardBackgroundColor)=\"([^\"]+)\"");
     private static final Pattern TEXT_COLOR = Pattern.compile("android:textColor=\"([^\"]+)\"");
@@ -266,7 +253,6 @@ public class TvFixedDarkSurfaceContrastTest {
         List<String> failures = new ArrayList<>();
         for (Path layout : layouts) {
             String name = layout.getFileName().toString();
-            if (isLabLayout(name)) continue;
             String source = Files.readString(layout, StandardCharsets.UTF_8).replace("\r\n", "\n");
             for (String[] hit : inspect(source)) {
                 String foreground = hit[0];
@@ -307,11 +293,6 @@ public class TvFixedDarkSurfaceContrastTest {
                 + "<TextView android:textColor=\"?attr/webhtvColorOnWallpaper\" /></LinearLayout>";
         assertTrue("a palette-independent foreground is not this guard's concern",
                 inspect(alreadyCorrect).isEmpty());
-    }
-
-    private static boolean isLabLayout(String name) {
-        for (String lab : LAB_LAYOUTS) if (lab.equals(name)) return true;
-        return false;
     }
 
     /** {@code {foreground, surface, worstDayContrast}} for every matched element. */

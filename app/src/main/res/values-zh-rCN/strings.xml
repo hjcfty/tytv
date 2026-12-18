@@ -197,10 +197,6 @@
     <string name="setting_subtitle">字幕设置</string>
     <string name="setting_enhance">增强功能</string>
     <string name="setting_tmdb">TMDB</string>
-    <string name="setting_ai">AI 服务</string>
-    <string name="setting_ai_group_recommendation">推荐</string>
-    <string name="setting_ai_group_detection">内容识别</string>
-    <string name="setting_ai_group_subtitle">字幕</string>
     <string name="setting_personal">个性设置</string>
     <string name="setting_group_rule">分组规则</string>
     <string name="setting_group_rule_summary">已启用 %1$d / %2$d</string>
@@ -216,39 +212,6 @@
     <string name="group_rule_empty_custom">暂无自定义或接口规则</string>
     <string name="group_rule_edit_item">编辑 · %1$s\n%2$s</string>
     <string name="group_rule_interface_item">接口 · %1$s\n%2$s</string>
-    <string name="group_rule_ai_identify">AI 识别</string>
-    <string name="group_rule_ai_reidentify">AI 重识别</string>
-    <string name="group_rule_ai_privacy_title">使用 AI 识别分组</string>
-    <string name="group_rule_ai_privacy_message">将把当前点播接口中可见的源名称发送到你配置的 AI 服务；源较多时可能自动拆分为多次请求（最多 8 次）。接口地址、源 API、扩展配置、播放记录和 AI 密钥不会写入分析内容。</string>
-    <string name="group_rule_ai_start">开始识别</string>
-    <string name="group_rule_ai_config_incomplete">AI 服务配置不完整，请先到“增强功能 → AI 通用配置”补全端点、API key 和模型。</string>
-    <string name="group_rule_ai_no_sources">当前点播接口没有可分析的可见源名称。</string>
-    <string name="group_rule_ai_analyzing_title">AI 正在识别分组</string>
-    <string name="group_rule_ai_analyzing_message">正在分析 %1$d 个源名称…候选规则会先在本地验证，再进入预览。</string>
-    <string name="group_rule_ai_preview_title">AI 分组预览</string>
-    <string name="group_rule_ai_preview_summary">%1$d 个源 · %2$d 条候选规则 · 最终覆盖 %3$d/%4$d（%5$d%%）</string>
-    <string name="group_rule_ai_groups_title">提取后的分组</string>
-    <string name="group_rule_ai_rules_title">生成的规则</string>
-    <string name="group_rule_ai_rule_summary">%1$s\n%2$s\n命中 %3$d 个源 · %4$d 个分组 · 新增覆盖 %5$d 个 · 稳定覆盖 %6$d 个</string>
-    <string name="group_rule_ai_unmatched">未分组 · %1$d 个源</string>
-    <string name="group_rule_ai_more_groups">……还有 %1$d 个分组</string>
-    <string name="group_rule_ai_preview_note">应用后只替换当前点播接口的 AI 规则，内置规则、接口规则和手动规则不会改变。</string>
-    <string name="group_rule_ai_retry">重试</string>
-    <string name="group_rule_ai_apply">应用规则</string>
-    <string name="group_rule_ai_select_required">请至少保留一条候选规则后再应用。</string>
-    <string name="group_rule_ai_saved">已为“%2$s”保存 %1$d 条 AI 分组规则</string>
-    <string name="group_rule_ai_failed_title">AI 识别失败</string>
-    <string name="group_rule_ai_error_http">AI 服务返回 HTTP %1$s。</string>
-    <string name="group_rule_ai_error_invalid_response">AI 返回的规则内容无效，可以点击重试。</string>
-    <string name="group_rule_ai_error_no_valid_rules">AI 没有生成安全且有效的分组规则。</string>
-    <string name="group_rule_ai_error_timeout">AI 识别请求超时。</string>
-    <string name="group_rule_ai_error_network">无法连接 AI 服务。</string>
-    <string name="group_rule_ai_error_too_many_sources">源名称数量过多，无法在安全请求范围内完成分析，请精简当前接口后重试。</string>
-    <string name="group_rule_ai_error_prompt_too_large">自定义分组规则提示词过长，请在 AI 提示词配置中精简。</string>
-    <string name="group_rule_ai_error_generic">AI 识别失败。</string>
-    <string name="group_rule_ai_config_changed">识别期间点播接口已切换，请重新识别。</string>
-    <string name="group_rule_ai_label">AI · %1$s\n%2$s</string>
-    <string name="group_rule_ai_current_interface">当前点播接口</string>
 
     <string name="setting_home_vod_auto_load">默认加载点播</string>
     <string name="setting_home_site_lock">首页源锁定</string>
@@ -276,10 +239,6 @@
     <string name="config_delete_message">确定删除“%1$s”吗？相关播放历史也可能丢失，此操作无法撤销。</string>
     <string name="config_current_delete_message">当前接口正在使用中，请先切换到其他接口再删除。</string>
     <string name="setting_home_history">首页最近观看</string>
-    <string name="setting_personal_recommendation">个性推荐</string>
-    <string name="setting_recommendation_feedback">不感兴趣管理</string>
-    <string name="setting_recommendation_feedback_count">%1$d 项 · 90 天后自动恢复</string>
-    <string name="setting_recommendation_feedback_empty">暂无 · 90 天后自动恢复</string>
     <string name="setting_tmdb_episode_file_size">TMDB 剧集保留文件大小</string>
     <string name="setting_auto_skip_intro_outro">自动跳过片头片尾</string>
     <string name="intro_skip_confirm_title">跳过片头/片尾？</string>
@@ -299,15 +258,11 @@
     <!-- 自动跳过后的提示，%1$s 为片段类型 -->
     <string name="intro_skip_notice_seeked">已跳过%1$s</string>
     <string name="intro_skip_notice_ended">%1$s已跳过，进入下一集</string>
-    <string name="personal_recommendation_confirm_title">启用个性推荐</string>
-    <string name="personal_recommendation_confirm_message">个性推荐会读取本机观看历史中的影片名称，并可能将当前影片名和历史影片名作为搜索关键词发送到 TMDB 或豆瓣，用于生成相关作品列表。\n\n不会发送播放地址、账号信息、站源配置或播放进度。你可以随时关闭此功能。</string>
     <string name="setting_search_thread">搜索线程</string>
     <string name="setting_search_ui">搜索布局</string>
     <string name="setting_search_column">搜索结果列数</string>
     <string name="setting_site_column">站点展示模式</string>
     <string name="setting_search_result_sort">搜索结果模式</string>
-    <string name="repo_github">GitHub 仓库</string>
-    <string name="repo_cnb">CNB 仓库</string>
     <string name="setting_debug_log">调试日志</string>
     <string name="setting_manage_page">管理页面</string>
     <string name="setting_remote_trust">远程托管</string>
@@ -1109,10 +1064,8 @@
     <string name="about_free_badge">完全免费</string>
     <string name="about_version">版本 %1$s · %2$s/%3$s</string>
     <string name="about_disclaimer">天扬影视是基于开源生态二次开发的技术学习与研究项目，软件本体完全免费，不提供任何付费服务、影视内容、直播源、接口源、资源存储或内容分发能力。\n\n本软件仅供技术学习、研究和个人测试使用，请在下载、安装或试用后 24 小时内自行卸载。继续使用本软件所产生的一切行为及后果，由使用者自行承担。\n\n本软件不内置、不售卖、不传播任何影视资源，不对用户自行添加的接口、站源、插件、脚本、链接、网盘资源或第三方服务内容负责。使用者应遵守所在地法律法规，尊重版权方和内容提供方的合法权益，不得将本软件用于任何侵权、盗版、传播非法内容或其他违法违规用途。\n\n严禁任何个人或组织以本软件名义进行售卖、引流、收费维护、会员服务、广告变现、盒子预装、电视盒子捆绑销售或其他任何形式的获益行为。对于将本软件内置于电视盒子、机顶盒、付费套餐或商业服务中进行销售、推广的行为，项目方明确反对并予以谴责。\n\n如你不同意以上声明，请立即停止使用并卸载本软件。</string>
-    <string name="about_check_update">检查更新</string>
     <string name="about_acknowledge">我已知悉</string>
     <string name="setting_github_proxy">GitHub 加速源</string>
-    <string name="setting_github_proxy_short">加速源</string>
     <string name="setting_github_proxy_hint">输入加速源 URL</string>
     <string name="setting_github_proxy_message">点选列表中的源作为当前加速源，可在下方添加自定义源。关闭加速后 GitHub Raw/Release 使用直连。</string>
     <string name="setting_github_proxy_enabled">使用 GitHub 加速</string>
@@ -1528,8 +1481,6 @@
     <string name="player_subtitle_source">字幕源</string>
     <string name="player_subtitle_source_count">已加载 %1$d 个</string>
     <string name="player_subtitle_source_empty">暂无可用字幕源</string>
-    <string name="player_subtitle_ai_max_concurrency">AI字幕最大并发数</string>
-    <string name="player_subtitle_ai_chunk_count">AI字幕分块数量</string>
     <string name="subtitle_auto_match_hit">已自动匹配字幕：%1$s</string>
     <string name="subtitle_auto_match_hit_not_applied">已找到字幕但未应用：%1$s</string>
     <string name="subtitle_auto_match_empty">未找到匹配字幕</string>
@@ -1545,61 +1496,6 @@
     <string name="subtitle_manual_applied">已应用字幕：%1$s</string>
     <string name="subtitle_manual_apply_failed">已找到字幕但无法应用</string>
     <string name="subtitle_manual_inactive">请先开始播放再搜索字幕</string>
-    <string name="player_subtitle_realtime_model">实时识别语言</string>
-    <string name="subtitle_realtime_source_language">原声识别语言</string>
-    <string name="subtitle_realtime_model_status">%1$s · %2$s</string>
-    <string name="subtitle_realtime_model_select_title">选择音频原语言</string>
-    <string name="subtitle_realtime_model_delete_action">删除模型</string>
-    <string name="subtitle_realtime_model_missing">未下载（点击下载）</string>
-    <string name="subtitle_realtime_model_ready">已下载（点击删除）</string>
-    <string name="subtitle_realtime_model_downloading">下载中...</string>
-    <string name="subtitle_realtime_model_downloading_progress">正在下载 %1$d%%</string>
-    <string name="subtitle_realtime_model_deleting">删除中...</string>
-    <string name="subtitle_realtime_model_download_success">实时字幕模型下载完成</string>
-    <string name="subtitle_realtime_model_download_failed">模型下载失败：%1$s</string>
-    <string name="subtitle_realtime_model_delete_title">删除实时字幕模型</string>
-    <string name="subtitle_realtime_model_delete_message">删除已下载的模型并关闭实时 AI 字幕？</string>
-    <string name="subtitle_realtime_model_delete_success">实时字幕模型已删除</string>
-    <string name="subtitle_realtime_model_delete_failed">模型删除失败：%1$s</string>
-    <string name="subtitle_realtime_action">实时 AI 字幕</string>
-    <string name="subtitle_realtime_preparing">正在准备所选实时字幕模型...</string>
-    <string name="subtitle_realtime_preparing_progress">正在准备字幕模型 %1$d%%</string>
-    <string name="subtitle_realtime_on">实时 AI 字幕已开启</string>
-    <string name="subtitle_realtime_off">实时 AI 字幕已关闭</string>
-    <string name="subtitle_realtime_failed">实时字幕失败：%1$s</string>
-    <string name="subtitle_realtime_pcm_title">关闭冲突的音频模式</string>
-    <string name="subtitle_realtime_pcm_required">实时 AI 字幕需要获取 PCM 音频，因此必须关闭音频直通和隧道模式。是否立即关闭并继续开启？</string>
-    <string name="subtitle_realtime_speed_title">恢复正常播放速度</string>
-    <string name="subtitle_realtime_speed_required">同步实时字幕目前需要 1 倍速播放。是否恢复为 1 倍速后继续？</string>
-    <string name="subtitle_realtime_speed_disabled">播放速度已变化，实时字幕已关闭</string>
-    <string name="subtitle_realtime_model_delete_error">无法删除字幕模型</string>
-    <string name="subtitle_realtime_model_directory_error">无法创建字幕模型目录</string>
-    <string name="subtitle_realtime_model_partial_error">无法替换未完成的模型文件</string>
-    <string name="subtitle_realtime_model_incomplete">模型文件不完整：%1$s</string>
-    <string name="subtitle_realtime_model_checksum_error">模型文件校验失败：%1$s</string>
-    <string name="subtitle_realtime_model_install_error">无法安装模型文件：%1$s</string>
-    <string name="subtitle_realtime_model_memory_low">该模型至少需要 %1$d MB 设备内存</string>
-    <string name="subtitle_realtime_model_memory_available_low">当前可用内存不足，请关闭后台应用后重试</string>
-    <string name="subtitle_realtime_model_storage_low">至少需要 %1$d MB 可用存储空间</string>
-    <string name="subtitle_ai_translate_title">AI 字幕翻译</string>
-    <string name="subtitle_ai_translate_message">使用当前 AI 配置将该字幕翻译为中文字幕？</string>
-    <string name="subtitle_ai_translate_action">AI 翻译为中文</string>
-    <string name="subtitle_ai_regenerate_action">重新生成 AI 字幕</string>
-    <string name="subtitle_ai_translating">正在翻译字幕...</string>
-    <string name="subtitle_ai_preparing">正在准备 AI 字幕翻译...</string>
-    <string name="subtitle_ai_regenerating">正在重新生成 AI 字幕...</string>
-    <string name="subtitle_ai_progress">AI 正在翻译：%1$d/%2$d 分块</string>
-    <string name="subtitle_ai_progress_eta">AI 正在翻译：%1$d/%2$d 分块，约剩 %3$s</string>
-    <string name="subtitle_ai_cache_hit">已命中 AI 字幕缓存，正在应用...</string>
-    <string name="subtitle_ai_applied">已应用 AI 中文字幕：%1$s</string>
-    <string name="subtitle_ai_apply_failed">已生成 AI 字幕但无法应用</string>
-    <string name="subtitle_ai_failed">AI 字幕翻译失败：%1$s</string>
-    <string name="subtitle_ai_config_required">请先启用并配置 AI</string>
-    <string name="subtitle_ai_no_selected_subtitle">请先选择一个字幕</string>
-    <string name="subtitle_ai_local_srt_required">请先选择一个本地 SRT 字幕</string>
-    <string name="subtitle_ai_unsupported_format">AI 字幕翻译暂时仅支持 SRT</string>
-    <string name="subtitle_ai_stale_result">播放内容已切换，已忽略本次 AI 字幕结果</string>
-    <string name="subtitle_ai_unknown_reason">未知错误</string>
     <string name="lut_original">原色</string>
     <string name="lut_missing">预设不存在</string>
     <string name="lut_summary">%1$s · %2$d%%</string>
@@ -1792,9 +1688,6 @@
     <string name="update_backup_done">备份完成，开始更新</string>
     <string name="update_backup_failed">备份失败，仍将继续更新</string>
     <string name="update_backup_permission_denied">未授予存储权限，无法备份，仍将继续更新</string>
-    <string name="update_settings">更新设置</string>
-    <string name="update_settings_title">更新设置</string>
-    <string name="update_settings_source">更新方式</string>
     <string name="update_source_github">GitHub</string>
     <string name="update_source_oci">OCI</string>
     <string name="update_github_proxy">GitHub 代理</string>
@@ -1807,8 +1700,6 @@
     <string name="update_proxy_direct">直连</string>
     <string name="update_proxy_custom">自定义</string>
     <string name="update_proxy_invalid">请输入不含账号、密码和路径的有效 HTTPS 地址。</string>
-    <string name="update_settings_save">保存</string>
-    <string name="update_settings_saved">更新设置已保存</string>
     <string name="apk_push_url_busy">已有 APK 链接下载任务正在进行</string>
     <string name="apk_push_url_schedule_failed">无法启动 APK 链接下载</string>
     <string name="apk_push_url_downloading">已收到 APK 链接，正在本机下载…</string>
@@ -1969,7 +1860,6 @@
         <item>投屏页面</item>
         <item>收藏页面</item>
         <item>设置页面</item>
-        <item>追更页面</item>
         <item>站点注入</item>
     </string-array>
 
@@ -2070,36 +1960,6 @@
         <item>系统</item>
     </string-array>
 
-    <string-array name="select_realtime_subtitle_model">
-        <item>普通话（约 31 MB）</item>
-        <item>粤语（约 135 MB）</item>
-        <item>英语（约 45 MB）</item>
-        <item>德语（约 71 MB）</item>
-        <item>法语（约 71 MB）</item>
-        <item>西班牙语（约 156 MB）</item>
-        <item>日语（约 73 MB）</item>
-        <item>中英混合（约 199 MB）</item>
-    </string-array>
-    <string-array name="select_realtime_subtitle_model_value">
-        <item>zh</item>
-        <item>yue</item>
-        <item>en</item>
-        <item>de</item>
-        <item>fr</item>
-        <item>es</item>
-        <item>ja</item>
-        <item>zh-en</item>
-    </string-array>
-    <string-array name="select_realtime_subtitle_language">
-        <item>普通话</item>
-        <item>粤语</item>
-        <item>英语</item>
-        <item>德语</item>
-        <item>法语</item>
-        <item>西班牙语</item>
-        <item>日语</item>
-        <item>中英混合</item>
-    </string-array>
     <string-array name="select_subtitle_language">
         <item>中文优先</item>
         <item>简体中文</item>
@@ -2147,7 +2007,6 @@
     <string name="select_secondary_subtitle_track">选择第二字幕</string>
 
     <string name="setting_tmdb_source">TMDB 数据配置</string>
-    <string name="setting_ai_recommendation">AI 通用配置</string>
     <string name="setting_tmdb_match_mode">TMDB 匹配模式</string>
     <string name="setting_detail_open_mode">详情页模式</string>
     <string name="setting_detail_open_original">原始详情</string>
@@ -2176,15 +2035,6 @@
     <string name="tmdb_season_auto_by_counts">按集号主键自动分季</string>
     <string name="tmdb_season_auto_by_counts_failed">当前源集号或 TMDB 分季集数无法安全自动分季</string>
     <string name="tmdb_season_keep_original">保持原始集列表</string>
-    <string name="tmdb_season_ai_analyze">AI 识别集数 / 分季</string>
-    <string name="tmdb_season_ai_analyzing">AI 正在分析集数结构…</string>
-    <string name="tmdb_season_ai_loading_title">AI 识别集数 / 分季</string>
-    <string name="tmdb_season_ai_cancelled">已取消 AI 分析</string>
-    <string name="tmdb_season_ai_config_required">请先配置并启用 AI</string>
-    <string name="tmdb_season_ai_failed">AI 分析失败，已保持原始集列表</string>
-    <string name="tmdb_season_ai_preview_title">AI 集数 / 分季建议</string>
-    <string name="tmdb_season_ai_apply">应用建议</string>
-    <string name="tmdb_season_ai_explicit_preview_only">逐集映射已通过校验，但当前版本仅支持预览，暂不写入。</string>
     <string name="tmdb_season_special">特别篇 · %1$d 集</string>
     <string name="tmdb_season_option">第 %1$d 季 · %2$d 集</string>
     <string name="tmdb_season_match_saved">已保存 TMDB 季度匹配</string>
@@ -2241,60 +2091,11 @@
     <string name="tmdb_crew_label">主创团队</string>
     <string name="tmdb_recommendations_label">猜你喜欢</string>
     <string name="tmdb_related_videos_label">相关视频</string>
-    <string name="tmdb_personal_recommendations_tmdb_label">个性推荐 · TMDB</string>
-    <string name="tmdb_personal_recommendations_douban_label">个性推荐 · 豆瓣</string>
-    <string name="tmdb_personal_recommendations_ai_label">个性推荐 · 智能</string>
-    <string name="dialog_ai_enable">启用 AI 服务</string>
-    <string name="dialog_ai_title_extraction">AI 真实剧名识别</string>
-    <string name="dialog_ai_section_service">服务</string>
-    <string name="dialog_ai_section_connection">连接参数</string>
-    <string name="dialog_ai_section_model">模型设置</string>
-    <string name="dialog_ai_protocol_label">协议类型</string>
-    <string-array name="dialog_ai_protocol_labels">
-        <item>OpenAI Responses API</item>
-        <item>OpenAI Chat Completions</item>
-        <item>Anthropic Messages</item>
-        <item>Gemini Native generateContent</item>
-    </string-array>
-    <string name="dialog_ai_endpoint_label">API 服务端点 / 基地址</string>
-    <string name="dialog_ai_endpoint_hint">https://api.openai.com/v1/responses</string>
-    <string name="dialog_ai_api_key_label">API key</string>
-    <string name="dialog_ai_api_key_hint">sk-...</string>
-    <string name="dialog_ai_model_label">模型</string>
-    <string name="dialog_ai_model_hint">gpt-4.1-mini</string>
-    <string name="dialog_ai_fetch_models">获取模型</string>
-    <string name="dialog_ai_fetch_models_running">正在获取模型列表...</string>
-    <string name="dialog_ai_fetch_models_success">已获取 %1$d 个模型</string>
-    <string name="dialog_ai_fetch_models_empty">未获取到可用模型</string>
-    <string name="dialog_ai_fetch_models_failed">模型获取失败：%1$s</string>
-    <string name="dialog_ai_user_agent_label">自定义 User-Agent</string>
-    <string name="dialog_ai_user_agent_hint">可选，用于有 UA 限制的供应商</string>
     <string name="dialog_ai_prompt_config">AI 提示词配置</string>
-    <string name="dialog_ai_recommend_prompt_label">推荐提示词</string>
-    <string name="dialog_ai_title_extraction_prompt_label">名称提取提示词</string>
-    <string name="dialog_ai_viewing_report_prompt_label">观影报告提示词</string>
-    <string name="dialog_ai_ad_detection_prompt_label">广告检测提示词</string>
-    <string name="dialog_ai_group_rule_prompt_label">分组规则提示词</string>
-    <string name="dialog_ai_prompt_reset">重置默认</string>
-    <string name="dialog_ai_test">测试配置</string>
-    <string name="dialog_ai_test_running">正在测试 AI 配置...</string>
-    <string name="dialog_ai_test_success">AI 测试通过：%1$s（耗时 %2$s）</string>
-    <string name="dialog_ai_test_failed">AI 测试失败：%1$s（耗时 %2$s）</string>
-    <string name="ai_recommendation_info_title">推荐详情</string>
-    <string name="ai_recommendation_reason_label">推荐理由</string>
     <string name="recommendation_not_interested">不感兴趣</string>
-    <string name="recommendation_feedback_title">不感兴趣管理</string>
-    <string name="recommendation_feedback_summary">这些作品暂不参与个性推荐，并会在 90 天后自动恢复。选择作品可立即恢复推荐。</string>
-    <string name="recommendation_feedback_empty">暂无不感兴趣记录</string>
-    <string name="recommendation_feedback_remaining_days">剩余约 %1$d 天</string>
-    <string name="recommendation_feedback_restore_hint">选择后恢复</string>
-    <string name="recommendation_feedback_restore_all">全部恢复</string>
-    <string name="recommendation_feedback_restored">已恢复推荐</string>
-    <string name="recommendation_feedback_restored_all">已全部恢复推荐</string>
     <string name="recommendation_not_interested_recorded">已暂时隐藏 90 天，可在个性设置中恢复</string>
     <string name="recommendation_overview_label">内容简介</string>
     <string name="recommendation_overview_unavailable">当前缓存暂无内容简介</string>
-    <string name="recommendation_source_ai">智能推荐</string>
     <string name="recommendation_source_tmdb">个性推荐 · TMDB</string>
     <string name="recommendation_source_douban">个性推荐 · 豆瓣</string>
     <string name="recommendation_source_related">猜你喜欢</string>
@@ -2304,7 +2105,6 @@
     <string name="recommendation_data_douban_only">豆瓣条目已匹配</string>
     <string name="recommendation_data_metadata_only">仅有推荐基础信息</string>
     <string name="recommendation_data_no_poster">暂无可用海报</string>
-    <string name="ai_recommendation_reason_preview">推荐理由：%1$s</string>
     <string name="detail_work_searching">正在当前站源搜索 %1$s...</string>
     <string name="detail_work_global_searching">当前站源无结果，正在全局搜索 %1$s...</string>
     <string name="detail_image_save">保存</string>
@@ -2421,10 +2221,8 @@
     <string name="viewing_report_refresh">刷新</string>
     <string name="viewing_report_loading_local">正在读取观看记录…</string>
     <string name="viewing_report_generating">正在生成报告…</string>
-    <string name="viewing_report_ai_analyzing">AI 正在分析你的观影画像…</string>
     <string name="viewing_report_empty">该时间段暂无观看记录</string>
     <string name="viewing_report_overview_watch">累计观影</string>
-    <string name="viewing_report_ai_persona">AI 观影画像</string>
     <string name="viewing_report_time_pattern">观影时间分布</string>
     <string name="viewing_report_content_preference">内容偏好</string>
     <string name="viewing_report_people_preference">人物偏好</string>
@@ -2831,7 +2629,6 @@
     <string name="dialog_short_drama_add_hint">添加关键词或站点…</string>
     <string name="dialog_short_drama_add">添加</string>
     <string name="viewing_report_refreshing">刷新报告中...</string>
-    <string name="setting_ai_ad_detection">AI 智能去广</string>
     <string name="setting_ad_rule_manage">广告规则管理</string>
     <string name="ad_rule_add_manual">手动添加规则</string>
     <string name="ad_rule_import_candidates">待审核接口规则（%d）</string>
@@ -2863,20 +2660,6 @@
     <string name="ad_rule_invalid_regex">正则表达式无效：%s</string>
     <string name="ad_rule_count">%d 条规则</string>
     <string name="ad_rule_count_with_pending">%1$d 条规则 · %2$d 条待审核</string>
-    <string name="play_ad_feedback">有广告</string>
-    <string name="ad_feedback_analyzing">AI 正在分析广告特征…</string>
-    <string name="ad_feedback_no_url">当前没有可分析的播放地址</string>
-    <string name="ad_feedback_ai_disabled">请先在去广告设置中开启 AI 与 AI 智能去广</string>
-    <string name="ad_feedback_failed">分析失败：%s</string>
-    <string name="ad_feedback_empty_result">AI 未识别到明显的广告特征</string>
-    <string name="ad_feedback_preview_title">AI 广告分析结果</string>
-    <string name="ad_feedback_confidence">置信度 %d%%</string>
-    <string name="ad_feedback_reasoning">分析说明</string>
-    <string name="ad_feedback_apply">应用并屏蔽</string>
-    <string name="ad_feedback_applied">已添加去广规则</string>
-    <string name="ad_feedback_low_confidence">置信度较低，建议人工核对后再应用</string>
-    <string name="ad_feedback_no_ad">AI 未识别到明显的广告特征</string>
-    <string name="ad_feedback_saved">已添加去广规则</string>
     <string name="ad_rule_preview_title">AI 广告分析结果</string>
     <string name="ad_rule_confidence_value">置信度：%d%%</string>
     <string name="ad_rule_low_confidence_warning">置信度较低，证据不足，建议人工核对后再应用</string>
@@ -2884,8 +2667,6 @@
     <string name="ad_rule_preview_regex">广告规则（正则）</string>
     <string name="ad_block_stats">广告拦截统计</string>
     <string name="ad_block_total">总拦截次数</string>
-    <string name="ad_feedback_count">AI 反馈次数</string>
-    <string name="ad_ai_success_rate">AI 分析成功率</string>
     <string name="ad_site_rank">站点</string>
     <string name="ad_rule_rank">规则</string>
     <string name="ad_pipeline_rank">播放链路</string>
@@ -2928,7 +2709,6 @@
     <string name="ad_stats_count">次数</string>
     <string name="ad_stats_source">来源</string>
     <string name="ad_stats_source_default">默认</string>
-    <string name="ad_stats_source_ai">AI</string>
     <string name="ad_stats_source_manual">手动</string>
     <string name="ad_stats_source_unknown">未知</string>
     <string name="ad_rule_preview_exclude">白名单（正则）</string>
@@ -2985,74 +2765,6 @@
     <string name="dialog_tmdb_test_omdb_success">OMDb API：连接成功并返回有效数据（%1$d 毫秒）</string>
     <string name="dialog_tmdb_test_omdb_failed">OMDb API：测试失败（%1$s，%2$d 毫秒）</string>
     <string name="site_health_report_search_hint">按站点名称搜索</string>
-    <string name="nav_following">追更</string>
-    <string name="home_following">追更</string>
-    <string name="sync_item_follow">追更</string>
-    <string name="following">追更</string>
-    <string name="following_add">加入追更</string>
-    <string name="following_added">已追更</string>
-    <string name="following_channel_name">追更更新</string>
-    <string name="following_channel_description">已追剧集的新集更新提醒</string>
-    <string name="following_notification_title">《%1$s》有新集</string>
-    <string name="following_notification_text">官方已更新至第 %1$d 集，当前源可播至第 %2$d 集</string>
-    <string name="following_check_all">检查更新</string>
-    <string name="following_check">检查</string>
-    <string name="following_checking">正在检查…</string>
-    <string name="following_check_done">更新检查完成</string>
-    <string name="following_check_failed">更新检查失败，已保留上次数据</string>
-    <string name="following_empty">还没有追更内容。打开剧集详情页，点击“加入追更”。</string>
-    <string name="following_summary">追更 %1$d 部 · 未读 %2$d 部</string>
-    <string name="following_continue">继续看</string>
-    <string name="following_read">标记已读</string>
-    <string name="following_read_all">全部已读</string>
-    <string name="following_notify_on">提醒开</string>
-    <string name="following_notify_off">提醒关</string>
-    <string name="following_change_source">换源</string>
-    <string name="following_cancel">取消追更</string>
-    <string name="following_delete_title">取消追更？</string>
-    <string name="following_delete_message">观看历史和 TMDB 进度会继续保留。</string>
-    <string name="following_canceled">已取消追更</string>
-    <string name="following_official">官方已更新至第 %1$d 集</string>
-    <string name="following_season_total">本季共 %1$d 集</string>
-    <string name="following_series_total">全剧共 %1$d 集</string>
-    <string name="following_weekday">每周%1$s更新</string>
-    <string name="following_official_unknown">官方状态未知</string>
-    <string name="following_source">当前源可播至第 %1$d 集</string>
-    <string name="following_source_unknown">当前源尚未检查</string>
-    <string name="following_source_failed">当前源检查失败</string>
-    <string name="following_watched">看到第 %1$d 集</string>
-    <string name="following_watched_unknown">尚未记录观看进度</string>
-    <string name="following_unwatched">还有 %1$d 集未看</string>
-    <string name="following_unwatched_none">已看完当前更新</string>
-    <string name="following_new_count">新 %1$d 集</string>
-    <string name="following_enabled_hint">追更功能当前已关闭。</string>
-    <string name="following_notification_permission_hint">未获得通知权限；站内角标和手动检查仍可使用。</string>
-    <string name="following_server_import">导入订阅</string>
-    <string name="following_server_url">服务端地址（http/https）</string>
-    <string name="following_server_token">Token（不会保存）</string>
-    <string name="following_server_preview">预览</string>
-    <string name="following_server_import_action">导入</string>
-    <string name="following_server_invalid">请输入有效的 http/https 服务端地址</string>
-    <string name="following_server_empty">没有可导入的订阅</string>
-    <string name="following_server_preview_title">待导入订阅</string>
-    <string name="following_server_result">已导入 %1$d 条，更新 %2$d 条</string>
-    <string name="following_filter_updates">只看更新</string>
-    <string name="following_filter_all">显示全部</string>
-    <string name="following_filter_empty">当前没有未看更新的追更内容。</string>
-    <string name="following_filter_unwatched">未看完</string>
-    <string name="following_filter_ended">已完结</string>
-    <string name="following_filter_failed">检查失败</string>
-    <string name="setting_following">追更更新</string>
-    <string name="following_next_season">追新季 S%1$d</string>
-    <string-array name="following_weekdays">
-        <item>日</item>
-        <item>一</item>
-        <item>二</item>
-        <item>三</item>
-        <item>四</item>
-        <item>五</item>
-        <item>六</item>
-    </string-array>
     <string name="setting_plugin_manager">插件管理</string>
     <string name="plugin_manager_entry_count">%1$d 个插件</string>
     <string name="plugin_manager_import">导入插件包</string>
@@ -3111,4 +2823,5 @@
     <string name="plugin_manager_perm_episode_data">剧集数据（plugin.data.episode）</string>
     <string name="plugin_panel_title">插件面板</string>
     <string name="crash_action_failed">操作失败，请重试。</string>
+    <string name="group_rule_config_changed">点播接口已切换，请重试。</string>
 </resources>

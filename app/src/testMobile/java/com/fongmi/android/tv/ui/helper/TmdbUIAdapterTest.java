@@ -371,30 +371,26 @@ public class TmdbUIAdapterTest {
     }
 
     @Test
-    public void autoMatchTriesCleanedTitleCandidatesBeforeAiFallback() throws Exception {
+    public void autoMatchTriesCleanedTitleCandidatesAfterOriginalCandidates() throws Exception {
         Path sourcePath = findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "helper", "TmdbUIAdapter.java"));
         String source = new String(Files.readAllBytes(sourcePath), StandardCharsets.UTF_8);
         int helper = source.indexOf("private TmdbItem searchResolvedMatch(String videoName, Vod vod, String searchKeyword)");
         int originalSearch = source.indexOf("tmdbMatcher.searchAndMatch(title, vod)", helper);
         int cleaned = source.indexOf("resolver.queryCleanedTitles(request, 4)", originalSearch);
-        int aiFallback = source.indexOf("resolver.resolveWithAiFallback(aiRequest)", originalSearch);
 
         assertTrue(sourcePath + " is missing searchResolvedMatch", helper >= 0);
         assertTrue("TMDB auto match must try code-cleaned title candidates after original candidates",
                 cleaned > originalSearch);
-        assertTrue("TMDB auto match must try code-cleaned title candidates before AI fallback",
-                aiFallback > cleaned);
     }
 
     @Test
-    public void autoMatchUsesSearchKeywordAfterCardNameBeforeCleaningAndAi() throws Exception {
+    public void autoMatchUsesSearchKeywordAfterCardNameBeforeCleaning() throws Exception {
         Path sourcePath = findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "helper", "TmdbUIAdapter.java"));
         String source = new String(Files.readAllBytes(sourcePath), StandardCharsets.UTF_8);
         int helper = source.indexOf("private TmdbItem searchResolvedMatch(String videoName, Vod vod, String searchKeyword)");
         int cardName = source.indexOf("for (String title : resolution.queryTitles())", helper);
         int keyword = source.indexOf("searchKeywordMatch(searchKeyword, vod, attempted)", cardName);
         int cleaned = source.indexOf("resolver.queryCleanedTitles(request, 4)", keyword);
-        int aiFallback = source.indexOf("resolver.resolveWithAiFallback(aiRequest)", cleaned);
 
         assertTrue("TMDB auto match must expose a search-keyword-aware card matching path", helper >= 0);
         assertTrue("TMDB auto match must try the card name candidates first", cardName > helper);
@@ -402,31 +398,10 @@ public class TmdbUIAdapterTest {
                 keyword > cardName);
         assertTrue("TMDB auto match must clean titles only after the search keyword fails",
                 cleaned > keyword);
-        assertTrue("TMDB AI fallback must remain the last matching stage",
-                aiFallback > cleaned);
         assertTrue("the title request must carry the user search keyword",
                 source.indexOf(".searchKeyword(searchKeyword)", helper) > helper);
     }
 
-    @Test
-    public void autoMatchDoesNotInvokeAiBeforeSearchKeywordAndCleaningStages() throws Exception {
-        Path sourcePath = findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "helper", "TmdbUIAdapter.java"));
-        String source = new String(Files.readAllBytes(sourcePath), StandardCharsets.UTF_8);
-        int helper = source.indexOf("private TmdbItem searchResolvedMatch(String videoName, Vod vod, String searchKeyword)");
-        int initialRequest = source.indexOf("buildTitleRequest(videoName, vod, searchKeyword, false)", helper);
-        int initialResolve = source.indexOf("MediaTitleResolution resolution = resolver.resolve(request);", initialRequest);
-        int cleaned = source.indexOf("resolver.queryCleanedTitles(request, 4)", initialResolve);
-        int aiRequest = source.indexOf("buildTitleRequest(videoName, vod, searchKeyword, true)", cleaned);
-        int aiResolve = source.indexOf("resolver.resolveWithAiFallback(aiRequest)", initialResolve);
-        int requestBuilder = source.indexOf("private MediaTitleRequest buildTitleRequest", helper);
-        int allowAi = source.indexOf(".allowAi(allowAi)", requestBuilder);
-
-        assertTrue("the initial title request must disable AI while card/search/cleaned matching runs",
-                initialRequest > helper && initialResolve > initialRequest
-                        && requestBuilder > initialRequest && allowAi > requestBuilder);
-        assertTrue("AI may only be enabled for the final fallback request",
-                cleaned > initialResolve && aiRequest > cleaned && aiResolve > aiRequest);
-    }
 
     @Test
     public void autoMatchExceptionsAlwaysReleaseEpisodePlaceholder() throws Exception {
@@ -506,8 +481,7 @@ public class TmdbUIAdapterTest {
         // 选集不排在 1200ms 之后：它是首屏内容，单独立刻排程。
         int episodeScheduleCall = source.indexOf("scheduleStartupEpisodeLoad(vod, item, generation);", scheduler);
         int related = source.indexOf("loadRelatedRecommendationsAsync(vod, item, detail, generation);", episodeScheduleCall);
-        int personal = source.indexOf("loadPersonalRecommendationsAsync(vod, item, detail, generation);", related);
-        int backgroundPost = source.indexOf("App.post(pendingStartupBackgroundLoads, TMDB_STARTUP_BACKGROUND_DELAY_MS);", personal);
+        int backgroundPost = source.indexOf("App.post(pendingStartupBackgroundLoads, TMDB_STARTUP_BACKGROUND_DELAY_MS);", related);
         int episodeScheduler = source.indexOf("private void scheduleStartupEpisodeLoad", backgroundPost);
         int episode = source.indexOf("loadEpisodeTitlesAsync(vod, item, generation, metadataGeneration, selectedSeason);", episodeScheduler);
         int episodePost = source.indexOf("App.post(pendingStartupEpisodeLoad, TMDB_STARTUP_EPISODE_DELAY_MS);", episode);
@@ -516,20 +490,18 @@ public class TmdbUIAdapterTest {
         int post = source.indexOf("App.post(pendingVodRefresh, VOD_REFRESH_COALESCE_MS);", pending);
         int relatedMethod = source.indexOf("private void loadRelatedRecommendationsAsync");
         int relatedNotify = source.indexOf("notifyVodChanged(vod, generation, RefreshEvent.Type.VOD_RECOMMENDATIONS);", relatedMethod);
-        int personalMethod = source.indexOf("private void loadPersonalRecommendationsAsync");
-        int personalNotify = source.indexOf("notifyVodChanged(vod, generation, RefreshEvent.Type.VOD_PERSONAL);", personalMethod);
 
         assertTrue(sourcePath + " is missing TMDB playback refresh throttle constants", constants >= 0 && backgroundDelay > constants && episodeDelay > backgroundDelay);
         assertTrue("TMDB detail should queue one lightweight VOD refresh before deferred background work",
                 firstRefresh > episodeDelay && deferredLoads > firstRefresh);
         assertTrue("recommendation loads should stay behind the first-frame delay",
-                scheduler > deferredLoads && related > episodeScheduleCall && personal > related && backgroundPost > personal);
+                scheduler > deferredLoads && related > episodeScheduleCall && backgroundPost > related);
         assertTrue("episode titles must be scheduled without the first-frame delay so the episode list is not gated on it",
                 episodeScheduleCall > scheduler && episodeScheduler > backgroundPost && episode > episodeScheduler && episodePost > episode);
         assertTrue("VOD refreshes should be coalesced on the main thread instead of posting every async result",
                 notify >= 0 && pending > notify && post > pending);
-        assertTrue("related and personal recommendation completion should reuse the coalesced VOD refresh path",
-                relatedNotify > relatedMethod && personalNotify > personalMethod);
+        assertTrue("related recommendation completion should reuse the coalesced VOD refresh path",
+                relatedNotify > relatedMethod);
     }
 
     @Test
@@ -1074,41 +1046,33 @@ public class TmdbUIAdapterTest {
         int observer = activity.indexOf("public void onRefreshEvent(RefreshEvent event)");
         int coreBranch = activity.indexOf("event.getType() == RefreshEvent.Type.VOD_CORE", observer);
         int recommendationBranch = activity.indexOf("event.getType() == RefreshEvent.Type.VOD_RECOMMENDATIONS", coreBranch);
-        int personalBranch = activity.indexOf("event.getType() == RefreshEvent.Type.VOD_PERSONAL", recommendationBranch);
-        int episodeBranch = activity.indexOf("event.getType() == RefreshEvent.Type.VOD_EPISODE_TITLES", personalBranch);
+        int episodeBranch = activity.indexOf("event.getType() == RefreshEvent.Type.VOD_EPISODE_TITLES", recommendationBranch);
         int coreUpdate = activity.indexOf("updateVod(event.getVod());", coreBranch);
         int recommendationCall = activity.indexOf("refreshTmdbRecommendations();", recommendationBranch);
-        int personalCall = activity.indexOf("refreshTmdbPersonalRecommendations();", personalBranch);
         int episodeCall = activity.indexOf("refreshTmdbEpisodeTitles();", episodeBranch);
 
         assertTrue("mobile must route each TMDB completion to a dedicated handler",
                 observer >= 0 && coreBranch > observer && recommendationBranch > coreBranch
-                        && personalBranch > recommendationBranch && episodeBranch > personalBranch);
+                        && episodeBranch > recommendationBranch);
         assertTrue("only core detail completion may run the full VOD update",
                 coreUpdate > coreBranch && coreUpdate < recommendationBranch);
-        assertTrue("recommendation, personal and episode metadata events need fine-grained handlers",
-                recommendationCall > recommendationBranch && personalCall > personalBranch && episodeCall > episodeBranch);
+        assertTrue("recommendation and episode metadata events need fine-grained handlers",
+                recommendationCall > recommendationBranch && episodeCall > episodeBranch);
 
         int recommendationHelper = activity.indexOf("private void refreshTmdbRecommendations()");
-        int personalHelper = activity.indexOf("private void refreshTmdbPersonalRecommendations()", recommendationHelper);
-        int episodeHelper = activity.indexOf("private void refreshTmdbEpisodeTitles()", personalHelper);
+        int episodeHelper = activity.indexOf("private void refreshTmdbEpisodeTitles()", recommendationHelper);
         int nextHelper = activity.indexOf("private ", episodeHelper + 1);
-        String recommendationBody = recommendationHelper >= 0 && personalHelper > recommendationHelper
-                ? activity.substring(recommendationHelper, personalHelper) : "";
-        String personalBody = personalHelper >= 0 && episodeHelper > personalHelper
-                ? activity.substring(personalHelper, episodeHelper) : "";
+        String recommendationBody = recommendationHelper >= 0 && episodeHelper > recommendationHelper
+                ? activity.substring(recommendationHelper, episodeHelper) : "";
         String episodeBody = episodeHelper >= 0 && nextHelper > episodeHelper
                 ? activity.substring(episodeHelper, nextHelper) : "";
 
         assertTrue("related recommendations should only rebind their header row",
                 recommendationBody.contains("mTmdbHeaderView.refreshRecommendations();"));
-        assertTrue("personal recommendations should only rebind their header rows",
-                personalBody.contains("mTmdbHeaderView.refreshPersonalRecommendationRows();"));
         assertFalse("recommendation refreshes must not rebuild source or episode state",
                 recommendationBody.contains("updateVod(") || recommendationBody.contains("updateFlag(")
                         || recommendationBody.contains("setEpisodeAdapter(") || recommendationBody.contains("mSourceEpisodeSeasonCache.clear()")
-                        || personalBody.contains("updateVod(") || personalBody.contains("updateFlag(")
-                        || personalBody.contains("setEpisodeAdapter(") || personalBody.contains("mSourceEpisodeSeasonCache.clear()"));
+                        );
         assertTrue("episode metadata completion should refresh only the visible episode page",
                 episodeBody.contains("int maxGroupSize = shouldUseTmdbDetailLayout() ? EpisodeRangePolicy.CARD_PAGE_MAX_SIZE : 0;")
                         && episodeBody.contains("mEpisodeAdapter.refreshMetadata(displayItems);")
@@ -1126,7 +1090,6 @@ public class TmdbUIAdapterTest {
         String header = Files.readString(headerPath, StandardCharsets.UTF_8);
         assertTrue("mobile header must expose lightweight row and episode metadata refresh methods",
                 header.contains("public void refreshRecommendations()")
-                        && header.contains("public void refreshPersonalRecommendationRows()")
                         && header.contains("public void refreshEpisodeMetadata()"));
     }
 
@@ -1245,17 +1208,6 @@ public class TmdbUIAdapterTest {
             String source = Files.readString(sourcePath, StandardCharsets.UTF_8);
             assertTrue(sourcePath + " must destroy TMDB header background work on exit",
                     source.contains("mTmdbHeaderView.onDestroy();"));
-        }
-    }
-    @Test
-    public void videoActivitiesCancelNativeRecommendationsOnSwitchAndExit() throws Exception {
-        for (String flavor : List.of("mobile", "leanback")) {
-            Path sourcePath = findFlavorJavaPath(flavor).resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java"));
-            String source = Files.readString(sourcePath, StandardCharsets.UTF_8);
-            assertTrue(sourcePath + " must own a cancellable recommendation scope", source.contains("Task.Scope mPersonalRecommendationTasks"));
-            assertTrue(sourcePath + " must cancel old recommendation work before a new detail", source.contains("mPersonalRecommendationTasks.cancelAll();"));
-            assertTrue(sourcePath + " must stop history refresh while leaving", source.contains("if (isPlaybackExiting() || isFinishing() || isDestroyed()) return;"));
-            assertTrue(sourcePath + " must close recommendation work on destroy", source.contains("mPersonalRecommendationTasks.close();"));
         }
     }
 

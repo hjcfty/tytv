@@ -55,7 +55,7 @@ public class WebHomeThemePolicyTest {
         HashSet<String> permissions = new HashSet<>(Arrays.asList(
                 "vod.detail", "favorite.read", "player.playVod", "app.search", "app.openSetting",
                 "person.open", "image.preview", "image.save", "recommendation.open",
-                "recommendation.info", "recommendation.feedback", "external.open", "episode.info"));
+                "external.open", "episode.info"));
 
         assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "theme.info"));
         assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "vod.detail"));
@@ -67,8 +67,8 @@ public class WebHomeThemePolicyTest {
         assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "image.preview"));
         assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "image.save"));
         assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "recommendation.open"));
-        assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "recommendation.info"));
-        assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "recommendation.feedback"));
+        assertFalse(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "recommendation.info"));
+        assertFalse(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "recommendation.feedback"));
         assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "external.open"));
         assertTrue(WebHomeThemePolicy.allowsMethod(WebThemePage.DETAIL, permissions, "episode.info"));
 
@@ -122,8 +122,8 @@ public class WebHomeThemePolicyTest {
         assertTrue(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "image.preview"));
         assertTrue(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "image.save"));
         assertTrue(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "recommendation.open"));
-        assertTrue(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "recommendation.info"));
-        assertTrue(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "recommendation.feedback"));
+        assertFalse(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "recommendation.info"));
+        assertFalse(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "recommendation.feedback"));
         assertTrue(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "external.open"));
         assertTrue(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "episode.info"));
         assertFalse(WebHomeThemePolicy.allowsPermission(WebThemePage.DETAIL, "app.openSetting"));

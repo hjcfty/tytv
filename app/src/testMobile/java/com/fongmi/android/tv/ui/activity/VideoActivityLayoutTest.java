@@ -3361,9 +3361,12 @@ public class VideoActivityLayoutTest {
                 source.indexOf("mBinding.getRoot().setBackgroundColor(Color.TRANSPARENT);", surface) > surface);
         assertTrue("unmatched TMDB fallback must clear the old TMDB scroll background",
                 source.indexOf("mBinding.scroll.setBackgroundColor(Color.TRANSPARENT);", surface) > surface);
-        assertTrue("unmatched TMDB fallback must keep a readable dark scrim over the app wallpaper",
+        assertTrue("unmatched TMDB fallback must keep a readable dark scrim over the app wallpaper when artwork wall is on",
                 source.indexOf("mBinding.videoContextScrim.setBackgroundResource(R.drawable.shape_video_context_scrim);", scrim) > scrim
                         && source.indexOf("mBinding.videoContextScrim.setVisibility(View.VISIBLE);", scrim) > scrim);
+        assertTrue("artwork wall off must remove the scrim so the app wallpaper shows through",
+                source.indexOf("if (!Setting.isPlaybackArtworkWall()) {", scrim) > scrim
+                        && source.indexOf("mBinding.videoContextScrim.setVisibility(View.GONE);", scrim) > scrim);
         // 回退必须排在 backdrop surface 判定之前：原生增强下 TMDB 未匹配时，
         // 若先命中 backdrop surface 就会拿到不透明底色，App 壁纸再也透不出来。
         assertTrue("fusion theme refresh must not cover unmatched fallback with a solid color",
@@ -3384,8 +3387,9 @@ public class VideoActivityLayoutTest {
         assertTrue("colorful and native styled TMDB detail must opt into the dynamic backdrop surface",
                 source.indexOf("runtimeDetailMode() == Setting.DETAIL_OPEN_ENHANCED", predicate) > predicate
                         && source.indexOf("Setting.isTmdbNativeStyle()", predicate) > predicate);
-        assertTrue("dynamic backdrop surface must be allowed even when playback artwork wall is disabled",
-                source.indexOf("!shouldUseTmdbBackdropSurface()", setContextWall) > setContextWall);
+        assertTrue("playback artwork wall disabled must truly hide the backdrop in every detail mode",
+                source.indexOf("if (!Setting.isPlaybackArtworkWall()) {", setContextWall) > setContextWall
+                        && source.indexOf("applyWallpaperBackgroundSurface();", setContextWall) > setContextWall);
         assertTrue("colorful and native styled TMDB detail must receive backdrop slideshow changes",
                 source.indexOf("shouldUseTmdbBackdropSurface()", init) > init
                         && source.indexOf("setContextWall(imageUrl, true);", init) > init);

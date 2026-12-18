@@ -10,7 +10,6 @@ import com.fongmi.android.tv.bean.TmdbSeasonProgress;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.db.dao.HistoryDao;
 import com.fongmi.android.tv.event.RefreshEvent;
-import com.fongmi.android.tv.following.FollowingStore;
 import com.fongmi.android.tv.setting.Setting;
 
 import java.util.ArrayList;
@@ -230,15 +229,14 @@ public final class PlaybackProgressWriter {
             TmdbSeasonProgressStore.write(history);
             return null;
         });
-        FollowingStore.project(history);
         RefreshEvent.history();
         return local == null ? PlaybackProgressApplyResult.created(input, history.getKey()) : PlaybackProgressApplyResult.updated(input, history.getKey());
         }
     }
 
     /**
-     * 写入季集位置。入参没有 TMDB 季集身份时不把已确认的季号抹成 0（FollowingDao 按季号精确匹配，
-     * 归零会让追更的 watchedEpisode 永远停住）：集号可解析时沿用本地已确认季号，其次入参季号；
+     * 写入季集位置。入参没有 TMDB 季集身份时不把已确认的季号抹成 0（季集进度按季号精确匹配，
+     * 归零会让 watchedEpisode 永远停住）：集号可解析时沿用本地已确认季号，其次入参季号；
      * 集号也解析不出时才保持原有清除语义。
      */
     static void applyEpisodePosition(History history, History local, PlaybackProgressInput input, boolean sameEpisode) {

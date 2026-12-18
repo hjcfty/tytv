@@ -65,11 +65,7 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.DanmakuApi;
 import com.fongmi.android.tv.api.SiteApi;
-import com.fongmi.android.tv.api.config.AdBlockStatsStore;
 import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.bean.AdDetectionRequest;
-import com.fongmi.android.tv.bean.AdDetectionResult;
-import com.fongmi.android.tv.bean.AiConfig;
 import com.fongmi.android.tv.bean.CastVideo;
 import com.fongmi.android.tv.bean.Danmaku;
 import com.fongmi.android.tv.bean.Episode;
@@ -77,7 +73,6 @@ import com.fongmi.android.tv.bean.EpisodePositionCache;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.FlagPreferenceCache;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
-import com.fongmi.android.tv.ui.helper.EpisodeSeasonSnapshot;
 import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Parse;
@@ -85,7 +80,6 @@ import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Track;
-import com.fongmi.android.tv.bean.UserAdRule;
 import com.fongmi.android.tv.bean.TmdbEpisode;
 import com.fongmi.android.tv.bean.TmdbItem;
 import com.fongmi.android.tv.bean.TmdbConfig;
@@ -96,11 +90,6 @@ import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.CastEvent;
 import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
-import com.fongmi.android.tv.following.Following;
-import com.fongmi.android.tv.following.FollowingPlaybackBridge;
-import com.fongmi.android.tv.following.FollowingScheduler;
-import com.fongmi.android.tv.following.FollowingSettings;
-import com.fongmi.android.tv.following.FollowingSource;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.android.tv.playback.PlaybackEventCollector;
@@ -120,9 +109,7 @@ import com.fongmi.android.tv.player.engine.PlaySpec;
 import com.fongmi.android.tv.player.lut.LutPreset;
 import com.fongmi.android.tv.player.lut.LutSetting;
 import com.fongmi.android.tv.player.lut.LutStore;
-import com.fongmi.android.tv.service.AiAdDetectionService;
 import com.fongmi.android.tv.service.PlaybackService;
-import com.fongmi.android.tv.service.PersonalRecommendationService;
 import com.fongmi.android.tv.service.IntroSkipService;
 import com.fongmi.android.tv.setting.DanmakuSetting;
 import com.fongmi.android.tv.setting.PlayerButtonSetting;
@@ -134,7 +121,6 @@ import com.fongmi.android.tv.setting.FlagSwitchPlaybackPolicy;
 import com.fongmi.android.tv.ui.dialog.PlayerKernelDialog;
 import com.fongmi.android.tv.ui.dialog.PlaybackSpeedDialog;
 import com.fongmi.android.tv.setting.Setting;
-import com.fongmi.android.tv.theme.PlaybackMenuScrim;
 import com.fongmi.android.tv.setting.SiteHealthStore;
 import com.fongmi.android.tv.setting.DetailRuntimeModePolicy;
 import com.fongmi.android.tv.setting.TmdbSitePolicy;
@@ -148,7 +134,6 @@ import com.fongmi.android.tv.ui.adapter.FlagAdapter;
 import com.fongmi.android.tv.ui.adapter.ParseAdapter;
 import com.fongmi.android.tv.ui.adapter.QualityAdapter;
 import com.fongmi.android.tv.ui.adapter.QuickAdapter;
-import com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter;
 import com.fongmi.android.tv.ui.audio.AudioPlaybackResolver;
 import com.fongmi.android.tv.ui.base.ViewType;
 import com.fongmi.android.tv.ui.custom.CustomKeyDown;
@@ -156,7 +141,6 @@ import com.fongmi.android.tv.ui.custom.CustomMovement;
 import com.fongmi.android.tv.ui.custom.CustomSeekView;
 import com.fongmi.android.tv.ui.custom.PlayerOsdController;
 import com.fongmi.android.tv.ui.custom.SpaceItemDecoration;
-import com.fongmi.android.tv.ui.dialog.AdRuleEditDialog;
 import com.fongmi.android.tv.ui.dialog.CastDialog;
 import com.fongmi.android.tv.ui.dialog.CodecCapabilityDialog;
 import com.fongmi.android.tv.ui.dialog.ControlDialog;
@@ -182,7 +166,6 @@ import com.fongmi.android.tv.ui.helper.SourceEpisodeSeasonCache;
 import com.fongmi.android.tv.ui.helper.EpisodeRangePolicy;
 import com.fongmi.android.tv.ui.helper.PlayerControlFocusHelper;
 import com.fongmi.android.tv.ui.helper.TmdbMatchPolicy;
-import com.fongmi.android.tv.ui.helper.TmdbNavigation;
 import com.fongmi.android.tv.ui.helper.TmdbBundle;
 import com.fongmi.android.tv.ui.helper.TmdbSourceAdapter;
 import com.fongmi.android.tv.ui.helper.TmdbSourceAvailability;
@@ -260,7 +243,6 @@ import com.fongmi.android.tv.ui.custom.AudioPlayerBackgroundDrawable;
 import com.fongmi.android.tv.ui.custom.KaraokeResultView;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 import java.util.Locale;
@@ -432,12 +414,6 @@ private int mAudioBackgroundRandomNonce;
     private QuickSearchDialog mQuickSearchDialog;
     private String mQuickSearchKeyword;
     private ParseAdapter mParseAdapter;
-    private TmdbRecommendationAdapter mPersonalTmdbRecommendationAdapter;
-    private TmdbRecommendationAdapter mPersonalDoubanRecommendationAdapter;
-    private TmdbRecommendationAdapter mPersonalAiRecommendationAdapter;
-    private PersonalRecommendationService.RecommendationPage mNativePersonalTmdbPage;
-    private PersonalRecommendationService.RecommendationPage mNativePersonalDoubanPage;
-    private PersonalRecommendationService.RecommendationPage mNativePersonalAiPage;
     private Map<String, View> mActionButtons;
     private final List<View> mCustomActionViews = new ArrayList<>();
     private HorizontalScrollView mCustomLeftButtons;
@@ -524,7 +500,7 @@ private int mAudioBackgroundRandomNonce;
                 .siteKey(getKey()).vodId(getId()).rawTitle(token.name)
                 .rawRemarks(mHistory.getVodRemarks()).episodeName(token.episodeName)
                 .tmdbId(danmakuTmdbId()).tmdbSeasonNumber(danmakuTmdbSeasonNumber())
-                .source(MediaTitleLearningExample.SOURCE_DANMAKU_AUTO).allowAi(true).build(), mDanmakuOwnerTag, item -> {
+                .source(MediaTitleLearningExample.SOURCE_DANMAKU_AUTO).build(), mDanmakuOwnerTag, item -> {
             if (ownsAutoDanmaku(token) && TextUtils.equals(token.trace, token.manager.getPlaybackTraceId())) {
                 if (DanmakuSetting.isSpiderFirst() && !token.result.getDanmaku().isEmpty()) token.manager.addDanmaku(item);
                 else token.manager.setDanmaku(item);
@@ -585,8 +561,6 @@ private int mAudioBackgroundRandomNonce;
     private boolean manualRotate;
     private boolean detailHealthRecorded;
     private boolean playHealthRecorded;
-    private boolean mNativePersonalTmdbLoading;
-    private boolean mNativePersonalDoubanLoading;
     private boolean mEpisodeGridMode = Setting.getTmdbEpisodeGridMode();
     private int playerKernelSwitchRequestId;
     private int decodeSwitchRequestId;
@@ -614,8 +588,6 @@ private int mAudioBackgroundRandomNonce;
     private String mContextWallLockedUrl;
     private String playHealthKey;
     private long detailStartTime;
-    private int followingUiGeneration;
-    private boolean followingActionPending;
     private long playerStartTime;
     private long pendingResumeSeekMs = C.TIME_UNSET;
     private boolean tmdbHistoryResumePending;
@@ -641,12 +613,7 @@ private int mAudioBackgroundRandomNonce;
     private MaterialButton mFusionThemeButton;
     private View mFusionPlayerBottomSpacer;
     private int mTmdbDialogGeneration;
-    private com.fongmi.android.tv.service.AiEpisodeSeasonService mAiSeasonService;
-    private AlertDialog mAiSeasonLoadingDialog;
     private TmdbItem mPendingTmdbSeasonChoice;
-    private int mPersonalRecommendationGeneration;
-private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.recommendationExecutor());
-    private int mAdFeedbackGeneration;
     private final List<TmdbMovedView> mTmdbMovedViews = new ArrayList<>();
     private boolean pendingLutImport;
     private boolean skipPausePiP;
@@ -884,11 +851,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     public static void startWithTmdb(Activity activity, String key, String id, String name, String pic, String mark, com.fongmi.android.tv.bean.TmdbItem tmdbItem) {
         start(activity, key, id, name, pic, mark, false, tmdbItem);
-    }
-
-    /** 追更页通过 flavor 专用入口调用；普通历史记录仍使用原有模式路由。 */
-    public static void startFromFollowingHistory(Activity activity, History item) {
-        startFromHistory(activity, item);
     }
 
     /**
@@ -1818,6 +1780,9 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         setVideoView();
         setViewModel();
         initTmdbMode();
+        // 剧照关：撤全屏遮罩并透出壁纸。影视原生直达不走 TMDB 回退路径，在此统一补齐；
+        // 原生增强在 initTmdbMode 里垫的不透明 root 底色也在此覆盖为透明。
+        if (!Setting.isPlaybackArtworkWall()) applyWallpaperBackgroundSurface();
         setShortDisplay();
         if (hasInitialPreview()) showInitialPreview();
         else mBinding.progressLayout.showProgress();
@@ -1862,7 +1827,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mBinding.name.setOnClickListener(view -> onName());
         mBinding.more.setOnClickListener(view -> onMore());
         mBinding.shortDisplay.setOnClickListener(view -> onShortDisplay());
-        if (mBinding.following != null) mBinding.following.setOnClickListener(view -> onFollowing());
         mBinding.search.setOnClickListener(view -> onSearch());
         mBinding.castAction.setOnClickListener(guarded(this::onCast));
         mBinding.settingAction.setOnClickListener(view -> onSetting());
@@ -1946,7 +1910,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (mBinding.audioStage != null) mBinding.audioStage.setOnClickListener(view -> { });
 
         mBinding.control.action.danmaku.setOnClickListener(guarded(this::onDanmaku));
-        mBinding.control.action.adFeedback.setOnClickListener(view -> onAdFeedback());
         mBinding.control.action.episodes.setOnClickListener(view -> onEpisodes());
         mBinding.control.action.text.setOnLongClickListener(view -> onTextLong());
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
@@ -2028,42 +1991,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mBinding.flag.addItemDecoration(new SpaceItemDecoration(8));
         mBinding.flag.setAdapter(mFlagAdapter = new FlagAdapter(this));
         mBinding.quick.setAdapter(mQuickAdapter = new QuickAdapter(this));
-        if (mBinding.tmdbPersonalTmdbRecommendations != null) {
-            mBinding.tmdbPersonalTmdbRecommendations.setHasFixedSize(true);
-            mBinding.tmdbPersonalTmdbRecommendations.setItemAnimator(null);
-            mBinding.tmdbPersonalTmdbRecommendations.addItemDecoration(new SpaceItemDecoration(8));
-            mBinding.tmdbPersonalTmdbRecommendations.setAdapter(mPersonalTmdbRecommendationAdapter = new TmdbRecommendationAdapter());
-            mPersonalTmdbRecommendationAdapter.setOnItemClickListener(this::onPersonalRecommendationClick);
-            mPersonalTmdbRecommendationAdapter.setOnItemLongClickListener(item -> onPersonalRecommendationLongClick(item, "tmdb"));
-            mBinding.tmdbPersonalTmdbRecommendations.addOnScrollListener(new RecyclerView.OnScrollListener() {
-                @Override
-                public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                    if (dx > 0 && isNearRecommendationRowEnd(recyclerView)) loadMoreNativePersonalRecommendations(true);
-                }
-            });
-        }
-        if (mBinding.tmdbPersonalDoubanRecommendations != null) {
-            mBinding.tmdbPersonalDoubanRecommendations.setHasFixedSize(true);
-            mBinding.tmdbPersonalDoubanRecommendations.setItemAnimator(null);
-            mBinding.tmdbPersonalDoubanRecommendations.addItemDecoration(new SpaceItemDecoration(8));
-            mBinding.tmdbPersonalDoubanRecommendations.setAdapter(mPersonalDoubanRecommendationAdapter = new TmdbRecommendationAdapter());
-            mPersonalDoubanRecommendationAdapter.setOnItemClickListener(this::onPersonalRecommendationClick);
-            mPersonalDoubanRecommendationAdapter.setOnItemLongClickListener(item -> onPersonalRecommendationLongClick(item, "douban"));
-            mBinding.tmdbPersonalDoubanRecommendations.addOnScrollListener(new RecyclerView.OnScrollListener() {
-                @Override
-                public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-                    if (dx > 0 && isNearRecommendationRowEnd(recyclerView)) loadMoreNativePersonalRecommendations(false);
-                }
-            });
-        }
-        if (mBinding.tmdbPersonalAiRecommendations != null) {
-            mBinding.tmdbPersonalAiRecommendations.setHasFixedSize(true);
-            mBinding.tmdbPersonalAiRecommendations.setItemAnimator(null);
-            mBinding.tmdbPersonalAiRecommendations.addItemDecoration(new SpaceItemDecoration(8));
-            mBinding.tmdbPersonalAiRecommendations.setAdapter(mPersonalAiRecommendationAdapter = new TmdbRecommendationAdapter());
-            mPersonalAiRecommendationAdapter.setOnItemClickListener(this::onPersonalRecommendationClick);
-            mPersonalAiRecommendationAdapter.setOnItemLongClickListener(item -> onPersonalRecommendationLongClick(item, "ai"));
-        }
         mBinding.episodeGroup.setHasFixedSize(true);
         mBinding.episodeGroup.setItemAnimator(null);
         mBinding.episodeGroup.setAdapter(mEpisodeGroupAdapter = new EpisodeGroupAdapter(this));
@@ -2159,7 +2086,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private void setVideoView() {
         mBinding.control.action.danmaku.setVisibility(DanmakuSetting.isLoad() ? View.VISIBLE : View.GONE);
-        mBinding.control.action.adFeedback.setVisibility(isAdFeedbackEnabled() ? View.VISIBLE : View.GONE);
         mBinding.control.action.reset.setText(ResUtil.getStringArray(R.array.select_reset)[Setting.getReset()]);
         setupActionButtons();
         mBinding.video.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
@@ -2203,7 +2129,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         addActionButton(PlayerButtonSetting.ENDING, mBinding.control.action.ending);
         addActionButton(PlayerButtonSetting.DANMAKU, mBinding.control.action.danmaku);
         addActionButton(PlayerButtonSetting.KARAOKE, mBinding.control.action.karaoke);
-        addActionButton(PlayerButtonSetting.AD_FEEDBACK, mBinding.control.action.adFeedback);
         addActionButton(PlayerButtonSetting.TITLE, mBinding.control.action.title);
         addActionButton(PlayerButtonSetting.PREV, mBinding.control.action.prev);
         addActionButton(PlayerButtonSetting.NEXT, mBinding.control.action.next);
@@ -2758,12 +2683,7 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         updateTmdbKeepState();
         setText(item);
         updateKeep();
-        if (tmdbMode) {
-            hideNativePersonalRecommendations();
-            showDetailContent();
-        } else {
-            loadNativePersonalRecommendations(item);
-        }
+        if (tmdbMode) showDetailContent();
 
         // TMDB 增强：全局开关启用或 Intent 传入 TmdbItem 时触发
         if (shouldLoadTmdbDetail()) {
@@ -4266,18 +4186,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         hideControl();
     }
 
-    private void onAdFeedback() {
-        if (player() == null || TextUtils.isEmpty(player().getUrl())) {
-            Notify.show(R.string.ad_feedback_no_url);
-            return;
-        }
-        if (!isAdFeedbackEnabled()) {
-            Notify.show(R.string.ad_feedback_ai_disabled);
-            return;
-        }
-        hideControl();
-        submitAdFeedback();
-    }
 
     @Override
     public void onDanmakuPanel() {
@@ -5939,7 +5847,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
 
     private void refreshDanmakuControls() {
         mBinding.control.action.danmaku.setVisibility(DanmakuSetting.isLoad() ? View.VISIBLE : View.GONE);
-        mBinding.control.action.adFeedback.setVisibility(isAdFeedbackEnabled() ? View.VISIBLE : View.GONE);
         applyActionButtonVisibility();
     }
 
@@ -6163,10 +6070,17 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void setContextWall(String url, boolean skipLock) {
-        if (!Setting.isPlaybackArtworkWall() && !isRuntimeFusionMode() && !shouldUseTmdbBackdropSurface()) {
+        // 播放界面剧照关了真关：原生增强 / Fusion / TMDB backdrop surface 不再绕过开关，
+        // 背景改跟随壁纸（撤遮罩、各层透明）。分集小图与 TMDB 详情头部剧照不在此范围。
+        if (!Setting.isPlaybackArtworkWall()) {
             mContextWallUrl = "";
-            hideContextWall();
+            applyWallpaperBackgroundSurface();
             return;
+        }
+        // 同一页面内由关切回开时恢复遮罩，保剧照上文字可读。
+        if (mBinding.videoContextScrim != null && mBinding.videoContextScrim.getVisibility() != View.VISIBLE) {
+            applyContextWallScrimTheme();
+            mBinding.videoContextScrim.setVisibility(View.VISIBLE);
         }
         // 轮播场景（原生增强/Fusion 的 backdrop 变化）需要跳过锁定，否则永远只显示第一张
         String wall = skipLock ? Objects.toString(url, "") : lockContextWall(url);
@@ -6213,7 +6127,15 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     }
 
     private void restoreContextWall() {
-        if (!Setting.isPlaybackArtworkWall() && !isRuntimeFusionMode() && !shouldUseTmdbBackdropSurface()) return;
+        if (!Setting.isPlaybackArtworkWall()) {
+            mContextWallUrl = "";
+            applyWallpaperBackgroundSurface();
+            return;
+        }
+        if (mBinding.videoContextScrim != null && mBinding.videoContextScrim.getVisibility() != View.VISIBLE) {
+            applyContextWallScrimTheme();
+            mBinding.videoContextScrim.setVisibility(View.VISIBLE);
+        }
         String wall = getContextWall();
         if (TextUtils.isEmpty(wall)) {
             hideContextWall();
@@ -6232,6 +6154,23 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         mBinding.contextWall.setImageDrawable(null);
         mBinding.contextWall.setBackgroundColor(0x00000000);
         mBinding.contextWall.setVisibility(View.GONE);
+    }
+
+    /**
+     * 播放界面剧照关闭时的背景面：隐藏背景大剧照、撤全屏 60% 黑遮罩，
+     * root / scroll / swipeLayout / progressLayout / nativeContentContainer 全透明，
+     * 透出 BaseActivity 垫在内容层之下的 CustomWallView 壁纸。
+     * 与 TMDB 未匹配回退的 applyNativeFallbackWallpaperSurface 同一套透明层，
+     * 区别是回退在剧照开时保留遮罩保文字可读，这里剧照关则遮罩一并撤掉。
+     */
+    private void applyWallpaperBackgroundSurface() {
+        hideContextWall();
+        if (mBinding.videoContextScrim != null) mBinding.videoContextScrim.setVisibility(View.GONE);
+        mBinding.getRoot().setBackgroundColor(Color.TRANSPARENT);
+        mBinding.scroll.setBackgroundColor(Color.TRANSPARENT);
+        mBinding.swipeLayout.setBackgroundColor(Color.TRANSPARENT);
+        mBinding.progressLayout.setBackgroundColor(Color.TRANSPARENT);
+        if (mBinding.nativeContentContainer != null) mBinding.nativeContentContainer.setBackgroundColor(Color.TRANSPARENT);
     }
 
     private void checkFlag(Vod item) {
@@ -6620,85 +6559,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             keep.setVodPic(mHistory.getVodPic());
             keep.save();
         }
-        updateFollowingState();
-    }
-
-    private void onFollowing() {
-        if (!FollowingSettings.isEnabled()) {
-            Notify.show(R.string.following_enabled_hint);
-            return;
-        }
-        if (mHistory == null || followingActionPending || !FollowingPlaybackBridge.isEligible(mHistory)) return;
-        String identityKey = FollowingPlaybackBridge.identityKey(mHistory, currentSourceSeasonNumber());
-        if (TextUtils.isEmpty(identityKey)) return;
-        followingActionPending = true;
-        mBinding.following.setEnabled(false);
-        FollowingPlaybackBridge.findAsync(identityKey, existing -> {
-            if (isFinishing() || isDestroyed()) return;
-            if (existing != null) {
-                // 播放页保持原地：已追更时再次点击即刻取消，绝不跳转追更页打断播放。
-                cancelFollowing(identityKey);
-                return;
-            }
-            Following item = FollowingPlaybackBridge.build(mHistory, currentSourceSeasonNumber());
-            FollowingSource source = FollowingPlaybackBridge.source(item, mHistory);
-            FollowingPlaybackBridge.addAsync(item, source, (saved, error) -> {
-                followingActionPending = false;
-                if (isFinishing() || isDestroyed()) return;
-                if (error != null) {
-                    mBinding.following.setEnabled(true);
-                    Notify.show(error.getMessage());
-                    return;
-                }
-                FollowingScheduler.ensurePeriodic(this);
-                FollowingScheduler.enqueueDueNow(this);
-                updateFollowingState();
-                Notify.show(R.string.following_added);
-            });
-        });
-    }
-
-    /** 播放页取消追更：写墓碑后立即刷新按钮状态，不离开当前播放页。 */
-    private void cancelFollowing(String identityKey) {
-        FollowingScheduler.cancelNext(this, identityKey);
-        FollowingPlaybackBridge.deleteAsync(identityKey, error -> {
-            followingActionPending = false;
-            if (isFinishing() || isDestroyed()) return;
-            if (error != null) {
-                mBinding.following.setEnabled(true);
-                Notify.show(error.getMessage());
-                return;
-            }
-            updateFollowingState();
-            FollowingPlaybackBridge.refreshUnreadCountAsync(null);
-            Notify.show(R.string.following_canceled);
-        });
-    }
-
-    private void updateFollowingState() {
-        boolean eligible = FollowingSettings.isEnabled() && FollowingPlaybackBridge.isEligible(mHistory);
-        int generation = ++followingUiGeneration;
-        if (!eligible) {
-            applyFollowingButtonState(false, false);
-            return;
-        }
-        String identityKey = FollowingPlaybackBridge.identityKey(mHistory, currentSourceSeasonNumber());
-        applyFollowingButtonState(true, false);
-        FollowingPlaybackBridge.findAsync(identityKey, item -> {
-            if (generation != followingUiGeneration || isFinishing() || isDestroyed()) return;
-            applyFollowingButtonState(true, item != null);
-        });
-    }
-
-    private void applyFollowingButtonState(boolean eligible, boolean followed) {
-        mBinding.following.setVisibility(eligible ? View.VISIBLE : View.GONE);
-        mBinding.following.setEnabled(true);
-        mBinding.following.setSelected(followed);
-        mBinding.following.setText(followed ? R.string.following_added : R.string.following_add);
-        if (mTmdbHeaderView != null) {
-            mTmdbHeaderView.setFollowingVisible(eligible);
-            mTmdbHeaderView.setFollowingSelected(followed);
-        }
     }
 
     private void updateVod(Vod item) {
@@ -6760,7 +6620,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
     private void bindLoadedTmdbDetail() {
         if (mTmdbHeaderView == null || mTmdbUIAdapter == null || !mTmdbUIAdapter.isLoaded()) return;
         mTmdbFallbackToNative = false;
-        hideNativePersonalRecommendations();
         moveFlagAndEpisodeToTmdb();
         mTmdbHeaderView.bind(mTmdbUIAdapter);
         loadTmdbRelatedVideosForCurrentEpisode();
@@ -6795,10 +6654,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
         if (mTmdbHeaderView != null) mTmdbHeaderView.refreshRelatedVideos();
     }
 
-    private void refreshTmdbPersonalRecommendations() {
-        if (mTmdbHeaderView == null || mTmdbUIAdapter == null || !mTmdbUIAdapter.isLoaded()) return;
-        mTmdbHeaderView.refreshPersonalRecommendationRows();
-    }
 
     private void mergeTmdbEpisodeMetadata(Vod item) {
         if (item == null || item.getFlags() == null || mFlagAdapter == null || mFlagAdapter.isEmpty()) return;
@@ -8277,7 +8132,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
                 applyShortDramaMode();
                 requestIntroSkipPlan();
                 if (!pendingResumeSeekApplied) applyAutoIntroSkip();
-                setAdFeedbackVisible(); // 播放地址确定后按格式刷新"有广告"按钮
                 if (!mShortDramaQueueSessionActive) beginShortDramaQueue();
                 break;
             case Player.STATE_ENDED:
@@ -8459,10 +8313,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             if (!isCurrentVodEvent(event.getVod())) return;
             refreshTmdbRecommendations();
         }
-        else if (event.getType() == RefreshEvent.Type.VOD_PERSONAL) {
-            if (!isCurrentVodEvent(event.getVod())) return;
-            refreshTmdbPersonalRecommendations();
-        }
         else if (event.getType() == RefreshEvent.Type.VOD_EPISODE_TITLES) {
             if (!isCurrentVodEvent(event.getVod())) return;
             mergeTmdbEpisodeMetadata(event.getVod());
@@ -8472,7 +8322,6 @@ private final Task.Scope mPersonalRecommendationTasks = new Task.Scope(Task.reco
             if (!isCurrentVodEvent(event.getVod())) return;
             refreshTmdbRelatedVideos();
         }
-        else if (event.getType() == RefreshEvent.Type.HISTORY) refreshPersonalRecommendationsForHistory();
         else if (event.getType() == RefreshEvent.Type.SUBTITLE) player().setSub(Sub.from(event.getPath()));
         else if (event.getType() == RefreshEvent.Type.DANMAKU) {
             invalidateAutoDanmaku();
@@ -8943,11 +8792,6 @@ private void checkOrientation() {
         if (!mTmdbUIAdapter.isReady()) {
             SpiderDebug.log("TMDB 增强等待源内嵌数据或 API Key");
         }
-        mTmdbUIAdapter.setPersonalAiUpdateListener(() -> {
-            if (mTmdbHeaderView != null && mTmdbUIAdapter != null && mTmdbUIAdapter.isLoaded() && !mTmdbFallbackToNative) {
-                mTmdbHeaderView.refreshPersonalAiRecommendations();
-            }
-        });
 
         // 注入 TMDB 风格头部面板
         ViewGroup scrollContainer = (ViewGroup) mBinding.scroll.getChildAt(0);
@@ -8980,10 +8824,6 @@ private void checkOrientation() {
                 VideoActivity.this.onKeep();
             }
 
-            @Override
-            public void onFollowing() {
-                VideoActivity.this.onFollowing();
-            }
         });
 
         // 设置图片加载完成监听器
@@ -8994,8 +8834,9 @@ private void checkOrientation() {
             }
         });
 
-        // 原生增强、原生样式和 Fusion 模式：设置 Backdrop 变化监听器，同步轮播到 contextWall
-        if (isRuntimeFusionMode() || shouldUseTmdbBackdropSurface()) {
+        // 原生增强、原生样式和 Fusion 模式：设置 Backdrop 变化监听器，同步轮播到 contextWall。
+        // 剧照关时不注册，避免轮播回调反复喂图（setContextWall 本身也已按开关拦截）。
+        if (Setting.isPlaybackArtworkWall() && (isRuntimeFusionMode() || shouldUseTmdbBackdropSurface())) {
             mTmdbHeaderView.setOnBackdropChangeListener(new com.fongmi.android.tv.ui.custom.TmdbHeaderView.OnBackdropChangeListener() {
                 @Override
                 public void onBackdropChanged(String imageUrl) {
@@ -9074,8 +8915,12 @@ private void checkOrientation() {
             scrimParams.addRule(RelativeLayout.ALIGN_PARENT_START);
             scrimParams.addRule(RelativeLayout.ALIGN_PARENT_END);
             mBinding.videoContextScrim.setLayoutParams(scrimParams);
-            mBinding.videoContextScrim.setVisibility(View.VISIBLE);
-            applyContextWallScrimTheme();
+            if (Setting.isPlaybackArtworkWall()) {
+                mBinding.videoContextScrim.setVisibility(View.VISIBLE);
+                applyContextWallScrimTheme();
+            } else {
+                mBinding.videoContextScrim.setVisibility(View.GONE);
+            }
         }
     }
 
@@ -9108,7 +8953,11 @@ private void checkOrientation() {
             scrimParams.addRule(RelativeLayout.ALIGN_PARENT_END);
             mBinding.videoContextScrim.setLayoutParams(scrimParams);
             mBinding.videoContextScrim.setBackgroundResource(R.drawable.shape_video_context_scrim);
-            mBinding.videoContextScrim.setVisibility(View.VISIBLE);
+            if (Setting.isPlaybackArtworkWall()) {
+                mBinding.videoContextScrim.setVisibility(View.VISIBLE);
+            } else {
+                mBinding.videoContextScrim.setVisibility(View.GONE);
+            }
         }
     }
 
@@ -9177,6 +9026,7 @@ private void checkOrientation() {
         // 其次是原生增强(backdrop surface)：垫不透明底色而非 TRANSPARENT，否则 backdrop 图到达前
         // 会露出窗口动态取色。contextWall 是首个子视图、绘制在 root 底色之上，图到达后自然盖住。
         int base = mTmdbFallbackToNative ? Color.TRANSPARENT
+                : !Setting.isPlaybackArtworkWall() ? Color.TRANSPARENT
                 : shouldUseTmdbBackdropSurface() ? enhancedBackdropBaseColor()
                 : light ? 0xFFF3F6F9 : 0xFF0F141A;
         mBinding.getRoot().setBackgroundColor(base);
@@ -9194,6 +9044,11 @@ private void checkOrientation() {
 
     private void applyContextWallScrimTheme() {
         if (mBinding.videoContextScrim == null) return;
+        // 剧照关：遮罩撤掉透出壁纸（TMDB 未匹配回退也一样）；剧照开才保留遮罩保文字可读。
+        if (!Setting.isPlaybackArtworkWall()) {
+            mBinding.videoContextScrim.setVisibility(View.GONE);
+            return;
+        }
         if (mTmdbFallbackToNative) {
             mBinding.videoContextScrim.setBackgroundResource(R.drawable.shape_video_context_scrim);
             mBinding.videoContextScrim.setVisibility(View.VISIBLE);
@@ -9201,6 +9056,7 @@ private void checkOrientation() {
         }
         boolean light = isRuntimeFusionMode() && isFusionLightTheme();
         mBinding.videoContextScrim.setBackgroundResource(light ? R.drawable.shape_video_context_scrim_light : R.drawable.shape_video_context_scrim);
+        mBinding.videoContextScrim.setVisibility(View.VISIBLE);
     }
 
     private void applyFusionNativeTextColors() {
@@ -9336,7 +9192,6 @@ private void checkOrientation() {
         if (mBinding.videoShadow != null) mBinding.videoShadow.setVisibility(View.VISIBLE);
         setText(item);
         mBinding.progressLayout.showContent();
-        loadNativePersonalRecommendations(item);
         hideProgress();
     }
 
@@ -9349,135 +9204,16 @@ private void checkOrientation() {
         applyContextWallScrimTheme();
     }
 
-    private void loadNativePersonalRecommendations(Vod item) {
-        if (isPlaybackExiting() || isFinishing() || isDestroyed()) return;
-        mPersonalRecommendationTasks.cancelAll();
-        int generation = ++mPersonalRecommendationGeneration;
-        if (!Setting.isPersonalRecommendation()) {
-            clearNativePersonalRecommendations();
-            return;
-        }
-        clearNativePersonalRecommendations();
-        mPersonalRecommendationTasks.submit(() -> {
-            PersonalRecommendationService.RecommendationPages recommendations = PersonalRecommendationService.RecommendationPages.empty();
-            PersonalRecommendationService service = new PersonalRecommendationService();
-            try {
-                recommendations = service.loadPage(item, null, null, 0, PersonalRecommendationService.DEFAULT_PAGE_SIZE);
-            } catch (Throwable e) {
-                SpiderDebug.log("personal-rec", "mobile native core failed error=%s", e.getMessage());
-            }
-            if (Thread.currentThread().isInterrupted()) return;
-            PersonalRecommendationService.RecommendationPages loaded = recommendations;
-            runOnUiThread(() -> {
-                if (isPlaybackExiting() || isFinishing() || isDestroyed() || generation != mPersonalRecommendationGeneration) return;
-                bindNativePersonalRecommendations(loaded);
-            });
-            if (Thread.currentThread().isInterrupted()) return;
-            service.enrichTmdbPageRatingsAsync(loaded.getTmdb(), enriched -> applyNativePersonalTmdbRatings(enriched, generation));
-        });
-        mPersonalRecommendationTasks.submit(() -> {
-            PersonalRecommendationService.RecommendationPage page;
-            try {
-                page = new PersonalRecommendationService().loadAiPage(item, null, PersonalRecommendationService.DEFAULT_PAGE_SIZE);
-            } catch (Throwable e) {
-                SpiderDebug.log("personal-rec", "mobile native ai failed error=%s", e.getMessage());
-                page = PersonalRecommendationService.RecommendationPage.empty("");
-            }
-            if (Thread.currentThread().isInterrupted()) return;
-            PersonalRecommendationService.RecommendationPage loaded = page;
-            runOnUiThread(() -> {
-                if (isPlaybackExiting() || isFinishing() || isDestroyed() || generation != mPersonalRecommendationGeneration) return;
-                bindNativePersonalAiRecommendation(loaded);
-            });
-        });
-    }
 
-    private void bindNativePersonalRecommendations(PersonalRecommendationService.RecommendationPages recommendations) {
-        mNativePersonalTmdbPage = recommendations == null ? PersonalRecommendationService.RecommendationPage.empty("") : recommendations.getTmdb();
-        mNativePersonalDoubanPage = recommendations == null ? PersonalRecommendationService.RecommendationPage.empty("") : recommendations.getDouban();
-        bindNativePersonalRecommendationRow(mBinding.tmdbPersonalTmdbRecommendationsLabel, mBinding.tmdbPersonalTmdbRecommendations, mPersonalTmdbRecommendationAdapter, mNativePersonalTmdbPage.getItems());
-        bindNativePersonalRecommendationRow(mBinding.tmdbPersonalDoubanRecommendationsLabel, mBinding.tmdbPersonalDoubanRecommendations, mPersonalDoubanRecommendationAdapter, mNativePersonalDoubanPage.getItems());
-    }
 
-    private void bindNativePersonalAiRecommendation(PersonalRecommendationService.RecommendationPage page) {
-        mNativePersonalAiPage = page == null ? PersonalRecommendationService.RecommendationPage.empty("") : page;
-        bindNativePersonalRecommendationRow(mBinding.tmdbPersonalAiRecommendationsLabel, mBinding.tmdbPersonalAiRecommendations, mPersonalAiRecommendationAdapter, mNativePersonalAiPage.getItems());
-    }
 
-    private void applyNativePersonalTmdbRatings(PersonalRecommendationService.RecommendationPage page, int generation) {
-        runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed() || generation != mPersonalRecommendationGeneration || page == null) return;
-            List<TmdbItem> current = mPersonalTmdbRecommendationAdapter == null
-                    ? new ArrayList<>()
-                    : mPersonalTmdbRecommendationAdapter.getItems();
-            if (mPersonalTmdbRecommendationAdapter == null) return;
-            boolean changed = com.fongmi.android.tv.ui.helper.TmdbUIAdapter.mergeRecommendationRatings(current, page.getItems());
-            mNativePersonalTmdbPage = page.withItems(current);
-            if (changed && mPersonalTmdbRecommendationAdapter != null) mPersonalTmdbRecommendationAdapter.setItems(current);
-        });
-    }
 
-    private void bindNativePersonalRecommendationRow(View label, View recycler, TmdbRecommendationAdapter adapter, List<TmdbItem> items) {
-        if (label == null || recycler == null || adapter == null) return;
-        if (items != null && !items.isEmpty()) {
-            adapter.setItems(items);
-            label.setVisibility(View.VISIBLE);
-            recycler.setVisibility(View.VISIBLE);
-        } else {
-            adapter.setItems(new ArrayList<>());
-            label.setVisibility(View.GONE);
-            recycler.setVisibility(View.GONE);
-        }
-    }
 
-    private void hideNativePersonalRecommendations() {
-        mPersonalRecommendationGeneration++;
-        mPersonalRecommendationTasks.cancelAll();
-        clearNativePersonalRecommendations();
-    }
 
-    private void clearNativePersonalRecommendations() {
-        mNativePersonalTmdbPage = null;
-        mNativePersonalDoubanPage = null;
-        mNativePersonalAiPage = null;
-        mNativePersonalTmdbLoading = false;
-        mNativePersonalDoubanLoading = false;
-        if (mPersonalTmdbRecommendationAdapter != null) mPersonalTmdbRecommendationAdapter.setItems(new ArrayList<>());
-        if (mPersonalDoubanRecommendationAdapter != null) mPersonalDoubanRecommendationAdapter.setItems(new ArrayList<>());
-        if (mPersonalAiRecommendationAdapter != null) mPersonalAiRecommendationAdapter.setItems(new ArrayList<>());
-        if (mBinding.tmdbPersonalTmdbRecommendationsLabel != null) mBinding.tmdbPersonalTmdbRecommendationsLabel.setVisibility(View.GONE);
-        if (mBinding.tmdbPersonalTmdbRecommendations != null) mBinding.tmdbPersonalTmdbRecommendations.setVisibility(View.GONE);
-        if (mBinding.tmdbPersonalDoubanRecommendationsLabel != null) mBinding.tmdbPersonalDoubanRecommendationsLabel.setVisibility(View.GONE);
-        if (mBinding.tmdbPersonalDoubanRecommendations != null) mBinding.tmdbPersonalDoubanRecommendations.setVisibility(View.GONE);
-        if (mBinding.tmdbPersonalAiRecommendationsLabel != null) mBinding.tmdbPersonalAiRecommendationsLabel.setVisibility(View.GONE);
-        if (mBinding.tmdbPersonalAiRecommendations != null) mBinding.tmdbPersonalAiRecommendations.setVisibility(View.GONE);
-    }
 
-    private void onPersonalRecommendationClick(TmdbItem item) {
-        TmdbNavigation.open(this, item, getSite());
-    }
 
-    private boolean onPersonalRecommendationLongClick(TmdbItem item, String source) {
-        com.fongmi.android.tv.ui.dialog.AiRecommendationInfoDialog.show(this, item, source, this::onRecommendationNotInterested);
-        return true;
-    }
 
-    private void onRecommendationNotInterested(TmdbItem item) {
-        if (mPersonalTmdbRecommendationAdapter != null) mPersonalTmdbRecommendationAdapter.removeItem(item);
-        if (mPersonalDoubanRecommendationAdapter != null) mPersonalDoubanRecommendationAdapter.removeItem(item);
-        if (mPersonalAiRecommendationAdapter != null) mPersonalAiRecommendationAdapter.removeItem(item);
-        refreshPersonalRecommendationsForHistory();
-    }
 
-    private void refreshPersonalRecommendationsForHistory() {
-        if (isPlaybackExiting() || isFinishing() || isDestroyed()) return;
-        if (!Setting.isPersonalRecommendation() || mVod == null) return;
-        if (mTmdbHeaderView != null && mTmdbUIAdapter != null && mTmdbUIAdapter.isLoaded() && !mTmdbFallbackToNative) {
-            mTmdbHeaderView.refreshPersonalRecommendations();
-        } else if (mTmdbFallbackToNative || !shouldUseTmdbDetailLayout()) {
-            loadNativePersonalRecommendations(mVod);
-        }
-    }
 
     private boolean isNearRecommendationRowEnd(RecyclerView recyclerView) {
         RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
@@ -9487,41 +9223,6 @@ private void checkOrientation() {
         return lastVisible >= 0 && adapter.getItemCount() - lastVisible <= 4;
     }
 
-    private void loadMoreNativePersonalRecommendations(boolean tmdb) {
-        PersonalRecommendationService.RecommendationPage page = tmdb ? mNativePersonalTmdbPage : mNativePersonalDoubanPage;
-        if (isPlaybackExiting() || isFinishing() || isDestroyed()) return;
-        if (page == null || !page.hasMore() || (tmdb ? mNativePersonalTmdbLoading : mNativePersonalDoubanLoading) || mVod == null) return;
-        int generation = mPersonalRecommendationGeneration;
-        if (tmdb) mNativePersonalTmdbLoading = true;
-        else mNativePersonalDoubanLoading = true;
-        mPersonalRecommendationTasks.submit(() -> {
-            PersonalRecommendationService.RecommendationPage nextPage;
-            PersonalRecommendationService service = new PersonalRecommendationService();
-            try {
-                nextPage = tmdb
-                        ? service.loadTmdbPage(mVod, null, null, page.getNextOffset(), PersonalRecommendationService.DEFAULT_PAGE_SIZE)
-                        : service.loadDoubanPage(mVod, page.getNextOffset(), PersonalRecommendationService.DEFAULT_PAGE_SIZE);
-            } catch (Throwable e) {
-                SpiderDebug.log("personal-rec", "native load more failed tmdb=%s error=%s", tmdb, e.getMessage());
-                nextPage = page;
-            }
-            if (Thread.currentThread().isInterrupted()) return;
-            PersonalRecommendationService.RecommendationPage loadedPage = nextPage;
-            runOnUiThread(() -> {
-                if (isPlaybackExiting() || isFinishing() || isDestroyed() || generation != mPersonalRecommendationGeneration) return;
-                if (tmdb) {
-                    mNativePersonalTmdbLoading = false;
-                    mNativePersonalTmdbPage = loadedPage;
-                    if (mPersonalTmdbRecommendationAdapter != null) mPersonalTmdbRecommendationAdapter.appendItems(loadedPage.getItems());
-                } else {
-                    mNativePersonalDoubanLoading = false;
-                    mNativePersonalDoubanPage = loadedPage;
-                    if (mPersonalDoubanRecommendationAdapter != null) mPersonalDoubanRecommendationAdapter.appendItems(loadedPage.getItems());
-                }
-            });
-            if (tmdb && !Thread.currentThread().isInterrupted()) service.enrichTmdbPageRatingsAsync(loadedPage, enriched -> applyNativePersonalTmdbRatings(enriched, generation));
-        });
-    }
 
     private boolean shouldShowAutoTmdbMatchDialog(Vod item) {
         if (item == null || mTmdbAutoDialogShown) return false;
@@ -9577,10 +9278,6 @@ private void checkOrientation() {
                 Notify.show(R.string.tmdb_season_match_saved);
             }
 
-            @Override
-            public void onAi() {
-                analyzeTmdbSeasonWithAi();
-            }
 
             @Override
             public void onSeason(int seasonNumber) {
@@ -9590,114 +9287,11 @@ private void checkOrientation() {
         });
     }
 
-    private void analyzeTmdbSeasonWithAi() {
-        Flag flag = getFlag();
-        if (!Setting.isAiConfigReady()) {
-            Notify.show(R.string.tmdb_season_ai_config_required);
-            return;
-        }
-        if (mTmdbUIAdapter == null || flag == null || flag.getEpisodes() == null || flag.getEpisodes().isEmpty()) {
-            Notify.show(R.string.tmdb_season_ai_failed);
-            return;
-        }
-        cancelAiSeasonAnalysis(false);
-        com.fongmi.android.tv.bean.AiConfig config = com.fongmi.android.tv.bean.AiConfig.objectFrom(Setting.getAiConfig());
-        String title = mTmdbUIAdapter.getSourceTitleForAiAnalysis();
-        java.util.Map<Integer, Integer> counts = mTmdbUIAdapter.getSeasonEpisodeCounts();
-        List<Episode> requestEpisodes = new ArrayList<>(flag.getEpisodes());
-        String requestSnapshot = EpisodeSeasonSnapshot.fingerprint(requestEpisodes, counts);
-        Flag requestFlag = flag;
-        int generation = ++mTmdbDialogGeneration;
-        com.fongmi.android.tv.service.AiEpisodeSeasonService service =
-                new com.fongmi.android.tv.service.AiEpisodeSeasonService(config);
-        mAiSeasonService = service;
-        mAiSeasonLoadingDialog = com.fongmi.android.tv.ui.dialog.AiAnalysisDialog.show(
-                this, () -> cancelAiSeasonAnalysis(true));
-        Task.execute(() -> {
-            com.fongmi.android.tv.service.AiEpisodeSeasonService.AnalysisResult result =
-                    service.analyze(title, requestFlag.getShow(), requestEpisodes, counts);
-            runOnUiThread(() -> {
-                if (mAiSeasonService != service) return;
-                finishAiSeasonAnalysis(service);
-                if (isFinishing() || isDestroyed() || generation != mTmdbDialogGeneration
-                        || !isAiSeasonSnapshotCurrent(requestFlag, requestSnapshot)) return;
-                showAiSeasonAnalysisResult(result, requestFlag, requestSnapshot);
-            });
-        });
-    }
 
-    private void finishAiSeasonAnalysis(com.fongmi.android.tv.service.AiEpisodeSeasonService service) {
-        if (mAiSeasonService != service) return;
-        mAiSeasonService = null;
-        AlertDialog dialog = mAiSeasonLoadingDialog;
-        mAiSeasonLoadingDialog = null;
-        if (dialog != null) dialog.dismiss();
-    }
 
-    private void cancelAiSeasonAnalysis(boolean notify) {
-        com.fongmi.android.tv.service.AiEpisodeSeasonService service = mAiSeasonService;
-        mAiSeasonService = null;
-        if (service != null) service.cancel();
-        AlertDialog dialog = mAiSeasonLoadingDialog;
-        mAiSeasonLoadingDialog = null;
-        if (dialog != null) dialog.dismiss();
-        if (notify && service != null) {
-            mTmdbDialogGeneration++;
-            Notify.show(R.string.tmdb_season_ai_cancelled);
-        }
-    }
 
-    private boolean isAiSeasonSnapshotCurrent(Flag requestFlag, String requestSnapshot) {
-        Flag currentFlag = getFlag();
-        if (requestFlag != currentFlag || mTmdbUIAdapter == null) return false;
-        return requestSnapshot.equals(EpisodeSeasonSnapshot.fingerprint(
-                currentFlag.getEpisodes(), mTmdbUIAdapter.getSeasonEpisodeCounts()));
-    }
 
-    private void showAiSeasonAnalysisResult(
-            com.fongmi.android.tv.service.AiEpisodeSeasonService.AnalysisResult result,
-            Flag requestFlag,
-            String requestSnapshot) {
-        if (result == null || !result.isSuccess()) {
-            Notify.show(R.string.tmdb_season_ai_failed);
-            return;
-        }
-        StringBuilder message = new StringBuilder();
-        message.append(result.getMode()).append(" · ").append(Math.round(result.getConfidence() * 100)).append('%');
-        if (result.getSeasonNumber() >= 0) message.append("\nSeason ").append(result.getSeasonNumber());
-        if (!TextUtils.isEmpty(result.getSummary())) message.append("\n\n").append(result.getSummary());
-        for (String warning : result.getWarnings()) message.append("\n• ").append(warning);
-        if (result.getMode() == com.fongmi.android.tv.service.AiEpisodeSeasonService.Mode.EXPLICIT_MAPPING) {
-            message.append("\n\n").append(getString(R.string.tmdb_season_ai_explicit_preview_only));
-            com.fongmi.android.tv.ui.dialog.ChoiceDialog.showConfirm(this, R.string.tmdb_season_ai_preview_title, message, () -> {
-            });
-            return;
-        }
-        com.fongmi.android.tv.ui.dialog.ChoiceDialog.showConfirm(this, R.string.tmdb_season_ai_preview_title, message,
-                R.string.tmdb_season_ai_apply, () -> {
-                    if (!isAiSeasonSnapshotCurrent(requestFlag, requestSnapshot)) {
-                        Notify.show(R.string.tmdb_season_ai_failed);
-                        return;
-                    }
-                    applyAiSeasonAnalysis(result);
-                });
-    }
 
-    private void applyAiSeasonAnalysis(com.fongmi.android.tv.service.AiEpisodeSeasonService.AnalysisResult result) {
-        boolean changed = switch (result.getMode()) {
-            case SINGLE_SEASON -> mTmdbUIAdapter.applyManualSeason(result.getSeasonNumber());
-            case KEEP_ORIGINAL -> mTmdbUIAdapter.keepOriginalEpisodeList();
-            case FLAT_BY_COUNTS -> mTmdbUIAdapter.applyValidatedFlatSeasonMapping();
-            case EXPLICIT_MAPPING -> false;
-        };
-        if (changed) {
-            refreshTmdbEpisodeTitles();
-            Notify.show(R.string.tmdb_season_match_saved);
-        } else {
-            Notify.show(result.getMode() == com.fongmi.android.tv.service.AiEpisodeSeasonService.Mode.EXPLICIT_MAPPING
-                    ? R.string.tmdb_season_ai_explicit_preview_only : R.string.tmdb_season_ai_failed);
-        }
-    }
     private void showManualTmdbMatchDialog() {
         if (runtimeSourceOnly) return;
         if (mTmdbUIAdapter == null || !mTmdbUIAdapter.isReady()) {
@@ -9790,7 +9384,6 @@ private void checkOrientation() {
 
     private void updateTmdbKeepState() {
         if (mTmdbHeaderView != null) mTmdbHeaderView.setKeepSelected(Keep.find(getHistoryKey()) != null);
-        updateFollowingState();
     }
 
     private void moveFlagAndEpisodeToTmdb() {
@@ -10457,9 +10050,6 @@ private void checkOrientation() {
         if (isPlaybackExiting()) return;
         super.markPlaybackExiting();
         mIntroSkipPlayback.reset();
-        cancelAiSeasonAnalysis(false);
-        mPersonalRecommendationGeneration++;
-        mPersonalRecommendationTasks.close();
         if (mTmdbHeaderView != null) mTmdbHeaderView.onDestroy();
         if (mTmdbUIAdapter != null) mTmdbUIAdapter.release();
     }
@@ -10483,7 +10073,6 @@ private void checkOrientation() {
         }
         invalidateShortDramaQueue("destroy");
         mIntroSkipPlayback.reset();
-        cancelAiSeasonAnalysis(false);
         dismissKaraokeResultDialogForRecreation();
         mLyricsSearchSeq++;
         cancelKaraokePitchGeneration(false);
@@ -10496,8 +10085,6 @@ private void checkOrientation() {
         if (mKaraoke != null) mKaraoke.release();
         subtitlePlaybackSession.stop(this);
         mPlayerUi.release();
-        mPersonalRecommendationGeneration++;
-        mPersonalRecommendationTasks.close();
         if (mTmdbHeaderView != null) mTmdbHeaderView.onDestroy();
         if (mTmdbUIAdapter != null) mTmdbUIAdapter.release();
         saveHistory(true);
@@ -10553,95 +10140,6 @@ private void checkOrientation() {
     @Override
     public boolean isSubtitleHostActive() {
         return !isFinishing() && !isDestroyed() && service() != null && player() != null && !player().isReleased() && !player().isEmpty() && isOwner();
-    }
-
-    private boolean isAdFeedbackEnabled() {
-        // 功能开关 + 仅支持解析的格式(HLS/m3u8)才可反馈,因为去广分析依赖切片列表
-        return Setting.isAiConfigReady() && Setting.isAdblock() && Setting.isAiAdDetection() && isAdFeedbackSupportedFormat();
-    }
-
-    private boolean isAdFeedbackSupportedFormat() {
-        if (player() == null) return false;
-        String url = player().getUrl();
-        if (TextUtils.isEmpty(url)) return false;
-        return PlaybackResourceClassifier.isHlsUrl(url);
-    }
-
-    private void setAdFeedbackVisible() {
-        mBinding.control.action.adFeedback.setVisibility(isAdFeedbackEnabled() ? View.VISIBLE : View.GONE);
-        applyActionButtonVisibility();
-    }
-
-    private void submitAdFeedback() {
-        AdDetectionRequest request = buildAdDetectionRequest();
-        if (request == null) {
-            Notify.show(R.string.ad_feedback_no_url);
-            return;
-        }
-        // 记录 AI 反馈统计
-        AdBlockStatsStore.recordFeedback(request.getSiteKey());
-
-        Notify.show(R.string.ad_feedback_analyzing);
-        int generation = ++mAdFeedbackGeneration;
-        AiConfig config = AiConfig.objectFrom(Setting.getAiConfig());
-        Task.execute(() -> {
-            // Parse m3u8 evidence (blocking I/O)
-            enrichRequestWithM3u8Evidence(request);
-            AdDetectionResult result = new AiAdDetectionService(config).analyze(request);
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed() || generation != mAdFeedbackGeneration) return;
-                onAdDetectionResult(request, result);
-            });
-        });
-    }
-
-    private AdDetectionRequest buildAdDetectionRequest() {
-        if (player() == null || TextUtils.isEmpty(player().getUrl())) return null;
-        String url = player().getUrl();
-        Uri uri = Uri.parse(url);
-        AdDetectionRequest request = new AdDetectionRequest();
-        Site site = getSite();
-        request.setSiteKey(site == null ? getKey() : site.getKey());
-        request.setSiteName(site == null ? "" : site.getName());
-        request.setVodName(mHistory == null ? mBinding.name.getText().toString() : mHistory.getVodName());
-        request.setFlagName(getFlag() == null ? "" : getFlag().getFlag());
-        request.setEpisodeName(getEpisode() == null ? "" : getEpisode().getName());
-        request.setUrlHost(uri.getHost());
-        request.setUrlPath(uri.getPath());
-        return request;
-    }
-
-    private void enrichRequestWithM3u8Evidence(AdDetectionRequest request) {
-        if (player() == null || TextUtils.isEmpty(player().getUrl())) return;
-        String url = player().getUrl();
-        if (!url.contains(".m3u8")) return; // Only parse m3u8
-        try {
-            java.util.Map<String, String> headers = player().getHeaders();
-            com.fongmi.android.tv.bean.M3u8Evidence evidence = com.fongmi.android.tv.utils.M3u8Parser.parse(url, headers);
-            request.setEvidence(evidence);
-        } catch (Exception e) {
-            // Ignore parsing failures
-        }
-    }
-
-    private void onAdDetectionResult(AdDetectionRequest request, AdDetectionResult result) {
-        // 记录 AI 分析结果统计
-        AdBlockStatsStore.recordAiAnalysis(result != null && !result.isError());
-
-        if (result == null || result.isError()) {
-            Notify.show(result == null ? getString(R.string.ad_feedback_failed) : result.getErrorMessage());
-            return;
-        }
-        if (result.isEmpty()) {
-            Notify.show(R.string.ad_feedback_no_ad);
-            return;
-        }
-        // Show preview dialog
-        com.fongmi.android.tv.ui.dialog.AdRulePreviewDialog.create(result).show(this, confirmedResult -> {
-            UserAdRule rule = UserAdRule.fromAiResult(confirmedResult, request.getSiteKey());
-            com.fongmi.android.tv.api.config.UserAdRuleStore.add(rule);
-            Notify.show(R.string.ad_feedback_saved);
-        });
     }
 
     private static class ShortDramaControlItem {

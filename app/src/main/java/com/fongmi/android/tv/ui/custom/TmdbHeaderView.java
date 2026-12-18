@@ -24,7 +24,7 @@ import com.fongmi.android.tv.bean.TmdbItem;
 import com.fongmi.android.tv.bean.TmdbVideo;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.service.OmdbService;
-import com.fongmi.android.tv.service.PersonalRecommendationService;
+import com.fongmi.android.tv.service.DoubanRatingService;
 import com.fongmi.android.tv.ui.adapter.TmdbCastAdapter;
 import com.fongmi.android.tv.ui.adapter.TmdbVideoAdapter;
 import com.fongmi.android.tv.ui.helper.TmdbUIAdapter;
@@ -80,9 +80,6 @@ public class TmdbHeaderView {
             R.id.tmdbExternalLinksLabel,
             R.id.tmdbRecommendationsLabel,
             R.id.tmdbRelatedVideosLabel,
-            R.id.tmdbPersonalTmdbRecommendationsLabel,
-            R.id.tmdbPersonalDoubanRecommendationsLabel,
-            R.id.tmdbPersonalAiRecommendationsLabel,
             R.id.tmdbOmdbRatingsLabel
     };
 
@@ -111,7 +108,6 @@ public class TmdbHeaderView {
 
         void onKeep();
 
-        void onFollowing();
     }
 
     private final Activity activity;
@@ -122,17 +118,12 @@ public class TmdbHeaderView {
     private com.fongmi.android.tv.ui.adapter.TmdbPhotoAdapter photoAdapter;
     private com.fongmi.android.tv.ui.adapter.TmdbPhotoAdapter posterAdapter;
     private TmdbCastAdapter crewAdapter;
-    private com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter personalTmdbRecommendationAdapter;
-    private com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter personalDoubanRecommendationAdapter;
-    private com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter personalAiRecommendationAdapter;
     private com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter recommendationAdapter;
     private TmdbVideoAdapter relatedVideoAdapter;
     private TmdbUIAdapter boundAdapter;
     private boolean loadingRecommendations;
-    private boolean loadingPersonalTmdbRecommendations;
-    private boolean loadingPersonalDoubanRecommendations;
     private final java.util.Map<String, java.util.List<String[]>> omdbRatingCache = new java.util.HashMap<>();
-    private final java.util.Map<String, PersonalRecommendationService.DoubanRating> doubanRatingCache = new java.util.HashMap<>();
+    private final java.util.Map<String, DoubanRatingService.DoubanRating> doubanRatingCache = new java.util.HashMap<>();
     private final java.util.Map<String, java.util.List<String[]>> ratingDisplayChips = new java.util.HashMap<>();
 
     private OnImagesLoadedListener imagesLoadedListener;
@@ -230,20 +221,6 @@ public class TmdbHeaderView {
         if (keep == null) return;
         keep.setSelected(selected);
         keep.setText(TmdbDetailLabels.keepLabel(selected));
-    }
-
-    public void setFollowingSelected(boolean selected) {
-        if (headerRoot == null) return;
-        MaterialButton following = headerRoot.findViewById(R.id.tmdbFollowing);
-        if (following == null) return;
-        following.setSelected(selected);
-        following.setText(ResUtil.getString(selected ? R.string.following_added : R.string.following_add));
-    }
-
-    public void setFollowingVisible(boolean visible) {
-        if (headerRoot == null) return;
-        View following = headerRoot.findViewById(R.id.tmdbFollowing);
-        if (following != null) following.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
 
     /**
@@ -395,12 +372,8 @@ public class TmdbHeaderView {
             headerRoot.findViewById(R.id.tmdbRecommendations).setVisibility(View.GONE);
         }
 
-        // 个性推荐
         bindRelatedVideoRow(adapter.getRelatedVideos());
 
-        bindRecommendationRow(R.id.tmdbPersonalTmdbRecommendationsLabel, R.id.tmdbPersonalTmdbRecommendations, personalTmdbRecommendationAdapter, adapter.getPersonalTmdbRecommendations());
-        bindRecommendationRow(R.id.tmdbPersonalDoubanRecommendationsLabel, R.id.tmdbPersonalDoubanRecommendations, personalDoubanRecommendationAdapter, adapter.getPersonalDoubanRecommendations());
-        bindPersonalAiRecommendationRow(adapter.getPersonalAiRecommendations());
 
         // 内容填充完成，显示头部容器
         applyTheme();
@@ -443,12 +416,6 @@ public class TmdbHeaderView {
         bindRelatedVideoRow(boundAdapter.getRelatedVideos());
     }
 
-    public void refreshPersonalRecommendationRows() {
-        if (boundAdapter == null || headerRoot == null) return;
-        bindRecommendationRow(R.id.tmdbPersonalTmdbRecommendationsLabel, R.id.tmdbPersonalTmdbRecommendations, personalTmdbRecommendationAdapter, boundAdapter.getPersonalTmdbRecommendations());
-        bindRecommendationRow(R.id.tmdbPersonalDoubanRecommendationsLabel, R.id.tmdbPersonalDoubanRecommendations, personalDoubanRecommendationAdapter, boundAdapter.getPersonalDoubanRecommendations());
-        bindPersonalAiRecommendationRow(boundAdapter.getPersonalAiRecommendations());
-    }
 
     public void refreshEpisodeMetadata() {
         if (boundAdapter == null || headerRoot == null) return;
@@ -470,19 +437,7 @@ public class TmdbHeaderView {
         if (fusionSubtitle != null) fusionSubtitle.setText(buildFusionSubtitle(detail, boundAdapter.getRatingText(), episodeInfo));
     }
 
-    public void refreshPersonalRecommendations() {
-        if (boundAdapter == null || headerRoot == null) return;
-        boundAdapter.refreshPersonalRecommendations(changed -> {
-            if (!changed || headerRoot == null) return;
-            bindRecommendationRow(R.id.tmdbPersonalTmdbRecommendationsLabel, R.id.tmdbPersonalTmdbRecommendations, personalTmdbRecommendationAdapter, boundAdapter.getPersonalTmdbRecommendations());
-            bindRecommendationRow(R.id.tmdbPersonalDoubanRecommendationsLabel, R.id.tmdbPersonalDoubanRecommendations, personalDoubanRecommendationAdapter, boundAdapter.getPersonalDoubanRecommendations());
-        });
-    }
 
-    public void refreshPersonalAiRecommendations() {
-        if (boundAdapter == null || headerRoot == null) return;
-        bindPersonalAiRecommendationRow(boundAdapter.getPersonalAiRecommendations());
-    }
 
     private void setupRecyclerViews() {
         RecyclerView castRv = headerRoot.findViewById(R.id.tmdbCast);
@@ -505,27 +460,6 @@ public class TmdbHeaderView {
         crewAdapter.setOnItemClickListener(this::onPersonClick);
         crewRv.setAdapter(crewAdapter);
 
-        RecyclerView personalTmdbRecommendationsRv = headerRoot.findViewById(R.id.tmdbPersonalTmdbRecommendations);
-        personalTmdbRecommendationAdapter = new com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter();
-        personalTmdbRecommendationAdapter.setOnItemClickListener(this::onRecommendationClick);
-        personalTmdbRecommendationAdapter.setOnItemLongClickListener(item -> onRecommendationLongClick(item, "tmdb"));
-        personalTmdbRecommendationsRv.setAdapter(personalTmdbRecommendationAdapter);
-        attachLazyLoader(personalTmdbRecommendationsRv, RecommendationRow.PERSONAL_TMDB);
-
-        RecyclerView personalDoubanRecommendationsRv = headerRoot.findViewById(R.id.tmdbPersonalDoubanRecommendations);
-        personalDoubanRecommendationAdapter = new com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter();
-        personalDoubanRecommendationAdapter.setOnItemClickListener(this::onRecommendationClick);
-        personalDoubanRecommendationAdapter.setOnItemLongClickListener(item -> onRecommendationLongClick(item, "douban"));
-        personalDoubanRecommendationsRv.setAdapter(personalDoubanRecommendationAdapter);
-        attachLazyLoader(personalDoubanRecommendationsRv, RecommendationRow.PERSONAL_DOUBAN);
-
-        RecyclerView personalAiRecommendationsRv = headerRoot.findViewById(R.id.tmdbPersonalAiRecommendations);
-        personalAiRecommendationAdapter = new com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter();
-        personalAiRecommendationAdapter.setOnItemClickListener(this::onRecommendationClick);
-        personalAiRecommendationAdapter.setOnItemLongClickListener(item -> onRecommendationLongClick(item, "ai"));
-        personalAiRecommendationAdapter.setOnItemFocusListener(this::showAiRecommendationReason);
-        personalAiRecommendationsRv.setAdapter(personalAiRecommendationAdapter);
-
         RecyclerView relatedVideosRv = headerRoot.findViewById(R.id.tmdbRelatedVideos);
         relatedVideoAdapter = new TmdbVideoAdapter();
         relatedVideoAdapter.setOnItemClickListener(this::onRelatedVideoClick);
@@ -534,24 +468,8 @@ public class TmdbHeaderView {
         RecyclerView recommendationsRv = headerRoot.findViewById(R.id.tmdbRecommendations);
         recommendationAdapter = new com.fongmi.android.tv.ui.adapter.TmdbRecommendationAdapter();
         recommendationAdapter.setOnItemClickListener(this::onRecommendationClick);
-        recommendationAdapter.setOnItemLongClickListener(item -> onRecommendationLongClick(item, "related"));
         recommendationsRv.setAdapter(recommendationAdapter);
         attachLazyLoader(recommendationsRv, RecommendationRow.RECOMMENDATIONS);
-    }
-
-    private boolean onRecommendationLongClick(TmdbItem item, String source) {
-        com.fongmi.android.tv.ui.dialog.AiRecommendationInfoDialog.show(activity, item, source, this::onRecommendationNotInterested);
-        return true;
-    }
-
-    private void onRecommendationNotInterested(TmdbItem item) {
-        if (boundAdapter != null) boundAdapter.removeRecommendation(item);
-        recommendationAdapter.removeItem(item);
-        personalTmdbRecommendationAdapter.removeItem(item);
-        personalDoubanRecommendationAdapter.removeItem(item);
-        personalAiRecommendationAdapter.removeItem(item);
-        showAiRecommendationReason(item, false);
-        refreshPersonalRecommendations();
     }
 
     private void bindRelatedVideoRow(List<TmdbVideo> items) {
@@ -577,26 +495,6 @@ public class TmdbHeaderView {
             headerRoot.findViewById(labelId).setVisibility(View.GONE);
             headerRoot.findViewById(recyclerId).setVisibility(View.GONE);
         }
-    }
-
-    private void bindPersonalAiRecommendationRow(List<TmdbItem> items) {
-        bindRecommendationRow(R.id.tmdbPersonalAiRecommendationsLabel, R.id.tmdbPersonalAiRecommendations, personalAiRecommendationAdapter, items);
-        if (items == null || items.isEmpty()) showAiRecommendationReason(null, false);
-    }
-
-    private void showAiRecommendationReason(TmdbItem item, boolean focused) {
-        if (headerRoot == null) return;
-        TextView reason = headerRoot.findViewById(R.id.tmdbPersonalAiReason);
-        if (reason == null) return;
-        String text = item == null ? "" : item.getRecommendationReason();
-        if (TextUtils.isEmpty(text) && item != null) text = item.getOverview();
-        if (!focused || TextUtils.isEmpty(text)) {
-            reason.setText("");
-            reason.setVisibility(View.GONE);
-            return;
-        }
-        reason.setText(activity.getString(R.string.ai_recommendation_reason_preview, text));
-        reason.setVisibility(View.VISIBLE);
     }
 
     private void attachLazyLoader(RecyclerView recyclerView, RecommendationRow row) {
@@ -626,25 +524,11 @@ public class TmdbHeaderView {
                 loadingRecommendations = false;
                 if (changed) recommendationAdapter.setItems(boundAdapter.getRecommendations());
             });
-        } else if (row == RecommendationRow.PERSONAL_TMDB) {
-            if (loadingPersonalTmdbRecommendations || !boundAdapter.hasMorePersonalTmdbRecommendations()) return;
-            loadingPersonalTmdbRecommendations = true;
-            boundAdapter.loadMorePersonalTmdbRecommendations(changed -> {
-                loadingPersonalTmdbRecommendations = false;
-                if (changed) personalTmdbRecommendationAdapter.setItems(boundAdapter.getPersonalTmdbRecommendations());
-            });
-        } else if (row == RecommendationRow.PERSONAL_DOUBAN) {
-            if (loadingPersonalDoubanRecommendations || !boundAdapter.hasMorePersonalDoubanRecommendations()) return;
-            loadingPersonalDoubanRecommendations = true;
-            boundAdapter.loadMorePersonalDoubanRecommendations(changed -> {
-                loadingPersonalDoubanRecommendations = false;
-                if (changed) personalDoubanRecommendationAdapter.setItems(boundAdapter.getPersonalDoubanRecommendations());
-            });
         }
     }
 
     private enum RecommendationRow {
-        RECOMMENDATIONS, PERSONAL_TMDB, PERSONAL_DOUBAN
+        RECOMMENDATIONS
     }
 
     private void setupActions() {
@@ -667,9 +551,6 @@ public class TmdbHeaderView {
         });
         headerRoot.findViewById(R.id.tmdbKeep).setOnClickListener(view -> {
             if (actionListener != null) actionListener.onKeep();
-        });
-        headerRoot.findViewById(R.id.tmdbFollowing).setOnClickListener(view -> {
-            if (actionListener != null) actionListener.onFollowing();
         });
     }
 
@@ -1089,21 +970,21 @@ public class TmdbHeaderView {
     private void fetchDoubanRatingForDisplay(String title, String mediaType, int year, String displayKey, ViewGroup container, com.google.android.material.textview.MaterialTextView externalRatingView) {
         if (TextUtils.isEmpty(title)) return;
         String cacheKey = doubanRatingCacheKey(title, mediaType, year);
-        PersonalRecommendationService.DoubanRating cached = getCachedDoubanRating(cacheKey);
+        DoubanRatingService.DoubanRating cached = getCachedDoubanRating(cacheKey);
         if (cached != null) {
             applyDoubanRating(displayKey, container, externalRatingView, cached);
             return;
         }
         backgroundTasks.submit(() -> {
-            PersonalRecommendationService.DoubanRating rating = PersonalRecommendationService.DoubanRating.empty();
+            DoubanRatingService.DoubanRating rating = DoubanRatingService.DoubanRating.empty();
             try {
-                rating = new PersonalRecommendationService().loadDoubanRating(title, mediaType, year);
+                rating = new DoubanRatingService().loadDoubanRating(title, mediaType, year);
             } catch (Throwable e) {
                 android.util.Log.w("TmdbHeaderView", "获取豆瓣评分失败: " + e.getMessage());
             }
             if (Thread.currentThread().isInterrupted()) return;
             putCachedDoubanRating(cacheKey, rating);
-            PersonalRecommendationService.DoubanRating finalRating = rating;
+            DoubanRatingService.DoubanRating finalRating = rating;
             activity.runOnUiThread(() -> {
                 if (headerRoot == null) return;
                 if (!(container.getTag() instanceof String) || !displayKey.equals(container.getTag())) return;
@@ -1112,7 +993,7 @@ public class TmdbHeaderView {
         });
     }
 
-    private void applyDoubanRating(String displayKey, ViewGroup container, com.google.android.material.textview.MaterialTextView externalRatingView, PersonalRecommendationService.DoubanRating rating) {
+    private void applyDoubanRating(String displayKey, ViewGroup container, com.google.android.material.textview.MaterialTextView externalRatingView, DoubanRatingService.DoubanRating rating) {
         if (rating == null || rating.isEmpty()) return;
         String value = formatRating(rating.getRating());
         if (TextUtils.isEmpty(value)) return;
@@ -1238,13 +1119,13 @@ public class TmdbHeaderView {
         return nullToEmpty(mediaType) + "|" + nullToEmpty(title).toLowerCase(Locale.ROOT) + "|" + year;
     }
 
-    private PersonalRecommendationService.DoubanRating getCachedDoubanRating(String key) {
+    private DoubanRatingService.DoubanRating getCachedDoubanRating(String key) {
         synchronized (doubanRatingCache) {
             return doubanRatingCache.get(key);
         }
     }
 
-    private void putCachedDoubanRating(String key, PersonalRecommendationService.DoubanRating rating) {
+    private void putCachedDoubanRating(String key, DoubanRatingService.DoubanRating rating) {
         if (TextUtils.isEmpty(key) || rating == null) return;
         synchronized (doubanRatingCache) {
             doubanRatingCache.put(key, rating);
@@ -1596,11 +1477,6 @@ public class TmdbHeaderView {
         setTextColor(R.id.tmdbPostersLabel, primary);
         setTextColor(R.id.tmdbExternalLinksLabel, primary);
         setTextColor(R.id.tmdbRecommendationsLabel, primary);
-        setTextColor(R.id.tmdbPersonalTmdbRecommendationsLabel, primary);
-        setTextColor(R.id.tmdbPersonalDoubanRecommendationsLabel, primary);
-        setTextColor(R.id.tmdbPersonalAiRecommendationsLabel, primary);
-        setTextColor(R.id.tmdbPersonalAiReason, secondary);
-        clearTextShadow(R.id.tmdbPersonalAiReason);
         setTextColor(R.id.tmdbOmdbRatingsLabel, primary);
         TextView powered = findPoweredBy();
         if (powered != null) powered.setTextColor(watermark);
@@ -1652,7 +1528,6 @@ public class TmdbHeaderView {
         setTextColor(R.id.tmdbFusionSubtitle, secondary);
         setTextColor(R.id.tmdbFusionOverview, body);
         styleFusionBackdropLabels(dark);
-        styleFusionAiReason(dark);
         styleFusionExternalLinks(dark);
         styleFusionMetaChips(dark);
         styleFusionPlaybackControls(panel, line, primary);
@@ -1715,18 +1590,6 @@ public class TmdbHeaderView {
         if (recommendationAdapter != null) {
             recommendationAdapter.setCinema(cinema);
             recommendationAdapter.setLight(light);
-        }
-        if (personalTmdbRecommendationAdapter != null) {
-            personalTmdbRecommendationAdapter.setCinema(cinema);
-            personalTmdbRecommendationAdapter.setLight(light);
-        }
-        if (personalDoubanRecommendationAdapter != null) {
-            personalDoubanRecommendationAdapter.setCinema(cinema);
-            personalDoubanRecommendationAdapter.setLight(light);
-        }
-        if (personalAiRecommendationAdapter != null) {
-            personalAiRecommendationAdapter.setCinema(cinema);
-            personalAiRecommendationAdapter.setLight(light);
         }
     }
 
@@ -1810,21 +1673,8 @@ public class TmdbHeaderView {
         setTopMargin(R.id.tmdbExternalLinks, 12);
         setTopMargin(R.id.tmdbRecommendationsLabel, 24);
         setTopMargin(R.id.tmdbRecommendations, 12);
-        setTopMargin(R.id.tmdbPersonalTmdbRecommendationsLabel, 24);
-        setTopMargin(R.id.tmdbPersonalTmdbRecommendations, 12);
-        setTopMargin(R.id.tmdbPersonalDoubanRecommendationsLabel, 24);
-        setTopMargin(R.id.tmdbPersonalDoubanRecommendations, 12);
-        setTopMargin(R.id.tmdbPersonalAiRecommendationsLabel, 24);
-        setTopMargin(R.id.tmdbPersonalAiRecommendations, 12);
-        setTopMargin(R.id.tmdbPersonalAiReason, 8);
         setTopMargin(R.id.tmdbOmdbRatingsLabel, 24);
         setTopMargin(R.id.tmdbOmdbRatingsScroll, 12);
-    }
-
-    private void styleFusionAiReason(boolean dark) {
-        TextView reason = headerRoot.findViewById(R.id.tmdbPersonalAiReason);
-        if (reason == null) return;
-        styleFusionBackdropText(reason, dark ? COLOR_FUSION_BACKDROP_TEXT_SECONDARY : 0xCC12202D, dark);
     }
 
     private void styleFusionMetaChips(boolean dark) {
@@ -2062,7 +1912,6 @@ public class TmdbHeaderView {
     private void tintActions(int style) {
         tintAction(R.id.tmdbChangeSource, style);
         tintAction(R.id.tmdbKeep, style);
-        tintAction(R.id.tmdbFollowing, style);
         tintAction(R.id.tmdbRematch, style);
         tintAction(R.id.tmdbThemeToggle, style);
     }
@@ -2512,7 +2361,6 @@ public class TmdbHeaderView {
         headerRoot.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         tintBackdropSurfaceTextTree(headerRoot);
         styleFusionBackdropLabels(true);
-        styleFusionAiReason(true);
         styleFusionExternalLinks(true);
         styleBackdropSurfaceRatingChips();
         tintActions(Setting.DETAIL_STYLE_CINEMA);

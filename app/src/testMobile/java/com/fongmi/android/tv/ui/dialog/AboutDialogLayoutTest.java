@@ -79,7 +79,7 @@ public class AboutDialogLayoutTest {
     @Test
     public void githubProxyDialogExposesPersistentEnableSwitch() throws Exception {
         String layout = read(findMainResPath().resolve(Path.of("layout", "dialog_github_proxy.xml")));
-        String dialog = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "dialog", "AboutDialog.java")));
+        String dialog = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "dialog", "GithubProxyDialog.java")));
         String setting = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "setting", "Setting.java")));
         String proxy = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "utils", "GithubProxy.java")));
 
@@ -130,17 +130,17 @@ public class AboutDialogLayoutTest {
 
     @Test
     public void githubProxyDialogFillsTheScreenOnTv() throws Exception {
-        String source = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "dialog", "AboutDialog.java")));
+        String source = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "dialog", "GithubProxyDialog.java")));
 
-        assertTrue(source.contains("configureGithubProxyWindow(activity, githubDialog, binding);"));
+        assertTrue(source.contains("configureWindow(activity, githubDialog, binding);"));
         // 电视端改为铺满全屏，不再按屏幕比例手算宽高——手算需要同时算对屏宽高、content
         // 高度与各类 inset，任何一项在某些盒子上出错就会裁掉底部内容。
         assertFalse("TV GitHub proxy dialog should no longer derive its window size from screen ratios",
                 source.contains("resolveGithubProxyWidth")
                         || source.contains("resolveGithubProxyHeight")
                         || source.contains("resolveGithubProxyListHeight"));
-        assertTrue("TV GitHub proxy dialog should fill the screen",
-                source.contains("params.height = WindowManager.LayoutParams.MATCH_PARENT;"));
+        assertTrue("GitHub proxy dialog window should span the full width",
+                source.contains("params.width = WindowManager.LayoutParams.MATCH_PARENT;"));
     }
 
     @Test

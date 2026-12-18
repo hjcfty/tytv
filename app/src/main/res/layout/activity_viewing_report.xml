@@ -155,58 +155,6 @@
                 </com.google.android.material.card.MaterialCardView>
 
                 <!-- AI 画像卡片 -->
-                <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/aiCard"
-                    style="@style/Widget.Material3.CardView.Filled"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:visibility="gone"
-                    app:cardCornerRadius="16dp">
-
-                    <androidx.appcompat.widget.LinearLayoutCompat
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="20dp">
-
-                        <com.google.android.material.textview.MaterialTextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/viewing_report_ai_persona"
-                            android:textStyle="bold"
-                            android:textSize="16sp"
-                            android:textColor="?attr/colorOnSurface" />
-
-                        <com.google.android.material.textview.MaterialTextView
-                            android:id="@+id/aiSummary"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="10dp"
-                            android:lineSpacingMultiplier="1.3"
-                            android:textColor="?attr/colorOnSurface"
-                            android:textSize="14sp"
-                            tools:text="你是典型的悬疑爱好者..." />
-
-                        <com.google.android.material.chip.ChipGroup
-                            android:id="@+id/tagGroup"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            app:chipSpacingVertical="4dp" />
-
-                        <com.google.android.material.textview.MaterialTextView
-                            android:id="@+id/aiInsights"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:lineSpacingMultiplier="1.4"
-                            android:textColor="?attr/colorOnSurface"
-                            android:alpha="0.85"
-                            android:textSize="13sp"
-                            tools:text="• 深夜观影 23 次" />
-                    </androidx.appcompat.widget.LinearLayoutCompat>
-                </com.google.android.material.card.MaterialCardView>
 
                 <!-- 时间分布卡片 -->
                 <com.google.android.material.card.MaterialCardView

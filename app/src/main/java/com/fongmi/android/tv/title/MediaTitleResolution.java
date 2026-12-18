@@ -9,8 +9,6 @@ public final class MediaTitleResolution {
     public static final String SOURCE_TMDB_CACHE = "TMDB_CACHE";
     public static final String SOURCE_MANUAL = "MANUAL";
     public static final String SOURCE_RULE = "RULE";
-    public static final String SOURCE_AI = "AI";
-    public static final String SOURCE_RULE_AI_MERGED = "RULE_AI_MERGED";
     public static final String SOURCE_CLEANED = "CLEANED";
 
     private String rawTitle;
@@ -29,7 +27,6 @@ public final class MediaTitleResolution {
     private int contextGroupSize;
     private String source;
     private String ruleSource;
-    private String aiReasonCode;
     private String confidenceBreakdown;
     private String degradationReason;
     private boolean needsVerification;
@@ -169,13 +166,7 @@ public final class MediaTitleResolution {
         this.ruleSource = clean(ruleSource);
     }
 
-    public String getAiReasonCode() {
-        return clean(aiReasonCode);
-    }
 
-    public void setAiReasonCode(String aiReasonCode) {
-        this.aiReasonCode = clean(aiReasonCode);
-    }
 
     public String getConfidenceBreakdown() {
         return clean(confidenceBreakdown);

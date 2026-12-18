@@ -11,17 +11,17 @@ import static org.junit.Assert.assertTrue;
 public class TmdbSourceDialogLayoutTest {
 
     @Test
-    public void tmdbSourceDialogMatchesAiConfigTvChromeAndFocus() throws Exception {
+    public void tmdbSourceDialogMatchesConfigTvChromeAndFocus() throws Exception {
         String source = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "dialog", "TmdbSourceDialog.java")));
         String layout = read(findMainResPath().resolve(Path.of("layout", "dialog_tmdb_source.xml")));
 
-        assertTrue("TMDB source dialog should use the same light panel background as AI config",
+        assertTrue("TMDB source dialog should use the same light panel background as config dialogs",
                 layout.contains("android:background=\"?attr/colorSurfaceContainerLow\""));
         assertTrue("TMDB source dialog should group fields into light dialog cards",
                 layout.contains("com.google.android.material.card.MaterialCardView")
                         && layout.contains("app:cardCornerRadius=\"18dp\"")
                         && layout.contains("app:strokeColor=\"?attr/colorOutlineVariant\""));
-        assertTrue("TMDB source dialog controls should use AI config's stable TV heights",
+        assertTrue("TMDB source dialog controls should use config dialogs' stable TV heights",
                 layout.contains("android:layout_height=\"44dp\"")
                         && layout.contains("android:layout_height=\"48dp\"")
                         && layout.contains("android:layout_height=\"52dp\""));
@@ -82,25 +82,6 @@ public class TmdbSourceDialogLayoutTest {
                 detailActivity.contains("cache.removeIfMediaChanged(getKeyText(), getIdText(), sourceTitle,"));
     }
 
-    @Test
-    public void aiSeasonAnalysisUsesCancellableLoadingOnAllSurfaces() throws Exception {
-        String loadingDialog = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "dialog", "AiAnalysisDialog.java")));
-        String service = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "service", "AiEpisodeSeasonService.java")));
-        String detailActivity = read(findMainJavaPath().resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "TmdbDetailActivity.java")));
-        String mobileActivity = read(findFlavorJavaPath("mobile").resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java")));
-        String leanbackActivity = read(findFlavorJavaPath("leanback").resolve(Path.of("com", "fongmi", "android", "tv", "ui", "activity", "VideoActivity.java")));
-
-        assertTrue("AI analysis must show indeterminate progress and allow back-button cancellation",
-                loadingDialog.contains("progress.setIndeterminate(true)")
-                        && loadingDialog.contains("dialog.setOnCancelListener")
-                        && loadingDialog.contains("dialog.setCanceledOnTouchOutside(false)"));
-        assertTrue("canceling AI analysis must cancel the active HTTP call",
-                service.contains("public void cancel()") && service.contains("call.cancel()"));
-        assertTrue("all detail surfaces must use the cancellable AI loading dialog",
-                detailActivity.contains("AiAnalysisDialog.show(")
-                        && mobileActivity.contains("AiAnalysisDialog.show(")
-                        && leanbackActivity.contains("AiAnalysisDialog.show("));
-    }
 
 
     private static String read(Path path) throws Exception {

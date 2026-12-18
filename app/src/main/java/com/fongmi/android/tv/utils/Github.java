@@ -1,70 +1,65 @@
 package com.fongmi.android.tv.utils;
 
+/**
+ * 更新通道地址。包内不内置任何仓库地址，全部返回空串：
+ * 调用方（Updater）拿到空地址后走既有的失败/跳过分支，不发网络请求、不崩溃。
+ * 方法签名保留，避免牵动调用方。
+ */
 public class Github {
 
-    private static final String GITHUB_LATEST = "https://github.com/hjcfty/tytv/releases/download/debug-latest";
-    private static final String GITHUB_RELEASE = "https://github.com/hjcfty/tytv/releases/download";
-    private static final String GITHUB_UPDATE_CHANNEL = GITHUB_RELEASE + "/update-channel";
-    private static final String CNB_MANIFEST = "https://github.com/hjcfty/tytv/releases/download/debug-latest";
-    private static final String GITHUB_API = "https://api.github.com/repos/hjcfty/tytv/releases/tags";
-    private static final String GITHUB_RELEASES_API = "https://api.github.com/repos/hjcfty/tytv/releases";
-    private static final String GITHUB_RELEASE_ASSETS_API = "https://api.github.com/repos/hjcfty/tytv/releases/assets";
-
     public static String getChannelAsset(String name) {
-        return GITHUB_UPDATE_CHANNEL + "/" + name;
+        return "";
     }
 
     public static String getCnbMirrorAsset(String name) {
-        return CNB_MANIFEST + "/" + name;
+        return "";
     }
 
     public static String getCnbAsset(String name) {
-        return getGithubLatestAsset(name);
+        return "";
     }
 
     public static String getGithubLatestAsset(String name) {
-        return GITHUB_LATEST + "/" + name;
+        return "";
     }
 
     public static String getGithubReleaseAsset(String tag, String name) {
-        return GITHUB_RELEASE + "/" + tag + "/" + name;
+        return "";
     }
 
     public static String getJson(String name) {
-        return getCnbAsset(name + ".json");
+        return "";
     }
 
     public static String getJson(String name, String channel) {
-        if ("beta".equals(channel)) return getCnbAsset(name + "-beta.json");
-        return getJson(name);
+        return "";
     }
 
     public static String getApk(String name) {
-        return getCnbAsset(name + ".apk");
+        return "";
     }
 
     public static String getApk(String name, String channel) {
-        if ("beta".equals(channel)) return getCnbAsset(name + "-beta.apk");
-        return getApk(name);
+        return "";
     }
 
     public static String getAsset(String name, String channel) {
-        return getCnbAsset(name);
+        return "";
     }
 
     public static String getReleaseApi(String tag) {
-        return GITHUB_API + "/" + tag;
+        return "";
     }
 
     public static String getReleasesApi() {
-        return GITHUB_RELEASES_API + "?per_page=20";
+        return "";
     }
 
     public static String getLatestReleaseApi() {
-        return GITHUB_RELEASES_API + "/latest";
+        return "";
     }
 
     public static String getReleaseAssetApi(long id) {
-        return GITHUB_RELEASE_ASSETS_API + "/" + id;
+        return "";
     }
 }

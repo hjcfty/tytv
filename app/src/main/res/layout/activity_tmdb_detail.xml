@@ -110,22 +110,6 @@
                     android:visibility="gone"
                     app:backgroundTint="?attr/colorSurfaceContainerHighest"
                     app:strokeColor="@android:color/transparent" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/followingTop"
-                    style="?attr/materialButtonOutlinedStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:minHeight="40dp"
-                    android:minWidth="72dp"
-                    android:text="@string/following"
-                    android:textColor="@android:color/white"
-                    android:textSize="12sp"
-                    android:textStyle="bold"
-                    android:visibility="gone"
-                    app:backgroundTint="?attr/colorSurfaceContainerHighest"
-                    app:strokeColor="@android:color/transparent" />
             </LinearLayout>
 
             <!-- 占位 + 焦点桥梁：真正的 playerPanel 已提升到 root 层，避免全屏切换时 SurfaceView reparent 导致黑屏。
@@ -198,28 +182,6 @@
                     android:paddingEnd="4dp"
                     android:singleLine="true"
                     android:text="@string/keep"
-                    android:textColor="@android:color/white"
-                    android:textSize="12sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="?attr/colorSurfaceContainerHighest"
-                    app:layout_flexBasisPercent="0%"
-                    app:layout_flexGrow="1"
-                    app:strokeColor="@android:color/transparent" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/followingFusion"
-                    style="?attr/materialButtonOutlinedStyle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:ellipsize="end"
-                    android:includeFontPadding="false"
-                    android:maxLines="1"
-                    android:minHeight="42dp"
-                    android:minWidth="0dp"
-                    android:paddingStart="4dp"
-                    android:paddingEnd="4dp"
-                    android:singleLine="true"
-                    android:text="@string/following"
                     android:textColor="@android:color/white"
                     android:textSize="12sp"
                     android:textStyle="bold"
@@ -443,27 +405,6 @@
                                 android:paddingStart="0dp"
                                 android:paddingEnd="0dp"
                                 android:singleLine="true"
-                                android:textColor="@android:color/white"
-                                android:textSize="13sp"
-                                app:backgroundTint="?attr/colorSurfaceContainerHigh"
-                                app:strokeColor="@android:color/transparent" />
-
-                            <com.google.android.material.button.MaterialButton
-                                android:id="@+id/following"
-                                style="?attr/materialButtonOutlinedStyle"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_marginStart="8dp"
-                                android:layout_weight="1"
-                                android:ellipsize="end"
-                                android:includeFontPadding="false"
-                                android:maxLines="1"
-                                android:minHeight="42dp"
-                                android:minWidth="0dp"
-                                android:paddingStart="0dp"
-                                android:paddingEnd="0dp"
-                                android:singleLine="true"
-                                android:text="@string/following"
                                 android:textColor="@android:color/white"
                                 android:textSize="13sp"
                                 app:backgroundTint="?attr/colorSurfaceContainerHigh"
@@ -924,79 +865,12 @@
                             android:paddingEnd="8dp"
                             android:visibility="gone" />
 
-                        <TextView
-                            android:id="@+id/personalTmdbTitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="20dp"
-                            android:text="@string/tmdb_personal_recommendations_tmdb_label"
-                            android:textColor="@android:color/white"
-                            android:textSize="16sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
 
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/personalTmdbList"
-                            android:layout_width="match_parent"
-                            android:layout_height="262dp"
-                            android:layout_marginTop="12dp"
-                            android:clipToPadding="false"
-                            android:paddingEnd="8dp"
-                            android:visibility="gone" />
 
-                        <TextView
-                            android:id="@+id/personalDoubanTitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="20dp"
-                            android:text="@string/tmdb_personal_recommendations_douban_label"
-                            android:textColor="@android:color/white"
-                            android:textSize="16sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
 
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/personalDoubanList"
-                            android:layout_width="match_parent"
-                            android:layout_height="262dp"
-                            android:layout_marginTop="12dp"
-                            android:clipToPadding="false"
-                            android:paddingEnd="8dp"
-                            android:visibility="gone" />
 
-                        <TextView
-                            android:id="@+id/personalAiTitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="20dp"
-                            android:text="@string/tmdb_personal_recommendations_ai_label"
-                            android:textColor="@android:color/white"
-                            android:textSize="16sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
 
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/personalAiList"
-                            android:layout_width="match_parent"
-                            android:layout_height="262dp"
-                            android:layout_marginTop="12dp"
-                            android:clipToPadding="false"
-                            android:paddingEnd="8dp"
-                            android:visibility="gone" />
 
-                        <TextView
-                            android:id="@+id/personalAiReason"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="8dp"
-                            android:layout_marginBottom="16dp"
-                            android:ellipsize="end"
-                            android:includeFontPadding="false"
-                            android:lineSpacingExtra="2dp"
-                            android:maxLines="2"
-                            android:textColor="?attr/colorOnSurfaceVariant"
-                            android:textSize="13sp"
-                            android:visibility="gone" />
 
                         <TextView
                             android:id="@+id/externalLinksTitle"
@@ -1520,12 +1394,6 @@
                             android:text="@string/danmaku"
                             android:visibility="gone" />
 
-                        <com.google.android.material.textview.MaterialTextView
-                            android:id="@+id/playerAdFeedback"
-                            style="@style/Control"
-                            android:layout_marginEnd="8dp"
-                            android:text="@string/play_ad_feedback"
-                            android:visibility="gone" />
 
                         <com.google.android.material.textview.MaterialTextView
                             android:id="@+id/playerChapter"

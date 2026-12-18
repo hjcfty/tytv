@@ -21,7 +21,6 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
-import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Timeline;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
@@ -122,7 +121,6 @@ import com.fongmi.android.tv.setting.PlaybackPerformanceCatalog;
 import com.fongmi.android.tv.setting.PlaybackPerformanceSetting;
 import com.fongmi.android.tv.setting.PlaybackProfileAbSetting;
 import com.fongmi.android.tv.setting.PlayerSetting;
-import com.fongmi.android.tv.subtitle.RealtimeSubtitleController;
 import com.fongmi.android.tv.utils.LocalProxyDebug;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
@@ -247,7 +245,6 @@ public class PlayerManager implements ParseCallback {
     private ProxyStreamRegistration multiThreadProxyRegistration;
     private Player player;
     private LongSupplier durationFallback;
-    private TrackSelectionParameters realtimeSubtitleTrackSelection;
     private String currentDanmakuUrl;
     private String currentDanmakuKey;
     private String loadingDanmakuKey;
@@ -459,7 +456,6 @@ public class PlayerManager implements ParseCallback {
         engine.release();
         engine = null;
         player = null;
-        realtimeSubtitleTrackSelection = null;
         videoEffectsActive = false;
         videoEffectsDirty = false;
         lutAppliedForItem = false;
@@ -1613,11 +1609,6 @@ public class PlayerManager implements ParseCallback {
 
     private String applySpeed(float speed) {
         if (!player.isCommandAvailable(Player.COMMAND_SET_SPEED_AND_PITCH)) return getSpeedText();
-        RealtimeSubtitleController realtime = RealtimeSubtitleController.get();
-        if (Math.abs(speed - 1f) > 0.001f && (realtime.isEnabled() || realtime.isPreparing())) {
-            realtime.disable();
-            Notify.show(R.string.subtitle_realtime_speed_disabled);
-        }
         if (Math.abs(speed - userPlaybackSpeed) >= 0.001f) {
             invalidatePlaybackProfileAssessments(
                     PlaybackProfileAbCoordinator.InvalidationReason.USER_SPEED);
@@ -2139,20 +2130,7 @@ public void resetTrack(int type) {
         engine.resetTrack(type);
     }
 
-    public void disableSubtitleTrackForRealtime() {
-        if (player == null || engine == null) return;
-        if (isExo() && realtimeSubtitleTrackSelection == null) realtimeSubtitleTrackSelection = player.getTrackSelectionParameters();
-        setTrack(Collections.singletonList(Track.disabled(C.TRACK_TYPE_TEXT, "")));
-    }
 
-    public void restoreSubtitleTrackAfterRealtime() {
-        if (player == null || engine == null) {
-            realtimeSubtitleTrackSelection = null;
-            return;
-        }
-        if (isExo() && realtimeSubtitleTrackSelection != null) player.setTrackSelectionParameters(realtimeSubtitleTrackSelection);
-        realtimeSubtitleTrackSelection = null;
-    }
 
     public void rebuildAudioPipeline() {
         if (!isExo() || spec == null || spec.getUrl() == null || engine == null || player == null) return;

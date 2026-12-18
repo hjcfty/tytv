@@ -120,8 +120,8 @@ public class WebThemeManifestTest {
         assertTrue(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("image.preview"));
         assertTrue(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("image.save"));
         assertTrue(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("recommendation.open"));
-        assertTrue(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("recommendation.info"));
-        assertTrue(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("recommendation.feedback"));
+        assertFalse(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("recommendation.info"));
+        assertFalse(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("recommendation.feedback"));
         assertTrue(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("external.open"));
         assertTrue(manifest.getPage(WebThemePage.DETAIL).getPermissions().contains("episode.info"));
     }

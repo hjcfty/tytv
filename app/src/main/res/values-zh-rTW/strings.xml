@@ -197,10 +197,6 @@
     <string name="setting_subtitle">字幕設定</string>
     <string name="setting_enhance">增強功能</string>
     <string name="setting_tmdb">TMDB</string>
-    <string name="setting_ai">AI 服務</string>
-    <string name="setting_ai_group_recommendation">推薦</string>
-    <string name="setting_ai_group_detection">內容識別</string>
-    <string name="setting_ai_group_subtitle">字幕</string>
     <string name="setting_search_thread">搜尋線程</string>
     <string name="setting_personal">個性設定</string>
     <string name="setting_group_rule">分組規則</string>
@@ -217,41 +213,7 @@
     <string name="group_rule_empty_custom">暫無自訂或介面規則</string>
     <string name="group_rule_edit_item">編輯 · %1$s\n%2$s</string>
     <string name="group_rule_interface_item">介面 · %1$s\n%2$s</string>
-    <string name="group_rule_ai_identify">AI 識別</string>
-    <string name="group_rule_ai_reidentify">AI 重新識別</string>
-    <string name="group_rule_ai_privacy_title">使用 AI 識別分組</string>
-    <string name="group_rule_ai_privacy_message">將把目前點播介面中可見的來源名稱傳送到你設定的 AI 服務；來源較多時可能自動拆分為多次請求（最多 8 次）。介面位址、來源 API、擴充設定、播放記錄和 AI 金鑰不會寫入分析內容。</string>
-    <string name="group_rule_ai_start">開始識別</string>
-    <string name="group_rule_ai_config_incomplete">AI 服務設定不完整，請先到「增強功能 → AI 通用配置」補齊端點、API key 和模型。</string>
-    <string name="group_rule_ai_no_sources">目前點播介面沒有可分析的可見來源名稱。</string>
-    <string name="group_rule_ai_analyzing_title">AI 正在識別分組</string>
-    <string name="group_rule_ai_analyzing_message">正在分析 %1$d 個來源名稱…候選規則會先在本機驗證，再進入預覽。</string>
-    <string name="group_rule_ai_preview_title">AI 分組預覽</string>
-    <string name="group_rule_ai_preview_summary">%1$d 個來源 · %2$d 條候選規則 · 最終覆蓋 %3$d/%4$d（%5$d%%）</string>
-    <string name="group_rule_ai_groups_title">提取後的分組</string>
-    <string name="group_rule_ai_rules_title">產生的規則</string>
-    <string name="group_rule_ai_rule_summary">%1$s\n%2$s\n命中 %3$d 個來源 · %4$d 個分組 · 新增覆蓋 %5$d 個 · 穩定覆蓋 %6$d 個</string>
-    <string name="group_rule_ai_unmatched">未分組 · %1$d 個來源</string>
-    <string name="group_rule_ai_more_groups">……還有 %1$d 個分組</string>
-    <string name="group_rule_ai_preview_note">套用後只取代目前點播介面的 AI 規則，內建規則、介面規則和手動規則不會改變。</string>
-    <string name="group_rule_ai_retry">重試</string>
-    <string name="group_rule_ai_apply">套用規則</string>
-    <string name="group_rule_ai_select_required">請至少保留一條候選規則後再套用。</string>
-    <string name="group_rule_ai_saved">已為「%2$s」儲存 %1$d 條 AI 分組規則</string>
-    <string name="group_rule_ai_failed_title">AI 識別失敗</string>
-    <string name="group_rule_ai_error_http">AI 服務回傳 HTTP %1$s。</string>
-    <string name="group_rule_ai_error_invalid_response">AI 回傳的規則內容無效，可以點擊重試。</string>
-    <string name="group_rule_ai_error_no_valid_rules">AI 沒有產生安全且有效的分組規則。</string>
-    <string name="group_rule_ai_error_timeout">AI 識別請求逾時。</string>
-    <string name="group_rule_ai_error_network">無法連線 AI 服務。</string>
-    <string name="group_rule_ai_error_too_many_sources">來源名稱數量過多，無法在安全請求範圍內完成分析，請精簡目前介面後重試。</string>
-    <string name="group_rule_ai_error_prompt_too_large">自訂分組規則提示詞過長，請在 AI 提示詞設定中精簡。</string>
-    <string name="group_rule_ai_error_generic">AI 識別失敗。</string>
-    <string name="group_rule_ai_config_changed">識別期間點播介面已切換，請重新識別。</string>
-    <string name="group_rule_ai_label">AI · %1$s\n%2$s</string>
-    <string name="group_rule_ai_current_interface">目前點播介面</string>
 
-    <string name="setting_personal_recommendation">個性推薦</string>
     <string name="setting_tmdb_episode_file_size">TMDB 劇集保留檔案大小</string>
     <string name="setting_auto_skip_intro_outro">自動跳過片頭片尾</string>
     <string name="intro_skip_confirm_title">跳過片頭/片尾？</string>
@@ -271,14 +233,10 @@
     <!-- 自動跳過後的提示，%1$s 為片段類型 -->
     <string name="intro_skip_notice_seeked">已跳過%1$s</string>
     <string name="intro_skip_notice_ended">%1$s已跳過，進入下一集</string>
-    <string name="personal_recommendation_confirm_title">啟用個性推薦</string>
-    <string name="personal_recommendation_confirm_message">個性推薦會讀取本機觀看歷史中的影片名稱，並可能將當前影片名和歷史影片名作為搜尋關鍵詞發送到 TMDB 或豆瓣，用於生成相關作品列表。\n\n不會發送播放地址、帳號資訊、站源配置或播放進度。你可以隨時關閉此功能。</string>
     <string name="setting_search_ui">搜尋佈局</string>
     <string name="setting_search_column">搜尋結果列數</string>
     <string name="setting_site_column">站點展示模式</string>
     <string name="setting_search_result_sort">搜尋結果模式</string>
-    <string name="repo_github">GitHub 倉庫</string>
-    <string name="repo_cnb">CNB 倉庫</string>
     <string name="setting_debug_log">調試日誌</string>
     <string name="setting_manage_page">管理頁面</string>
     <string name="setting_remote_trust">遠程託管</string>
@@ -1064,10 +1022,8 @@
     <string name="about_free_badge">完全免費</string>
     <string name="about_version">版本 %1$s · %2$s/%3$s</string>
     <string name="about_disclaimer">天揚影視是基於開源生態二次開發的技術學習與研究項目，軟體本體完全免費，不提供任何付費服務、影視內容、直播源、接口源、資源儲存或內容分發能力。\n\n本軟體僅供技術學習、研究和個人測試使用，請在下載、安裝或試用後 24 小時內自行解除安裝。繼續使用本軟體所產生的一切行為及後果，由使用者自行承擔。\n\n本軟體不內置、不售賣、不傳播任何影視資源，不對使用者自行添加的接口、站源、插件、腳本、連結、網盤資源或第三方服務內容負責。使用者應遵守所在地法律法規，尊重版權方和內容提供方的合法權益，不得將本軟體用於任何侵權、盜版、傳播非法內容或其他違法違規用途。\n\n嚴禁任何個人或組織以本軟體名義進行售賣、引流、收費維護、會員服務、廣告變現、盒子預裝、電視盒子捆綁銷售或其他任何形式的獲益行為。對於將本軟體內置於電視盒子、機頂盒、付費套餐或商業服務中進行銷售、推廣的行為，項目方明確反對並予以譴責。\n\n如你不同意以上聲明，請立即停止使用並解除安裝本軟體。</string>
-    <string name="about_check_update">檢查更新</string>
     <string name="about_acknowledge">我已知悉</string>
     <string name="setting_github_proxy">GitHub 加速源</string>
-    <string name="setting_github_proxy_short">加速源</string>
     <string name="setting_github_proxy_hint">輸入加速源 URL</string>
     <string name="setting_github_proxy_message">點選列表中的源作為目前加速源，可在下方新增自訂源。關閉加速後 GitHub Raw/Release 使用直連。</string>
     <string name="setting_github_proxy_enabled">使用 GitHub 加速</string>
@@ -1480,8 +1436,6 @@
     <string name="player_subtitle_source_assrt_key">assrt API Key</string>
     <string name="player_subtitle_source_assrt_helper">直接貼上 assrt 的 API Key，無需填寫 JSON。留空可清除 API Key。</string>
     <string name="player_subtitle_source_assrt_invalid">請直接貼上 API Key；若填寫 JSON，請使用 {\"ASSRT_TOKEN\":\"你的 API Key\"}。</string>
-    <string name="player_subtitle_ai_max_concurrency">AI字幕最大並發數</string>
-    <string name="player_subtitle_ai_chunk_count">AI字幕分塊數量</string>
     <string name="subtitle_auto_match_hit">已自動匹配字幕：%1$s</string>
     <string name="subtitle_auto_match_hit_not_applied">已找到字幕但未套用：%1$s</string>
     <string name="subtitle_auto_match_empty">未找到匹配字幕</string>
@@ -1497,61 +1451,6 @@
     <string name="subtitle_manual_applied">已套用字幕：%1$s</string>
     <string name="subtitle_manual_apply_failed">已找到字幕但無法套用</string>
     <string name="subtitle_manual_inactive">請先開始播放再搜尋字幕</string>
-    <string name="player_subtitle_realtime_model">即時識別語言</string>
-    <string name="subtitle_realtime_source_language">原聲識別語言</string>
-    <string name="subtitle_realtime_model_status">%1$s · %2$s</string>
-    <string name="subtitle_realtime_model_select_title">選擇音訊原語言</string>
-    <string name="subtitle_realtime_model_delete_action">刪除模型</string>
-    <string name="subtitle_realtime_model_missing">未下載（點擊下載）</string>
-    <string name="subtitle_realtime_model_ready">已下載（點擊刪除）</string>
-    <string name="subtitle_realtime_model_downloading">下載中...</string>
-    <string name="subtitle_realtime_model_downloading_progress">正在下載 %1$d%%</string>
-    <string name="subtitle_realtime_model_deleting">刪除中...</string>
-    <string name="subtitle_realtime_model_download_success">即時字幕模型下載完成</string>
-    <string name="subtitle_realtime_model_download_failed">模型下載失敗：%1$s</string>
-    <string name="subtitle_realtime_model_delete_title">刪除即時字幕模型</string>
-    <string name="subtitle_realtime_model_delete_message">刪除已下載的模型並關閉即時 AI 字幕？</string>
-    <string name="subtitle_realtime_model_delete_success">即時字幕模型已刪除</string>
-    <string name="subtitle_realtime_model_delete_failed">模型刪除失敗：%1$s</string>
-    <string name="subtitle_realtime_action">即時 AI 字幕</string>
-    <string name="subtitle_realtime_preparing">正在準備所選即時字幕模型...</string>
-    <string name="subtitle_realtime_preparing_progress">正在準備字幕模型 %1$d%%</string>
-    <string name="subtitle_realtime_on">即時 AI 字幕已開啟</string>
-    <string name="subtitle_realtime_off">即時 AI 字幕已關閉</string>
-    <string name="subtitle_realtime_failed">即時字幕失敗：%1$s</string>
-    <string name="subtitle_realtime_pcm_title">關閉衝突的音訊模式</string>
-    <string name="subtitle_realtime_pcm_required">即時 AI 字幕需要取得 PCM 音訊，因此必須關閉音訊直通和隧道模式。是否立即關閉並繼續開啟？</string>
-    <string name="subtitle_realtime_speed_title">恢復正常播放速度</string>
-    <string name="subtitle_realtime_speed_required">同步即時字幕目前需要 1 倍速播放。是否恢復為 1 倍速後繼續？</string>
-    <string name="subtitle_realtime_speed_disabled">播放速度已變更，即時字幕已關閉</string>
-    <string name="subtitle_realtime_model_delete_error">無法刪除字幕模型</string>
-    <string name="subtitle_realtime_model_directory_error">無法建立字幕模型目錄</string>
-    <string name="subtitle_realtime_model_partial_error">無法取代未完成的模型檔案</string>
-    <string name="subtitle_realtime_model_incomplete">模型檔案不完整：%1$s</string>
-    <string name="subtitle_realtime_model_checksum_error">模型檔案校驗失敗：%1$s</string>
-    <string name="subtitle_realtime_model_install_error">無法安裝模型檔案：%1$s</string>
-    <string name="subtitle_realtime_model_memory_low">此模型至少需要 %1$d MB 裝置記憶體</string>
-    <string name="subtitle_realtime_model_memory_available_low">目前可用記憶體不足，請關閉背景應用程式後重試</string>
-    <string name="subtitle_realtime_model_storage_low">至少需要 %1$d MB 可用儲存空間</string>
-    <string name="subtitle_ai_translate_title">AI 字幕翻譯</string>
-    <string name="subtitle_ai_translate_message">使用目前 AI 配置將該字幕翻譯為中文字幕？</string>
-    <string name="subtitle_ai_translate_action">AI 翻譯為中文</string>
-    <string name="subtitle_ai_regenerate_action">重新產生 AI 字幕</string>
-    <string name="subtitle_ai_translating">正在翻譯字幕...</string>
-    <string name="subtitle_ai_preparing">正在準備 AI 字幕翻譯...</string>
-    <string name="subtitle_ai_regenerating">正在重新產生 AI 字幕...</string>
-    <string name="subtitle_ai_progress">AI 正在翻譯：%1$d/%2$d 分塊</string>
-    <string name="subtitle_ai_progress_eta">AI 正在翻譯：%1$d/%2$d 分塊，約剩 %3$s</string>
-    <string name="subtitle_ai_cache_hit">已命中 AI 字幕快取，正在套用...</string>
-    <string name="subtitle_ai_applied">已套用 AI 中文字幕：%1$s</string>
-    <string name="subtitle_ai_apply_failed">已產生 AI 字幕但無法套用</string>
-    <string name="subtitle_ai_failed">AI 字幕翻譯失敗：%1$s</string>
-    <string name="subtitle_ai_config_required">請先啟用並配置 AI</string>
-    <string name="subtitle_ai_no_selected_subtitle">請先選擇一個字幕</string>
-    <string name="subtitle_ai_local_srt_required">請先選擇一個本地 SRT 字幕</string>
-    <string name="subtitle_ai_unsupported_format">AI 字幕翻譯暫時僅支援 SRT</string>
-    <string name="subtitle_ai_stale_result">播放內容已切換，已忽略本次 AI 字幕結果</string>
-    <string name="subtitle_ai_unknown_reason">未知錯誤</string>
     <string name="lut_original">原色</string>
     <string name="lut_missing">預設不存在</string>
     <string name="lut_summary">%1$s · %2$d%%</string>
@@ -1743,9 +1642,6 @@
     <string name="update_backup_done">備份完成，開始更新</string>
     <string name="update_backup_failed">備份失敗，仍將繼續更新</string>
     <string name="update_backup_permission_denied">未授予儲存權限，無法備份，仍將繼續更新</string>
-    <string name="update_settings">更新設定</string>
-    <string name="update_settings_title">更新設定</string>
-    <string name="update_settings_source">更新方式</string>
     <string name="update_source_github">GitHub</string>
     <string name="update_source_oci">OCI</string>
     <string name="update_github_proxy">GitHub 代理</string>
@@ -1758,8 +1654,6 @@
     <string name="update_proxy_direct">直接連線</string>
     <string name="update_proxy_custom">自訂</string>
     <string name="update_proxy_invalid">請輸入不含帳號、密碼和路徑的有效 HTTPS 位址。</string>
-    <string name="update_settings_save">儲存</string>
-    <string name="update_settings_saved">更新設定已儲存</string>
     <string name="apk_push_url_busy">已有 APK 連結下載工作正在進行</string>
     <string name="apk_push_url_schedule_failed">無法啟動 APK 連結下載</string>
     <string name="apk_push_url_downloading">已收到 APK 連結，正在本機下載…</string>
@@ -1929,36 +1823,6 @@
         <item>系統</item>
     </string-array>
 
-    <string-array name="select_realtime_subtitle_model">
-        <item>普通話（約 31 MB）</item>
-        <item>粵語（約 135 MB）</item>
-        <item>英語（約 45 MB）</item>
-        <item>德語（約 71 MB）</item>
-        <item>法語（約 71 MB）</item>
-        <item>西班牙語（約 156 MB）</item>
-        <item>日語（約 73 MB）</item>
-        <item>中英混合（約 199 MB）</item>
-    </string-array>
-    <string-array name="select_realtime_subtitle_model_value">
-        <item>zh</item>
-        <item>yue</item>
-        <item>en</item>
-        <item>de</item>
-        <item>fr</item>
-        <item>es</item>
-        <item>ja</item>
-        <item>zh-en</item>
-    </string-array>
-    <string-array name="select_realtime_subtitle_language">
-        <item>普通話</item>
-        <item>粵語</item>
-        <item>英語</item>
-        <item>德語</item>
-        <item>法語</item>
-        <item>西班牙語</item>
-        <item>日語</item>
-        <item>中英混合</item>
-    </string-array>
     <string-array name="select_subtitle_language">
         <item>中文優先</item>
         <item>簡體中文</item>
@@ -2006,7 +1870,6 @@
     <string name="select_secondary_subtitle_track">選擇第二字幕</string>
 
     <string name="setting_tmdb_source">TMDB 數據配置</string>
-    <string name="setting_ai_recommendation">AI 通用配置</string>
     <string name="setting_tmdb_match_mode">TMDB 匹配模式</string>
     <string name="setting_detail_open_mode">詳情頁模式</string>
     <string name="setting_detail_open_original">原始詳情</string>
@@ -2035,15 +1898,6 @@
     <string name="tmdb_season_auto_by_counts">按集號主鍵自動分季</string>
     <string name="tmdb_season_auto_by_counts_failed">目前來源集號或 TMDB 分季集數無法安全自動分季</string>
     <string name="tmdb_season_keep_original">保持原始集列表</string>
-    <string name="tmdb_season_ai_analyze">AI 識別集數 / 分季</string>
-    <string name="tmdb_season_ai_analyzing">AI 正在分析集數結構…</string>
-    <string name="tmdb_season_ai_loading_title">AI 識別集數 / 分季</string>
-    <string name="tmdb_season_ai_cancelled">已取消 AI 分析</string>
-    <string name="tmdb_season_ai_config_required">請先設定並啟用 AI</string>
-    <string name="tmdb_season_ai_failed">AI 分析失敗，已保持原始集列表</string>
-    <string name="tmdb_season_ai_preview_title">AI 集數 / 分季建議</string>
-    <string name="tmdb_season_ai_apply">套用建議</string>
-    <string name="tmdb_season_ai_explicit_preview_only">逐集映射已通過校驗，但目前版本僅支援預覽，暫不寫入。</string>
     <string name="tmdb_season_special">特別篇 · %1$d 集</string>
     <string name="tmdb_season_option">第 %1$d 季 · %2$d 集</string>
     <string name="tmdb_season_match_saved">已儲存 TMDB 季度匹配</string>
@@ -2100,48 +1954,7 @@
     <string name="tmdb_crew_label">主創團隊</string>
     <string name="tmdb_recommendations_label">猜你喜歡</string>
     <string name="tmdb_related_videos_label">相關視頻</string>
-    <string name="tmdb_personal_recommendations_tmdb_label">個性推薦 · TMDB</string>
-    <string name="tmdb_personal_recommendations_douban_label">個性推薦 · 豆瓣</string>
-    <string name="tmdb_personal_recommendations_ai_label">個性推薦 · 智能</string>
-    <string name="dialog_ai_enable">啟用 AI 服務</string>
-    <string name="dialog_ai_title_extraction">AI 真實劇名識別</string>
-    <string name="dialog_ai_section_service">服務</string>
-    <string name="dialog_ai_section_connection">連線參數</string>
-    <string name="dialog_ai_section_model">模型設定</string>
-    <string name="dialog_ai_protocol_label">協議類型</string>
-    <string-array name="dialog_ai_protocol_labels">
-        <item>OpenAI Responses API</item>
-        <item>OpenAI Chat Completions</item>
-        <item>Anthropic Messages</item>
-        <item>Gemini Native generateContent</item>
-    </string-array>
-    <string name="dialog_ai_endpoint_label">API 服務端點 / 基地址</string>
-    <string name="dialog_ai_endpoint_hint">https://api.openai.com/v1/responses</string>
-    <string name="dialog_ai_api_key_label">API key</string>
-    <string name="dialog_ai_api_key_hint">sk-...</string>
-    <string name="dialog_ai_model_label">模型</string>
-    <string name="dialog_ai_model_hint">gpt-4.1-mini</string>
-    <string name="dialog_ai_fetch_models">取得模型</string>
-    <string name="dialog_ai_fetch_models_running">正在取得模型列表...</string>
-    <string name="dialog_ai_fetch_models_success">已取得 %1$d 個模型</string>
-    <string name="dialog_ai_fetch_models_empty">未取得可用模型</string>
-    <string name="dialog_ai_fetch_models_failed">模型取得失敗：%1$s</string>
-    <string name="dialog_ai_user_agent_label">自訂 User-Agent</string>
-    <string name="dialog_ai_user_agent_hint">可選，用於有 UA 限制的供應商</string>
     <string name="dialog_ai_prompt_config">AI 提示詞配置</string>
-    <string name="dialog_ai_recommend_prompt_label">推薦提示詞</string>
-    <string name="dialog_ai_title_extraction_prompt_label">名稱提取提示詞</string>
-    <string name="dialog_ai_viewing_report_prompt_label">觀影報告提示詞</string>
-    <string name="dialog_ai_ad_detection_prompt_label">廣告偵測提示詞</string>
-    <string name="dialog_ai_group_rule_prompt_label">分組規則提示詞</string>
-    <string name="dialog_ai_prompt_reset">重置預設</string>
-    <string name="dialog_ai_test">測試配置</string>
-    <string name="dialog_ai_test_running">正在測試 AI 配置...</string>
-    <string name="dialog_ai_test_success">AI 測試通過：%1$s（耗時 %2$s）</string>
-    <string name="dialog_ai_test_failed">AI 測試失敗：%1$s（耗時 %2$s）</string>
-    <string name="ai_recommendation_info_title">智能推薦詳情</string>
-    <string name="ai_recommendation_reason_label">推薦理由</string>
-    <string name="ai_recommendation_reason_preview">推薦理由：%1$s</string>
     <string name="detail_work_searching">正在當前站源搜尋 %1$s...</string>
     <string name="detail_work_global_searching">當前站源無結果，正在全局搜尋 %1$s...</string>
     <string name="detail_image_save">儲存</string>
@@ -2302,10 +2115,8 @@
     <string name="viewing_report_refresh">重新整理</string>
     <string name="viewing_report_loading_local">正在讀取觀看記錄…</string>
     <string name="viewing_report_generating">正在生成報告…</string>
-    <string name="viewing_report_ai_analyzing">AI 正在分析你的觀影畫像…</string>
     <string name="viewing_report_empty">該時間段暫無觀看記錄</string>
     <string name="viewing_report_overview_watch">累計觀影</string>
-    <string name="viewing_report_ai_persona">AI 觀影畫像</string>
     <string name="viewing_report_time_pattern">觀影時間分佈</string>
     <string name="viewing_report_content_preference">內容偏好</string>
     <string name="viewing_report_people_preference">人物偏好</string>
@@ -2776,7 +2587,6 @@
     <string name="search_filter_empty_exact">暫無精確匹配結果，可降低相似度查看更多</string>
     <string name="detail_site_not_searchable">當前站源不支持搜索</string>
     <string name="viewing_report_refreshing">刷新報告中...</string>
-    <string name="setting_ai_ad_detection">AI 智能去廣</string>
     <string name="setting_ad_rule_manage">廣告規則管理</string>
     <string name="ad_rule_add_manual">手動添加規則</string>
     <string name="ad_rule_import_candidates">待審核接口規則（%d）</string>
@@ -2808,20 +2618,6 @@
     <string name="ad_rule_invalid_regex">正則表達式無效：%s</string>
     <string name="ad_rule_count">%d 條規則</string>
     <string name="ad_rule_count_with_pending">%1$d 條規則 · %2$d 條待審核</string>
-    <string name="play_ad_feedback">有廣告</string>
-    <string name="ad_feedback_analyzing">AI 正在分析廣告特徵…</string>
-    <string name="ad_feedback_no_url">當前沒有可分析的播放地址</string>
-    <string name="ad_feedback_ai_disabled">請先在去廣告設定中開啟 AI 與 AI 智慧去廣</string>
-    <string name="ad_feedback_failed">分析失敗：%s</string>
-    <string name="ad_feedback_empty_result">AI 未識別到明顯的廣告特徵</string>
-    <string name="ad_feedback_preview_title">AI 廣告分析結果</string>
-    <string name="ad_feedback_confidence">置信度 %d%%</string>
-    <string name="ad_feedback_reasoning">分析說明</string>
-    <string name="ad_feedback_apply">應用並屏蔽</string>
-    <string name="ad_feedback_applied">已添加去廣規則</string>
-    <string name="ad_feedback_low_confidence">置信度較低，建議人工核對後再應用</string>
-    <string name="ad_feedback_no_ad">AI 未識別到明顯的廣告特徵</string>
-    <string name="ad_feedback_saved">已添加去廣規則</string>
     <string name="ad_rule_preview_title">AI 廣告分析結果</string>
     <string name="ad_rule_confidence_value">置信度：%d%%</string>
     <string name="ad_rule_low_confidence_warning">置信度較低，證據不足，建議人工核對後再應用</string>
@@ -2829,8 +2625,6 @@
     <string name="ad_rule_preview_regex">廣告規則（正則）</string>
     <string name="ad_block_stats">廣告攔截統計</string>
     <string name="ad_block_total">總攔截次數</string>
-    <string name="ad_feedback_count">AI 反饋次數</string>
-    <string name="ad_ai_success_rate">AI 分析成功率</string>
     <string name="ad_site_rank">站點</string>
     <string name="ad_rule_rank">規則</string>
     <string name="ad_pipeline_rank">播放鏈路</string>
@@ -2849,7 +2643,6 @@
     <string name="ad_stats_count">次數</string>
     <string name="ad_stats_source">來源</string>
     <string name="ad_stats_source_default">默認</string>
-    <string name="ad_stats_source_ai">AI</string>
     <string name="ad_stats_source_manual">手動</string>
     <string name="ad_stats_source_unknown">未知</string>
     <string name="ad_rule_preview_exclude">白名單（正則）</string>
@@ -2893,7 +2686,6 @@
         <item>投屏頁面</item>
         <item>收藏頁面</item>
         <item>設置頁面</item>
-        <item>追更頁面</item>
         <item>站點注入</item>
     </string-array>
     <string name="node_title">正在準備貓源</string>
@@ -2925,73 +2717,6 @@
     <string name="dialog_tmdb_test_omdb_success">OMDb API：連線成功並傳回有效資料（%1$d 毫秒）</string>
     <string name="dialog_tmdb_test_omdb_failed">OMDb API：測試失敗（%1$s，%2$d 毫秒）</string>
     <string name="site_health_report_search_hint">按站點名稱搜尋</string>
-    <string name="nav_following">追更</string>
-    <string name="home_following">追更</string>
-    <string name="sync_item_follow">追更</string>
-    <string name="following">追更</string>
-    <string name="following_add">加入追更</string>
-    <string name="following_added">已追更</string>
-    <string name="following_channel_name">追更更新</string>
-    <string name="following_channel_description">已追劇集的新集更新提醒</string>
-    <string name="following_notification_title">《%1$s》有新集</string>
-    <string name="following_notification_text">官方已更新至第 %1$d 集，目前來源可播至第 %2$d 集</string>
-    <string name="following_check_all">檢查更新</string>
-    <string name="following_check">檢查</string>
-    <string name="following_checking">正在檢查…</string>
-    <string name="following_check_done">更新檢查完成</string>
-    <string name="following_check_failed">更新檢查失敗，已保留上次資料</string>
-    <string name="following_empty">還沒有追更內容。打開劇集詳情頁，點擊「加入追更」。</string>
-    <string name="following_summary">追更 %1$d 部 · 未讀 %2$d 部</string>
-    <string name="following_continue">繼續看</string>
-    <string name="following_read">標記已讀</string>
-    <string name="following_notify_on">提醒開</string>
-    <string name="following_notify_off">提醒關</string>
-    <string name="following_change_source">換源</string>
-    <string name="following_cancel">取消追更</string>
-    <string name="following_delete_title">取消追更？</string>
-    <string name="following_delete_message">觀看歷史和 TMDB 進度會繼續保留。</string>
-    <string name="following_canceled">已取消追更</string>
-    <string name="following_official">官方已更新至第 %1$d 集</string>
-    <string name="following_season_total">本季共 %1$d 集</string>
-    <string name="following_series_total">全劇共 %1$d 集</string>
-    <string name="following_weekday">每週%1$s更新</string>
-    <string name="following_official_unknown">官方狀態未知</string>
-    <string name="following_source">目前來源可播至第 %1$d 集</string>
-    <string name="following_source_unknown">目前來源尚未檢查</string>
-    <string name="following_source_failed">目前來源檢查失敗</string>
-    <string name="following_watched">看到第 %1$d 集</string>
-    <string name="following_watched_unknown">尚未記錄觀看進度</string>
-    <string name="following_unwatched">還有 %1$d 集未看</string>
-    <string name="following_unwatched_none">已看完目前更新</string>
-    <string name="following_new_count">新 %1$d 集</string>
-    <string name="following_enabled_hint">追更功能目前已關閉。</string>
-    <string name="following_notification_permission_hint">未取得通知權限；站內角標和手動檢查仍可使用。</string>
-    <string name="following_server_import">匯入訂閱</string>
-    <string name="following_server_url">伺服器位址（http/https）</string>
-    <string name="following_server_token">Token（不會儲存）</string>
-    <string name="following_server_preview">預覽</string>
-    <string name="following_server_import_action">匯入</string>
-    <string name="following_server_invalid">請輸入有效的 http/https 伺服器位址</string>
-    <string name="following_server_empty">沒有可匯入的訂閱</string>
-    <string name="following_server_preview_title">待匯入訂閱</string>
-    <string name="following_server_result">已匯入 %1$d 條，更新 %2$d 條</string>
-    <string name="following_filter_updates">只看更新</string>
-    <string name="following_filter_all">顯示全部</string>
-    <string name="following_filter_empty">目前沒有未看更新的追更內容。</string>
-    <string name="following_filter_unwatched">未看完</string>
-    <string name="following_filter_ended">已完結</string>
-    <string name="following_filter_failed">檢查失敗</string>
-    <string name="setting_following">追更更新</string>
-    <string name="following_next_season">追新季 S%1$d</string>
-    <string-array name="following_weekdays">
-        <item>日</item>
-        <item>一</item>
-        <item>二</item>
-        <item>三</item>
-        <item>四</item>
-        <item>五</item>
-        <item>六</item>
-    </string-array>
     <string name="setting_plugin_manager">外掛管理</string>
     <string name="plugin_manager_entry_count">%1$d 個外掛</string>
     <string name="plugin_manager_import">匯入外掛包</string>
@@ -3014,4 +2739,5 @@
     <string name="plugin_manager_params_too_large">參數量超出儲存上限</string>
     <string name="plugin_panel_title">外掛面板</string>
     <string name="crash_action_failed">操作失敗，請重試。</string>
+    <string name="group_rule_config_changed">點播介面已切換，請重試。</string>
 </resources>

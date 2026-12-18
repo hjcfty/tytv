@@ -27,8 +27,7 @@ final class WebThemeCallRouter {
             case "theme.info", "vod.home" -> Api.HOME;
             case "vod.category" -> Api.LIST;
             case "vod.detail", "favorite.status", "favorite.set", "history.item",
-                    "person.open", "recommendation.open", "recommendation.info",
-                    "recommendation.feedback", "episode.info" -> Api.DETAIL;
+                    "person.open", "recommendation.open", "episode.info" -> Api.DETAIL;
             case "player.playVod" -> Api.PLAYER;
             case "navigation.openDetail", "navigation.openNativeDetail", "external.open",
                     "app.search", "app.openVod", "app.openSite", "app.openSetting",

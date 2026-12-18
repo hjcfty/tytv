@@ -13,11 +13,9 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.databinding.ActivityViewingReportBinding;
 import com.fongmi.android.tv.ui.base.BaseActivity;
 import com.fongmi.android.tv.viewing.ViewingReport;
-import com.fongmi.android.tv.viewing.ViewingReportAiAnalyzer;
 import com.fongmi.android.tv.viewing.ViewingReportCache;
 import com.fongmi.android.tv.viewing.ViewingReportGenerator;
 import com.fongmi.android.tv.viewing.ViewingReportRange;
-import com.google.android.material.chip.Chip;
 
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -73,9 +71,6 @@ public class ViewingReportActivity extends BaseActivity {
                 App.post(() -> showEmpty());
                 return;
             }
-            App.post(() -> showProgress(getString(R.string.viewing_report_ai_analyzing)));
-            ViewingReportAiAnalyzer analyzer = new ViewingReportAiAnalyzer();
-            if (analyzer.isReady()) analyzer.analyze(report);
             ViewingReportCache.write(report);
             App.post(() -> display(report));
         });
@@ -105,7 +100,6 @@ public class ViewingReportActivity extends BaseActivity {
         fillTimePattern(report);
         fillPreference(report);
         fillPeople(report);
-        fillAi(report);
         fillBadges(report);
     }
 
@@ -191,33 +185,6 @@ public class ViewingReportActivity extends BaseActivity {
         binding.peopleContent.setText(sb.toString());
     }
 
-    private void fillAi(ViewingReport report) {
-        if (!report.isAiAnalyzed() || TextUtils.isEmpty(report.getAiSummary())) {
-            binding.aiCard.setVisibility(View.GONE);
-            return;
-        }
-        binding.aiCard.setVisibility(View.VISIBLE);
-        binding.aiSummary.setText(report.getAiSummary());
-        binding.tagGroup.removeAllViews();
-        for (String tag : report.getStyleTags()) {
-            Chip chip = new Chip(this);
-            chip.setText(tag);
-            chip.setClickable(false);
-            chip.setCheckable(false);
-            binding.tagGroup.addView(chip);
-        }
-        if (!report.getInsights().isEmpty()) {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < report.getInsights().size(); i++) {
-                if (i > 0) sb.append("\n");
-                sb.append("• ").append(report.getInsights().get(i));
-            }
-            binding.aiInsights.setText(sb.toString());
-            binding.aiInsights.setVisibility(View.VISIBLE);
-        } else {
-            binding.aiInsights.setVisibility(View.GONE);
-        }
-    }
 
     private void fillBadges(ViewingReport report) {
         if (report.getBadges().isEmpty()) {

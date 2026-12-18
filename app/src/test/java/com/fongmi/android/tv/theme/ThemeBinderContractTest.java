@@ -308,19 +308,6 @@ public class ThemeBinderContractTest {
         assertTrue(builder.contains("ThemeController.bindDialog(dialog)"));
     }
 
-    @Test
-    public void followingPageOptsIntoTheSharedAppearanceContract() throws Exception {
-        String source = read("src/main/java/com/fongmi/android/tv/ui/activity/FollowingActivity.java");
-        int apply = source.indexOf("ThemeController.applyFromPreferences(this);");
-        int setContent = source.indexOf("setContentView(binding.getRoot());");
-        int first = source.indexOf("ThemeController.bindTheme(binding.getRoot());");
-        int initView = source.indexOf("initView();");
-        int second = source.indexOf("ThemeController.bindTheme(binding.getRoot());", first + 1);
-        assertTrue("must resolve tokens before the first content view", apply > 0 && apply < setContent);
-        assertTrue("must bind right after setContentView", first > setContent);
-        assertTrue("must re-bind after initView", second > first && initView > first && second > initView);
-    }
-
     /**
      * Every Activity that hosts native views must participate in the theme contract.
      * Activities outside BaseActivity are the exception and are pinned here so a new
@@ -330,7 +317,6 @@ public class ThemeBinderContractTest {
     public void nativeActivitiesOutsideBaseActivityAreExplicitlyAccountedFor() throws Exception {
         Path root = Files.exists(Path.of("src")) ? Path.of("") : Path.of("app");
         Set<String> exempt = Set.of(
-                "LabActivity", "LabDetailActivity", "LabOutputActivity", "LabTerminalActivity",
                 "CatWebActivity", "GameWebActivity", "WebReaderActivity");
         java.util.List<String> unbound = new java.util.ArrayList<>();
         try (java.util.stream.Stream<Path> paths = Files.walk(root.resolve("src/main/java/com/fongmi/android/tv"))) {
@@ -353,10 +339,6 @@ public class ThemeBinderContractTest {
         assertTrue(source.contains("view.setBackgroundTintList(tint)"));
         assertTrue(source.contains("view.setStrokeColor(stroke)"));
         assertTrue(source.contains("view.setIconTint(icon)"));
-        // The visible contract behind this: native pages fill their primary
-        // buttons through app:backgroundTint, not through a GradientDrawable.
-        String following = read("src/main/res/layout/activity_following.xml");
-        assertTrue(following.contains("app:backgroundTint=\"?attr/colorPrimary\""));
     }
 
     @Test

@@ -85,9 +85,6 @@ public final class ChoiceDialog extends DialogFragment {
 
         void onFlat();
 
-        default void onAi() {
-        }
-
         void onSeason(int seasonNumber);
     }
 
@@ -104,15 +101,14 @@ public final class ChoiceDialog extends DialogFragment {
                 if (season != null && season >= 0 && !seasons.contains(season)) seasons.add(season);
             }
         }
-        CharSequence[] items = new CharSequence[seasons.size() + 4];
+        CharSequence[] items = new CharSequence[seasons.size() + 3];
         items[0] = activity.getString(R.string.tmdb_season_auto);
         items[1] = activity.getString(R.string.tmdb_season_auto_by_counts);
         items[2] = activity.getString(R.string.tmdb_season_keep_original);
-        items[3] = activity.getString(R.string.tmdb_season_ai_analyze);
         for (int index = 0; index < seasons.size(); index++) {
             int season = seasons.get(index);
             int count = episodeCounts == null ? 0 : Math.max(0, episodeCounts.getOrDefault(season, 0));
-            items[index + 4] = season == 0
+            items[index + 3] = season == 0
                     ? activity.getString(R.string.tmdb_season_special, count)
                     : activity.getString(R.string.tmdb_season_option, season, count);
         }
@@ -121,8 +117,7 @@ public final class ChoiceDialog extends DialogFragment {
             if (which == 0) listener.onAuto();
             else if (which == 1) listener.onTmdbCounts();
             else if (which == 2) listener.onFlat();
-            else if (which == 3) listener.onAi();
-            else if (which - 4 < seasons.size()) listener.onSeason(seasons.get(which - 4));
+            else if (which - 3 < seasons.size()) listener.onSeason(seasons.get(which - 3));
         });
     }
 
@@ -132,7 +127,7 @@ public final class ChoiceDialog extends DialogFragment {
         if (resolution.getSource() == TmdbSeasonResolver.Source.MANUAL_FLAT) return 2;
         if (resolution.getSource() != TmdbSeasonResolver.Source.MANUAL || resolution.getSelectedSeason() == null) return 0;
         int index = seasons.indexOf(resolution.getSelectedSeason());
-        return index < 0 ? 0 : index + 4;
+        return index < 0 ? 0 : index + 3;
     }
 
 

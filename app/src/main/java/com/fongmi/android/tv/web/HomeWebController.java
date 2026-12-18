@@ -1390,7 +1390,7 @@ public class HomeWebController {
                 case "favorite.set", "player.playVod", "navigation.openDetail",
                         "navigation.openNativeDetail", "app.search", "app.openVod", "app.openSite",
                         "app.openSetting", "person.open", "image.preview", "image.save",
-                        "recommendation.open", "recommendation.info", "recommendation.feedback",
+                        "recommendation.open",
                         "external.open", "episode.info", "navigation.back", "navigation.reload" -> true;
                 default -> false;
             };
@@ -1856,7 +1856,7 @@ public class HomeWebController {
                     history:{item:function(options){return invoke('history.item',options||{});}},
                     person:{open:function(personRef){return invoke('person.open',{personRef:personRef});}},
                     image:{preview:function(imageRef){return invoke('image.preview',{imageRef:imageRef});},save:function(imageRef){return invoke('image.save',{imageRef:imageRef});}},
-                    recommendation:{open:function(recommendationRef){return invoke('recommendation.open',{recommendationRef:recommendationRef});},info:function(recommendationRef){return invoke('recommendation.info',{recommendationRef:recommendationRef});},feedback:function(recommendationRef,action){return invoke('recommendation.feedback',{recommendationRef:recommendationRef,action:action});}},
+                    recommendation:{open:function(recommendationRef){return invoke('recommendation.open',{recommendationRef:recommendationRef});}},
                     external:{open:function(linkRef){return invoke('external.open',{linkRef:linkRef});}},
                     episode:{info:function(episodeRef){return invoke('episode.info',{episodeRef:episodeRef});}},
                     app:{search:function(keyword,options){return invoke('app.search',Object.assign({},options||{},{keyword:keyword}));},openVod:function(){return invoke('app.openVod',{});},openSite:function(){return invoke('app.openSite',{});},openSetting:function(){return invoke('app.openSetting',{});}},
@@ -2052,9 +2052,7 @@ public class HomeWebController {
                     save:(imageRef)=>invoke('image.save',{imageRef})
                   };
                   const recommendation={
-                    open:(recommendationRef)=>invoke('recommendation.open',{recommendationRef}),
-                    info:(recommendationRef)=>invoke('recommendation.info',{recommendationRef}),
-                    feedback:(recommendationRef,action)=>invoke('recommendation.feedback',{recommendationRef,action})
+                    open:(recommendationRef)=>invoke('recommendation.open',{recommendationRef})
                   };
                   const external={open:(linkRef)=>invoke('external.open',{linkRef})};
                   const episode={info:(episodeRef)=>invoke('episode.info',{episodeRef})};

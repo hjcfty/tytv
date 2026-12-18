@@ -2,7 +2,9 @@ package com.fongmi.android.tv;
 
 import android.app.Activity;
 import android.app.Application;
+import android.app.NotificationManager;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -10,10 +12,13 @@ import android.content.res.Resources;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.UserManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.os.HandlerCompat;
+import androidx.work.Configuration;
+import androidx.work.WorkManager;
 
 import com.fongmi.android.tv.bean.Device;
 import com.fongmi.android.tv.server.Server;
@@ -46,6 +51,7 @@ import com.fongmi.hook.Hook;
 import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.Init;
+import com.github.catvod.utils.Prefers;
 import com.google.gson.Gson;
 
 import java.io.File;
@@ -211,6 +217,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
         super.onCreate();
         if (com.fongmi.android.tv.playback.origin.OriginSessionBootstrap.isWorker()) return;
         if (lightweightProcess) return;
+        cleanupFollowingLegacy();
         PlaybackMemoryMonitor.process().initialize(this);
         PlaybackSystemConditionMonitor.process().initialize(this);
         Setting.applyLanguage();
@@ -233,6 +240,83 @@ public class App extends Application implements Application.ActivityLifecycleCal
         // 插件装载会读盘并初始化脚本引擎（阻塞），必须离开主线程；失败也已在本层吞掉。
         Task.execute(PluginBootstrap::installAndReloadQuietly);
         post(() -> CacheScheduler.get().start(), 30_000L);
+    }
+
+    /**
+     * 追更功能已整删：一次性清掉旧版本留下的数据库、WorkManager 定时/一次性任务、
+     * 通知渠道与偏好键。后台线程执行、不拖慢启动；偏好标记防重复。旧备份全量恢复会
+     * 清掉标记并写回 following_* 键，下次启动会再清一遍（幂等）。
+     * WorkManager 依赖本版仅为这次取消任务保留，下一版可连同本方法一起删。
+     */
+    private void cleanupFollowingLegacy() {
+        Task.execute(() -> {
+            try {
+                if (Prefers.getBoolean("following_cleanup_v1", false)) return;
+                UserManager user = getSystemService(UserManager.class);
+                // 直启（direct boot）未解锁时凭据保护存储不可用，本次不打标记，下次启动重试。
+                if (user != null && !user.isUserUnlocked()) return;
+                cancelFollowingWork();
+                NotificationManager notifications = getSystemService(NotificationManager.class);
+                if (notifications != null) notifications.deleteNotificationChannel("webhtv.following.updates");
+                // 首页菜单键旧下标：10=追更页（已删，回到选项弹窗），11=站点注入（前移到 10）。
+                int homeMenuKey = Prefers.getInt("home_menu_key", 0);
+                if (homeMenuKey == 10) Prefers.put("home_menu_key", 0);
+                else if (homeMenuKey == 11) Prefers.put("home_menu_key", 10);
+                Prefers.remove("following_enabled");
+                Prefers.remove("following_notifications");
+                Prefers.remove("following_source_probe");
+                Prefers.remove("following_server_import");
+                // 删库放最后：失败抛错不打标记，下次启动整套幂等重试。
+                deleteFollowingDatabase();
+                Prefers.put("following_cleanup_v1", true);
+            } catch (Throwable e) {
+                SpiderDebug.log("startup", "following cleanup failed error=%s", e.getMessage());
+            }
+        });
+    }
+
+    private void cancelFollowingWork() throws Exception {
+        Context workContext = followingWorkContext();
+        if (!WorkManager.isInitialized()) {
+            WorkManager.initialize(workContext, new Configuration.Builder().build());
+        }
+        WorkManager manager = WorkManager.getInstance(workContext);
+        manager.cancelUniqueWork("webhtv.following.periodic").getResult().get();
+        manager.cancelUniqueWork("webhtv.following.one-shot").getResult().get();
+        // 每条追更各自的一次性任务只带标签、名字各异，按标签一并取消。
+        manager.cancelAllWorkByTag("webhtv.following").getResult().get();
+    }
+
+    /**
+     * 部分 TV 固件把应用默认存储设为设备保护存储，WorkManager 自己的库必须落在
+     * 凭据保护存储里（与已删的 FollowingWorkManager 同一处理），否则初始化会抛
+     * direct boot 异常。Manifest 里 WorkManagerInitializer 的 remove 节点因此保留。
+     */
+    private Context followingWorkContext() throws PackageManager.NameNotFoundException {
+        Context app = getApplicationContext();
+        if (!app.isDeviceProtectedStorage()) return app;
+        // 隐藏框架标志 CONTEXT_CREDENTIAL_PROTECTED_STORAGE（API 24 起可用）。
+        Context credential = app.createPackageContext(app.getPackageName(), 0x00000010);
+        return new ContextWrapper(credential) {
+            @Override
+            public Context getApplicationContext() {
+                // WorkManager 会再次规范化 Context；保持凭据保护包装为 application Context。
+                return this;
+            }
+        };
+    }
+
+    private void deleteFollowingDatabase() {
+        deleteDatabase("following");
+        // deleteDatabase 走基类 Context，未必与 getDatabasePath 的存储根一致，两处都删。
+        File database = getDatabasePath("following");
+        if (database == null) return;
+        for (String suffix : new String[]{"", "-journal", "-wal", "-shm"}) {
+            File file = new File(database.getPath() + suffix);
+            if (file.exists() && !file.delete()) {
+                throw new IllegalStateException("following database delete failed: " + file.getName());
+            }
+        }
     }
 
     /**
@@ -302,7 +386,6 @@ public class App extends Application implements Application.ActivityLifecycleCal
         PlaybackRemoteSyncer.start();
         RemoteAgent.get().start();
         NsdDeviceDiscovery.register();
-        com.fongmi.android.tv.lab.LabAutoStart.start(this);
         SpiderDebug.log("startup", "background services ready cost=%sms", System.currentTimeMillis() - time);
     }
 

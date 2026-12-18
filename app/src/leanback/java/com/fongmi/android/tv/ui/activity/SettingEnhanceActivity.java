@@ -2,7 +2,6 @@ package com.fongmi.android.tv.ui.activity;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.net.Uri;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.View;
@@ -15,7 +14,6 @@ import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.bean.AudioConfig;
 import com.fongmi.android.tv.bean.ShortDramaConfig;
 import com.fongmi.android.tv.gitcloud.GitCloudAccountStore;
-import com.fongmi.android.tv.lab.LabActivity;
 import com.fongmi.android.tv.playback.ViewingRecordSyncStore;
 import com.fongmi.android.tv.plugin.PluginSourceConfig;
 import com.fongmi.android.tv.remote.RemoteStore;
@@ -33,6 +31,7 @@ import com.fongmi.android.tv.ui.dialog.CspWarmupDialog;
 import com.fongmi.android.tv.ui.dialog.CustomCspDialog;
 import com.fongmi.android.tv.ui.dialog.DebugLogDialog;
 import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
+import com.fongmi.android.tv.ui.dialog.GithubProxyDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
@@ -50,9 +49,6 @@ import com.github.catvod.crawler.SpiderDebug;
 import com.fongmi.android.tv.web.ext.WebHomeExtensionRegistry;
 
 public class SettingEnhanceActivity extends BaseActivity {
-
-    private static final String URL_GITHUB = "https://github.com/Silent1566/webhtv";
-    private static final String URL_CNB = "https://cnb.cool/fish2018/ext";
 
     private ActivitySettingEnhanceBinding mBinding;
 
@@ -78,9 +74,7 @@ public class SettingEnhanceActivity extends BaseActivity {
 
     @Override
     protected void initEvent() {
-        mBinding.githubRepo.setOnClickListener(view -> openRepo(URL_GITHUB));
-        mBinding.cnbRepo.setOnClickListener(view -> openRepo(URL_CNB));
-        mBinding.lab.setOnClickListener(view -> LabActivity.start(this));
+        mBinding.githubProxy.setOnClickListener(view -> GithubProxyDialog.show(this));
         mBinding.driveCheck.setOnClickListener(this::setDriveCheck);
         mBinding.siteName.setOnClickListener(this::setSiteName);
         mBinding.audioSource.setOnClickListener(this::setAudioSource);
@@ -114,7 +108,6 @@ public class SettingEnhanceActivity extends BaseActivity {
     private void reorderItems() {
         ViewGroup parent = (ViewGroup) mBinding.customCsp.getParent();
         View[] order = {
-                mBinding.lab,
                 mBinding.customCsp,
                 mBinding.webHomeExtension,
                 mBinding.gitCloud,
@@ -123,6 +116,7 @@ public class SettingEnhanceActivity extends BaseActivity {
                 mBinding.loginState,
                 mBinding.shellProxy,
                 mBinding.shellProxyConfig,
+                mBinding.githubProxy,
                 mBinding.managePage,
                 mBinding.webHomeTheme,
                 mBinding.webHomeFullscreen,
@@ -163,6 +157,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         safeSet("gitCloud", mBinding.gitCloudText, () -> getString(R.string.git_cloud_account_count, GitCloudAccountStore.list().size()));
         safeSet("pluginManager", mBinding.pluginManagerText, () -> getString(R.string.plugin_manager_entry_count, PluginSourceConfig.get().entries().size()));
         setShellProxyText();
+        safeSet("githubProxy", mBinding.githubProxyText, () -> getSwitch(Setting.isGithubProxyEnabled()));
         setCustomCspText();
         safeSet("loginState", mBinding.loginStateText, () -> {
             int learned = LoginStateSync.learnedCount();
@@ -323,14 +318,6 @@ public class SettingEnhanceActivity extends BaseActivity {
         WebHomeExtensionRegistry.get().clear();
         Notify.show(R.string.web_home_extension_clear_done);
         return true;
-    }
-
-    private void openRepo(String url) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (Exception e) {
-            Notify.show(R.string.manage_page_no_browser);
-        }
     }
 
     @Override

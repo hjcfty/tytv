@@ -30,46 +30,9 @@ public class TmdbRecommendationRowsTest {
         assertEquals(List.of("Contextual Similar", "High Rated"), titles(ranked));
     }
 
-    @Test
-    public void personalRows_doNotRemoveDuplicatesAgainstOtherRows() {
-        TmdbItem related = item(1, "重叠作品");
-        TmdbItem tmdbOnly = item(2, "TMDB 个性");
-        TmdbItem doubanOnly = item(-3, "豆瓣个性");
 
-        List<TmdbItem> personalTmdb = TmdbRecommendationRows.personalTmdb(List.of(related, tmdbOnly), List.of(related));
-        List<TmdbItem> personalDouban = TmdbRecommendationRows.personalDouban(List.of(tmdbOnly, doubanOnly), List.of(related), personalTmdb);
 
-        assertEquals(List.of("重叠作品", "TMDB 个性"), titles(personalTmdb));
-        assertEquals(List.of("TMDB 个性", "豆瓣个性"), titles(personalDouban));
-    }
 
-    @Test
-    public void personalTmdb_keepsRowWhenEveryItemAlsoExistsInRelated() {
-        TmdbItem related = item(1, "重叠作品");
-
-        List<TmdbItem> personalTmdb = TmdbRecommendationRows.personalTmdb(List.of(related), List.of(related));
-
-        assertEquals(List.of("重叠作品"), titles(personalTmdb));
-    }
-
-    @Test
-    public void personalAi_keepsRowWhenEveryItemAlsoExistsInOtherRows() {
-        TmdbItem duplicate = item(1, "智能重叠");
-
-        List<TmdbItem> personalAi = TmdbRecommendationRows.personalAi(List.of(duplicate), List.of(duplicate), List.of(duplicate), List.of());
-
-        assertEquals(List.of("智能重叠"), titles(personalAi));
-    }
-
-    @Test
-    public void personalRows_removeDuplicatesInsideSameRowOnly() {
-        TmdbItem first = item(1, "同区重复");
-        TmdbItem duplicate = item(1, "同区重复");
-
-        List<TmdbItem> personalTmdb = TmdbRecommendationRows.personalTmdb(List.of(first, duplicate), new ArrayList<>());
-
-        assertEquals(List.of("同区重复"), titles(personalTmdb));
-    }
 
     @Test
     public void sameIdentity_distinguishesKnownMovieAndTvWhenTmdbIdMissing() {

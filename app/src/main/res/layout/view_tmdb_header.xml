@@ -328,23 +328,6 @@
                 app:strokeWidth="1dp" />
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/tmdbFollowing"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="40dp"
-                android:layout_marginStart="10dp"
-                android:minWidth="60dp"
-                android:visibility="gone"
-                android:text="@string/following_add"
-                android:textAllCaps="false"
-                android:textColor="@color/tmdb_action_button_text"
-                android:textSize="13sp"
-                app:backgroundTint="@color/tmdb_action_button_bg"
-                app:cornerRadius="20dp"
-                app:strokeColor="@color/tmdb_action_button_stroke"
-                app:strokeWidth="1dp" />
-
-            <com.google.android.material.button.MaterialButton
                 android:id="@+id/tmdbRematch"
                 style="?attr/materialButtonOutlinedStyle"
                 android:layout_width="wrap_content"
@@ -558,101 +541,14 @@
         app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
     <!-- 个性推荐 · TMDB -->
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/tmdbPersonalTmdbRecommendationsLabel"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="16dp"
-        android:text="@string/tmdb_personal_recommendations_tmdb_label"
-        android:textColor="@android:color/white"
-        android:textSize="15sp"
-        android:textStyle="bold"
-        android:visibility="gone"
-        tools:visibility="visible" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/tmdbPersonalTmdbRecommendations"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:clipChildren="false"
-        android:clipToPadding="false"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:visibility="gone"
-        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
     <!-- 个性推荐 · 豆瓣 -->
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/tmdbPersonalDoubanRecommendationsLabel"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="16dp"
-        android:text="@string/tmdb_personal_recommendations_douban_label"
-        android:textColor="@android:color/white"
-        android:textSize="15sp"
-        android:textStyle="bold"
-        android:visibility="gone"
-        tools:visibility="visible" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/tmdbPersonalDoubanRecommendations"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:clipChildren="false"
-        android:clipToPadding="false"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:visibility="gone"
-        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
     <!-- 个性推荐 · 智能 -->
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/tmdbPersonalAiRecommendationsLabel"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="16dp"
-        android:text="@string/tmdb_personal_recommendations_ai_label"
-        android:textColor="@android:color/white"
-        android:textSize="15sp"
-        android:textStyle="bold"
-        android:visibility="gone"
-        tools:visibility="visible" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/tmdbPersonalAiRecommendations"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:clipChildren="false"
-        android:clipToPadding="false"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:visibility="gone"
-        app:layoutManager="androidx.recyclerview.widget.LinearLayoutManager" />
 
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/tmdbPersonalAiReason"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginEnd="16dp"
-        android:ellipsize="end"
-        android:lineSpacingExtra="2dp"
-        android:maxLines="2"
-        android:textColor="?attr/colorOnSurfaceVariant"
-        android:textSize="13sp"
-        android:visibility="gone"
-        tools:text="推荐理由：同样兼具悬疑气质和强剧情推进，适合当前口味。"
-        tools:visibility="visible" />
 
     <!-- OMDB 多来源评分标题 -->
     <com.google.android.material.textview.MaterialTextView

@@ -102,7 +102,7 @@ public class ThemeBaseWiringTest {
 
     /** Pages whose rows sit directly on the (dark) app wallpaper. */
     private static final String[] WALLPAPER_PAGES = {
-            "fragment_setting.xml", "fragment_setting_ad.xml", "fragment_setting_ai.xml",
+            "fragment_setting.xml", "fragment_setting_ad.xml",
             "fragment_setting_danmaku.xml", "fragment_setting_enhance.xml",
             "fragment_setting_personal.xml", "fragment_setting_player.xml",
             "fragment_setting_subtitle.xml", "fragment_setting_tmdb.xml",

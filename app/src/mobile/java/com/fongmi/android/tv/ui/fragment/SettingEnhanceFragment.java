@@ -1,7 +1,6 @@
 package com.fongmi.android.tv.ui.fragment;
 
 import android.content.Intent;
-import android.net.Uri;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -39,6 +38,7 @@ import com.fongmi.android.tv.ui.dialog.CspWarmupDialog;
 import com.fongmi.android.tv.ui.dialog.CustomCspDialog;
 import com.fongmi.android.tv.ui.dialog.DebugLogDialog;
 import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
+import com.fongmi.android.tv.ui.dialog.GithubProxyDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
@@ -57,9 +57,6 @@ import com.fongmi.android.tv.web.ext.WebHomeExtensionRegistry;
 import com.google.gson.JsonObject;
 
 public class SettingEnhanceFragment extends BaseFragment {
-
-    private static final String URL_GITHUB = "https://github.com/hjcfty/tytv";
-    private static final String URL_CNB = "https://github.com/hjcfty/tytv/releases/tag/debug-latest";
 
     private FragmentSettingEnhanceBinding mBinding;
 
@@ -84,17 +81,7 @@ public class SettingEnhanceFragment extends BaseFragment {
 
     @Override
     protected void initEvent() {
-        mBinding.toolbar.setOnMenuItemClickListener(item -> {
-            if (item.getItemId() == R.id.githubRepo) {
-                openRepo(URL_GITHUB);
-                return true;
-            }
-            if (item.getItemId() == R.id.cnbRepo) {
-                openRepo(URL_CNB);
-                return true;
-            }
-            return false;
-        });
+        mBinding.githubProxy.setOnClickListener(view -> GithubProxyDialog.show(requireActivity()));
         mBinding.driveCheck.setOnClickListener(this::setDriveCheck);
         mBinding.siteName.setOnClickListener(this::setSiteName);
         mBinding.localReader.setOnClickListener(this::setLocalReader);
@@ -139,6 +126,7 @@ public class SettingEnhanceFragment extends BaseFragment {
                 mBinding.loginState,
                 mBinding.shellProxy,
                 mBinding.shellProxyConfig,
+                mBinding.githubProxy,
                 mBinding.managePage,
                 mBinding.webHomeTheme,
                 mBinding.webHomeFullscreen,
@@ -184,6 +172,7 @@ public class SettingEnhanceFragment extends BaseFragment {
         safeSet("gitCloud", mBinding.gitCloudText, () -> getString(R.string.git_cloud_account_count, GitCloudAccountStore.list().size()));
         safeSet("pluginManager", mBinding.pluginManagerText, () -> getString(R.string.plugin_manager_entry_count, PluginSourceConfig.get().entries().size()));
         setShellProxyText();
+        safeSet("githubProxy", mBinding.githubProxyText, () -> getSwitch(Setting.isGithubProxyEnabled()));
         setCustomCspText();
         safeSet("loginState", mBinding.loginStateText, () -> {
             int learned = LoginStateSync.learnedCount();
@@ -361,14 +350,6 @@ public class SettingEnhanceFragment extends BaseFragment {
         WebHomeExtensionRegistry.get().clear();
         Notify.show(R.string.web_home_extension_clear_done);
         return true;
-    }
-
-    private void openRepo(String url) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (Exception e) {
-            Notify.show(R.string.manage_page_no_browser);
-        }
     }
 
     @Override

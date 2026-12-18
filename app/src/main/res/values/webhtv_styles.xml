@@ -222,7 +222,7 @@
 
         Every caller applies this directly to a bare TextInputEditText - there is no
         TextInputLayout container anywhere in the tree (dialog_tmdb_source,
-        dialog_ai_config, dialog_ai_prompt_config, dialog_group_rule_edit). So this must
+        dialog_group_rule_edit). So this must
         be an edit-field style. Its former parent,
         Widget.Material3.TextInputLayout.OutlinedBox, is a *container* style: it draws the
         outline on the TextInputLayout, not on the field, and it sets up floating-label

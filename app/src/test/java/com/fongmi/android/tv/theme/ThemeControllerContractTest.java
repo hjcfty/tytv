@@ -14,7 +14,7 @@ import java.nio.file.Path;
 
 /**
  * The unified theme entry point must resolve the persisted WebHTV appearance
- * preference into the shared semantic tokens so every module (following, lab,
+ * preference into the shared semantic tokens so every module (lab,
  * dialogs, web pages) reads one source of truth.
  */
 public class ThemeControllerContractTest {
@@ -59,9 +59,6 @@ public class ThemeControllerContractTest {
     @Test
     public void legacyPalettesDelegateToSemanticTokens() throws Exception {
         String colors = read("src/main/res/values/colors.xml");
-        assertTrue(colors.contains("<color name=\"following_page_bg\">@color/webhtv_color_surface</color>"));
-        assertTrue(colors.contains("<color name=\"following_accent\">@color/webhtv_color_primary</color>"));
-        assertTrue(colors.contains("<color name=\"following_danger\">@color/webhtv_color_error</color>"));
         assertTrue(colors.contains("<color name=\"site_health_good\">@color/webhtv_color_health_good</color>"));
         assertTrue(colors.contains("<color name=\"site_health_bad\">@color/webhtv_color_health_bad</color>"));
         String lab = read("src/main/res/values/lab_colors.xml");
@@ -70,13 +67,7 @@ public class ThemeControllerContractTest {
     }
 
     @Test
-    public void followingAndDetailSurfacesUseSemanticAttributes() throws Exception {
-        String following = read("src/main/res/layout/activity_following.xml");
-        // 追更页改为壁纸背景：根布局必须透明，靠半透明面板承载文字。
-        assertFalse(following.contains("android:background=\"?attr/colorSurface\""));
-        assertTrue(following.contains("@drawable/shape_following_panel"));
-        assertTrue(following.contains("app:backgroundTint=\"?attr/colorPrimary\""));
-        assertTrue(following.contains("android:textColor=\"?attr/colorOnSurfaceVariant\""));
+    public void detailSurfacesUseSemanticAttributes() throws Exception {
         String card = read("src/leanback/java/com/fongmi/android/tv/ui/presenter/TmdbCastPresenter.java");
         assertTrue(card.contains("ThemeController.current()"));
         assertTrue(card.contains("tokens.colorSurfaceContainerHigh()"));
@@ -180,32 +171,6 @@ public class ThemeControllerContractTest {
         // 与 ThemeTokens.dark() 的字面量保持一致
         assertEquals("深色表资源必须与 ThemeTokens.dark().colorFocus() 同值",
                 0xFF000000 | focus, ThemeTokens.dark().colorFocus());
-    }
-
-    /**
-     * 追更页按钮的「填充 ↔ 文本」必须始终配对。
-     *
-     * <p>这两个按钮的 backgroundTint 在 focused/pressed 时会换成
-     * {@code following_button_focus}（= {@code webhtv_color_focus}）。此前文本写死
-     * {@code @android:color/white}，在浅色表下凑巧可读，但深色表下填充是浅色而文本仍为白
-     * （1.00:1，完全不可读）；TV 默认改深色后该缺陷会直接显形。
-     */
-    @Test
-    public void followingButtonTextPairsWithItsFocusFill() throws Exception {
-        for (String file : new String[]{"following_button_primary_text.xml", "following_button_secondary_text.xml"}) {
-            // 去注释后再断言：注释里会引用历史值作说明，不是实际取值。
-            String body = read("src/main/res/color/" + file).replaceAll("(?s)<!--.*?-->", "");
-            assertFalse(file + " 不得再用写死白色文本（深色表下与浅色填充 1.00:1 不可读）",
-                    body.contains("@android:color/white"));
-            assertTrue(file + " 的焦点/按下文本必须取与填充配对的 on-色",
-                    body.contains("@color/webhtv_color_on_primary"));
-        }
-        // 两张表的配对都必须过对比度门（文本 4.5:1）
-        for (ThemeTokens tokens : new ThemeTokens[]{ThemeTokens.light(), ThemeTokens.dark()}) {
-            double ratio = ThemeContrast.ratio(tokens.colorOnPrimary(), tokens.colorFocus());
-            assertTrue("焦点填充配 on-色文本必须 ≥4.5:1（实测 " + String.format("%.2f", ratio) + ":1）",
-                    ratio >= 4.5);
-        }
     }
 
     private static String read(String path) throws Exception {

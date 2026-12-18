@@ -8,7 +8,7 @@ import org.junit.Test;
 import java.lang.reflect.Method;
 import java.util.List;
 
-/** Keeps saved following/history source routes compatible with configuration key-case changes. */
+/** Keeps saved history source routes compatible with configuration key-case changes. */
 public class VodConfigSiteKeyTest {
 
     @Test

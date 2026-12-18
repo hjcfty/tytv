@@ -11,7 +11,6 @@ import androidx.fragment.app.FragmentActivity;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.theme.WebHtvAlertDialogBuilder;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 import com.google.gson.JsonElement;
@@ -22,10 +21,6 @@ public final class SubtitleSettingsDialog {
 
     public interface ValueCallback {
         void onValue(String value);
-    }
-
-    public interface IntCallback {
-        void onValue(int value);
     }
 
     private SubtitleSettingsDialog() {
@@ -137,88 +132,10 @@ public final class SubtitleSettingsDialog {
         }
     }
 
-    public static void showRealtimeModel(FragmentActivity activity, String[] labels, int checked, boolean canDelete, IntCallback selection, Runnable deleteAction) {
-        if (activity == null || labels == null || labels.length == 0) return;
-        MaterialAlertDialogBuilder builder = new WebHtvAlertDialogBuilder(activity, R.style.Theme_WebHTV_Dialog)
-                .setTitle(R.string.subtitle_realtime_model_select_title)
-                .setNegativeButton(R.string.dialog_negative, null)
-                .setSingleChoiceItems(labels, checked, (d, which) -> {
-                    if (selection != null) selection.onValue(which);
-                    d.dismiss();
-                });
-        if (canDelete) builder.setNeutralButton(R.string.subtitle_realtime_model_delete_action, (d, which) -> showDeleteRealtimeModel(activity, deleteAction));
-        AlertDialog dialog = builder.show();
-        LightDialog.apply(dialog);
-    }
 
-    public static void showDeleteRealtimeModel(FragmentActivity activity, Runnable action) {
-        if (activity == null) return;
-        AlertDialog dialog = new WebHtvAlertDialogBuilder(activity, R.style.Theme_WebHTV_Dialog)
-                .setTitle(R.string.subtitle_realtime_model_delete_title)
-                .setMessage(R.string.subtitle_realtime_model_delete_message)
-                .setNegativeButton(R.string.dialog_negative, null)
-                .setPositiveButton(R.string.dialog_positive, (d, which) -> {
-                    if (action != null) action.run();
-                })
-                .show();
-        LightDialog.apply(dialog);
-    }
 
-    public static void showRealtimeCompatibility(FragmentActivity activity, Runnable action) {
-        if (activity == null) return;
-        AlertDialog dialog = new WebHtvAlertDialogBuilder(activity, R.style.Theme_WebHTV_Dialog)
-                .setTitle(R.string.subtitle_realtime_pcm_title)
-                .setMessage(R.string.subtitle_realtime_pcm_required)
-                .setNegativeButton(R.string.dialog_negative, null)
-                .setPositiveButton(R.string.dialog_positive, (d, which) -> {
-                    if (action != null) action.run();
-                })
-                .show();
-        LightDialog.apply(dialog);
-    }
 
-    public static void showRealtimeSpeedCompatibility(FragmentActivity activity, Runnable action) {
-        if (activity == null) return;
-        AlertDialog dialog = new WebHtvAlertDialogBuilder(activity, R.style.Theme_WebHTV_Dialog)
-                .setTitle(R.string.subtitle_realtime_speed_title)
-                .setMessage(R.string.subtitle_realtime_speed_required)
-                .setNegativeButton(R.string.dialog_negative, null)
-                .setPositiveButton(R.string.dialog_positive, (d, which) -> {
-                    if (action != null) action.run();
-                })
-                .show();
-        LightDialog.apply(dialog);
-    }
 
-    public static void showNumber(FragmentActivity activity, int titleRes, int currentValue, int minValue, int maxValue, IntCallback callback) {
-        if (activity == null) return;
-        TextInputEditText input = new TextInputEditText(activity);
-        input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf(clamp(currentValue, minValue, maxValue)));
-        if (input.getText() != null) input.setSelection(input.length());
-
-        TextInputLayout layout = new TextInputLayout(activity);
-        layout.setHint(activity.getString(titleRes));
-        layout.setBoxBackgroundMode(TextInputLayout.BOX_BACKGROUND_OUTLINE);
-        layout.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout container = new LinearLayout(activity);
-        container.setOrientation(LinearLayout.VERTICAL);
-        int horizontal = dp(activity, 20);
-        container.setPadding(horizontal, dp(activity, 8), horizontal, 0);
-        container.addView(layout, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        AlertDialog dialog = new WebHtvAlertDialogBuilder(activity, R.style.Theme_WebHTV_Dialog)
-                .setTitle(titleRes)
-                .setView(container)
-                .setNegativeButton(R.string.dialog_negative, null)
-                .setPositiveButton(R.string.dialog_positive, (d, which) -> {
-                    if (callback != null) callback.onValue(clamp(parseInt(input.getText() == null ? "" : input.getText().toString(), currentValue), minValue, maxValue));
-                })
-                .show();
-        LightDialog.apply(dialog);
-    }
 
     private static int indexOf(String[] values, String currentValue) {
         for (int i = 0; i < values.length; i++) if (TextUtils.equals(values[i], currentValue)) return i;
@@ -229,15 +146,5 @@ public final class SubtitleSettingsDialog {
         return Math.round(activity.getResources().getDisplayMetrics().density * value);
     }
 
-    private static int parseInt(String text, int fallback) {
-        try {
-            return Integer.parseInt(text == null ? "" : text.trim());
-        } catch (Throwable e) {
-            return fallback;
-        }
-    }
 
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(value, max));
-    }
 }

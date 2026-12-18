@@ -18,14 +18,12 @@ import androidx.core.content.ContextCompat;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.bean.AiConfig;
 import com.fongmi.android.tv.bean.AudioConfig;
 import com.fongmi.android.tv.bean.DanmakuMatchCache;
 import com.fongmi.android.tv.bean.ShortDramaConfig;
 import com.fongmi.android.tv.bean.TmdbConfig;
 import com.fongmi.android.tv.bean.TmdbMatchCache;
 import com.fongmi.android.tv.bean.TmdbSeasonMatchCache;
-import com.fongmi.android.tv.bean.Update;
 import com.fongmi.android.tv.utils.AppCache;
 import com.fongmi.android.tv.update.OciMirror;
 import com.fongmi.android.tv.update.UpdateSource;
@@ -48,14 +46,6 @@ import java.util.Locale;
 
 public class Setting {
 
-    public static final String REALTIME_SUBTITLE_MODEL_ZH = "zh";
-    public static final String REALTIME_SUBTITLE_MODEL_YUE = "yue";
-    public static final String REALTIME_SUBTITLE_MODEL_EN = "en";
-    public static final String REALTIME_SUBTITLE_MODEL_DE = "de";
-    public static final String REALTIME_SUBTITLE_MODEL_FR = "fr";
-    public static final String REALTIME_SUBTITLE_MODEL_ES = "es";
-    public static final String REALTIME_SUBTITLE_MODEL_JA = "ja";
-    public static final String REALTIME_SUBTITLE_MODEL_ZH_EN = "zh-en";
 
     public static final int TMDB_MODEL_NATIVE = 0;
     public static final int DETAIL_OPEN_FUSION = 0;
@@ -628,7 +618,12 @@ public class Setting {
     }
 
     public static boolean isPlaybackArtworkWall() {
-        return Prefers.getBoolean("playback_artwork_wall", true);
+        // 播放界面剧照默认关：老用户存量值一次性拨关（标记防重复拨），之后手动再开不再被拨回。
+        if (!Prefers.getPrefers().contains("playback_artwork_wall_default_off_v1")) {
+            Prefers.put("playback_artwork_wall_default_off_v1", true);
+            Prefers.put("playback_artwork_wall", false);
+        }
+        return Prefers.getBoolean("playback_artwork_wall", false);
     }
 
     public static void putPlaybackArtworkWall(boolean artworkWall) {
@@ -1009,33 +1004,12 @@ public class Setting {
         return com.fongmi.android.tv.bean.TmdbConfig.objectFrom(getTmdbConfig()).isSiteEnabled(key, name);
     }
 
-    public static String getAiConfig() {
-        return Prefers.getString("ai_config");
-    }
 
-    public static void putAiConfig(String value) {
-        Prefers.put("ai_config", value);
-    }
 
-    public static boolean isAiConfigReady() {
-        return AiConfig.objectFrom(getAiConfig()).isReady();
-    }
 
-    public static boolean isAiTitleExtraction() {
-        return Prefers.getBoolean("ai_title_extraction", false);
-    }
 
-    public static void putAiTitleExtraction(boolean enabled) {
-        Prefers.put("ai_title_extraction", enabled);
-    }
 
-    public static boolean isAiAdDetection() {
-        return Prefers.getBoolean("ai_ad_detection", false);
-    }
 
-    public static void putAiAdDetection(boolean enabled) {
-        Prefers.put("ai_ad_detection", enabled);
-    }
 
     public static synchronized TmdbMatchCache getTmdbMatchCache() {
         return TmdbMatchCache.objectFrom(AppCache.get(AppCache.KEY_TMDB_MATCH));
@@ -1089,7 +1063,8 @@ public class Setting {
             return isTmdbMode(getDetailOpenMode()) ? DETAIL_INTERACTION_SYSTEM : DETAIL_INTERACTION_ORIGINAL;
         }
         if (!Prefers.getPrefers().contains("detail_interaction_mode")) {
-            return isTmdbEnabled() ? DETAIL_INTERACTION_SYSTEM : DETAIL_INTERACTION_ORIGINAL;
+            // 无存档默认影视原生交互，即使 TMDB 已开也不默认走 TMDB 系统交互。
+            return DETAIL_INTERACTION_ORIGINAL;
         }
         int mode = clampDetailInteractionMode(Prefers.getInt("detail_interaction_mode", DETAIL_INTERACTION_ORIGINAL));
         return mode == DETAIL_INTERACTION_SYSTEM && !isTmdbEnabled() ? DETAIL_INTERACTION_ORIGINAL : mode;
@@ -1151,25 +1126,9 @@ public class Setting {
         return mode == TMDB_MATCH_STRICT_DIALOG || mode == TMDB_MATCH_SMART_DIALOG;
     }
 
-    public static boolean isPersonalRecommendation() {
-        if (Prefers.getPrefers().contains("personal_recommendation")) return Prefers.getBoolean("personal_recommendation", false);
-        return Prefers.getBoolean("ai_recommendation", false);
-    }
 
-    public static void putPersonalRecommendation(boolean enabled) {
-        Prefers.put("personal_recommendation", enabled);
-        Prefers.put("ai_recommendation", enabled);
-    }
 
-    @Deprecated
-    public static boolean isAiRecommendation() {
-        return isPersonalRecommendation();
-    }
 
-    @Deprecated
-    public static void putAiRecommendation(boolean enabled) {
-        putPersonalRecommendation(enabled);
-    }
 
     private static int clampTmdbMatchMode(int mode) {
         if (mode == TMDB_MATCH_STRICT || mode == TMDB_MATCH_SMART || mode == TMDB_MATCH_STRICT_DIALOG || mode == TMDB_MATCH_SMART_DIALOG) return mode;
@@ -1210,8 +1169,9 @@ public class Setting {
         } else if (Prefers.getPrefers().contains("search_detail_page")) {
             mode = Prefers.getBoolean("search_detail_page") ? DETAIL_OPEN_ENHANCED : DETAIL_OPEN_DIRECT;
         } else {
-            mode = isTmdbEnabled() ? DETAIL_OPEN_ORIGINAL_ENHANCED : DETAIL_OPEN_DIRECT;
-            migrateCurrentDetailTheme(mode);
+            // 无任何存档（detail_open_mode / detail_interaction_mode / search_detail_page 均未存）
+            // 默认影视原生，即使 TMDB 已开也不默认原生增强；手动选过的存档走上面分支，不受影响。
+            mode = DETAIL_OPEN_DIRECT;
         }
         return mode;
     }
@@ -1277,7 +1237,7 @@ public class Setting {
     private static int clampDetailOpenMode(int mode) {
         if (mode == DETAIL_OPEN_CINEMA) return DETAIL_OPEN_ENHANCED;
         if (mode == DETAIL_OPEN_FUSION || mode == DETAIL_OPEN_ENHANCED || mode == DETAIL_OPEN_DIRECT || mode == DETAIL_OPEN_PLAYER || mode == DETAIL_OPEN_ORIGINAL_ENHANCED) return mode;
-        return DETAIL_OPEN_ORIGINAL_ENHANCED;
+        return DETAIL_OPEN_DIRECT;
     }
 
     private static void migrateCurrentDetailTheme(int mode) {
@@ -1451,7 +1411,8 @@ public class Setting {
 
     public static int getHomeMenuKey() {
         int menuKey = Prefers.getInt("home_menu_key", 0);
-        return menuKey < 0 || menuKey > 11 ? 0 : menuKey;
+        // 追更项（旧下标 10）已删、站点注入由 11 前移到 10；旧值迁移在 App 清理里做，这里只防越界。
+        return menuKey < 0 || menuKey > 10 ? 0 : menuKey;
     }
 
     public static void putHomeMenuKey(int menuKey) {
@@ -1489,28 +1450,8 @@ public class Setting {
         Prefers.put("subtitle_preferred_language", language == null || language.isEmpty() ? "zh" : language);
     }
 
-    public static String getRealtimeSubtitleModel() {
-        String model = Prefers.getString("subtitle_realtime_model", REALTIME_SUBTITLE_MODEL_ZH);
-        return isRealtimeSubtitleModel(model) ? model : REALTIME_SUBTITLE_MODEL_ZH;
-    }
 
-    public static void putRealtimeSubtitleModel(String model) {
-        Prefers.put("subtitle_realtime_model", isRealtimeSubtitleModel(model) ? model : REALTIME_SUBTITLE_MODEL_ZH);
-    }
 
-    private static boolean isRealtimeSubtitleModel(String model) {
-        return switch (model) {
-            case REALTIME_SUBTITLE_MODEL_ZH,
-                 REALTIME_SUBTITLE_MODEL_YUE,
-                 REALTIME_SUBTITLE_MODEL_EN,
-                 REALTIME_SUBTITLE_MODEL_DE,
-                 REALTIME_SUBTITLE_MODEL_FR,
-                 REALTIME_SUBTITLE_MODEL_ES,
-                 REALTIME_SUBTITLE_MODEL_JA,
-                 REALTIME_SUBTITLE_MODEL_ZH_EN -> true;
-            case null, default -> false;
-        };
-    }
     public static String getSubtitleSourceEnvironment() {
         String environment = Prefers.getString("subtitle_source_environment");
         if (!environment.isEmpty()) return environment;
@@ -1558,29 +1499,11 @@ public class Setting {
         putSubtitleSourceEnvironment(root.size() == 0 ? "" : root.toString());
     }
 
-    public static int getSubtitleAiMaxConcurrency() {
-        return clampSubtitleAiMaxConcurrency(Prefers.getInt("subtitle_ai_max_concurrency", 2));
-    }
 
-    public static void putSubtitleAiMaxConcurrency(int value) {
-        Prefers.put("subtitle_ai_max_concurrency", clampSubtitleAiMaxConcurrency(value));
-    }
 
-    public static int getSubtitleAiChunkCount() {
-        return clampSubtitleAiChunkCount(Prefers.getInt("subtitle_ai_chunk_count", 2));
-    }
 
-    public static void putSubtitleAiChunkCount(int value) {
-        Prefers.put("subtitle_ai_chunk_count", clampSubtitleAiChunkCount(value));
-    }
 
-    private static int clampSubtitleAiMaxConcurrency(int value) {
-        return Math.max(1, Math.min(value, 8));
-    }
 
-    private static int clampSubtitleAiChunkCount(int value) {
-        return Math.max(1, Math.min(value, 32));
-    }
 
     public static int getIntroSkipMode() {
         return Prefers.getInt("intro_skip_mode", INTRO_SKIP_OFF);

@@ -201,10 +201,6 @@
     <string name="setting_subtitle">Subtitle setting</string>
     <string name="setting_enhance">Enhancements</string>
     <string name="setting_tmdb">TMDB</string>
-    <string name="setting_ai">AI services</string>
-    <string name="setting_ai_group_recommendation">Recommendations</string>
-    <string name="setting_ai_group_detection">Content detection</string>
-    <string name="setting_ai_group_subtitle">Subtitles</string>
     <string name="setting_personal">Personal</string>
     <string name="setting_group_rule">Group rules</string>
     <string name="setting_group_rule_summary">Enabled %1$d / %2$d</string>
@@ -220,39 +216,6 @@
     <string name="group_rule_empty_custom">No custom or interface rules</string>
     <string name="group_rule_edit_item">Edit · %1$s\n%2$s</string>
     <string name="group_rule_interface_item">Interface · %1$s\n%2$s</string>
-    <string name="group_rule_ai_identify">AI identify</string>
-    <string name="group_rule_ai_reidentify">AI re-identify</string>
-    <string name="group_rule_ai_privacy_title">Use AI group identification</string>
-    <string name="group_rule_ai_privacy_message">Visible source names from the current VOD configuration will be sent to your configured AI service. Large lists may be split into multiple requests (up to 8). Source APIs, interface URLs, extension settings, playback history, and AI credentials are not included in the analysis content.</string>
-    <string name="group_rule_ai_start">Start</string>
-    <string name="group_rule_ai_config_incomplete">AI service configuration is incomplete. Complete endpoint, API key, and model in Enhance → AI configuration.</string>
-    <string name="group_rule_ai_no_sources">The current VOD configuration has no visible source names to analyze.</string>
-    <string name="group_rule_ai_analyzing_title">AI is identifying groups</string>
-    <string name="group_rule_ai_analyzing_message">Analyzing %1$d source names… Candidate rules will be validated locally before preview.</string>
-    <string name="group_rule_ai_preview_title">AI group preview</string>
-    <string name="group_rule_ai_preview_summary">%1$d sources · %2$d candidate rules · final coverage %3$d/%4$d (%5$d%%)</string>
-    <string name="group_rule_ai_groups_title">Extracted groups</string>
-    <string name="group_rule_ai_rules_title">Generated rules</string>
-    <string name="group_rule_ai_rule_summary">%1$s\n%2$s\nMatched %3$d sources · %4$d groups · %5$d newly covered · %6$d in repeated groups</string>
-    <string name="group_rule_ai_unmatched">Ungrouped · %1$d sources</string>
-    <string name="group_rule_ai_more_groups">…and %1$d more groups</string>
-    <string name="group_rule_ai_preview_note">Applying replaces only AI rules for the current VOD configuration. Built-in, interface, and manual rules are unchanged.</string>
-    <string name="group_rule_ai_retry">Retry</string>
-    <string name="group_rule_ai_apply">Apply rules</string>
-    <string name="group_rule_ai_select_required">Keep at least one candidate rule before applying.</string>
-    <string name="group_rule_ai_saved">Saved %1$d AI group rules for “%2$s”</string>
-    <string name="group_rule_ai_failed_title">AI identification failed</string>
-    <string name="group_rule_ai_error_http">AI service returned HTTP %1$s.</string>
-    <string name="group_rule_ai_error_invalid_response">AI returned an invalid rule response. Try again.</string>
-    <string name="group_rule_ai_error_no_valid_rules">AI did not produce any safe and useful group rules.</string>
-    <string name="group_rule_ai_error_timeout">AI identification timed out.</string>
-    <string name="group_rule_ai_error_network">Unable to connect to the AI service.</string>
-    <string name="group_rule_ai_error_too_many_sources">There are too many source names to analyze safely. Reduce the current VOD source list and try again.</string>
-    <string name="group_rule_ai_error_prompt_too_large">The custom group-rule prompt is too long. Shorten it in AI prompt configuration.</string>
-    <string name="group_rule_ai_error_generic">AI identification failed.</string>
-    <string name="group_rule_ai_config_changed">The VOD configuration changed during analysis. Run identification again.</string>
-    <string name="group_rule_ai_label">AI · %1$s\n%2$s</string>
-    <string name="group_rule_ai_current_interface">Current VOD configuration</string>
 
     <string name="setting_home_vod_auto_load">Auto-load VOD</string>
     <string name="setting_home_site_lock">Home source lock</string>
@@ -280,10 +243,6 @@
     <string name="config_delete_message">Delete “%1$s”? Related playback history may also be lost. This cannot be undone.</string>
     <string name="config_current_delete_message">This interface is currently in use. Switch to another interface before deleting it.</string>
     <string name="setting_home_history">Home recent history</string>
-    <string name="setting_personal_recommendation">Personal recommendations</string>
-    <string name="setting_recommendation_feedback">Not interested management</string>
-    <string name="setting_recommendation_feedback_count">%1$d items · auto-restore after 90 days</string>
-    <string name="setting_recommendation_feedback_empty">None · auto-restore after 90 days</string>
     <string name="setting_tmdb_episode_file_size">Keep file size in TMDB episodes</string>
     <string name="setting_auto_skip_intro_outro">Auto skip intro/outro</string>
     <string name="intro_skip_confirm_title">Skip intro/outro?</string>
@@ -303,15 +262,11 @@
     <!-- Shown after an automatic skip; %1$s is the segment type -->
     <string name="intro_skip_notice_seeked">Skipped %1$s</string>
     <string name="intro_skip_notice_ended">Skipped %1$s, going to the next episode</string>
-    <string name="personal_recommendation_confirm_title">Enable personal recommendations</string>
-    <string name="personal_recommendation_confirm_message">Personal recommendations read movie and show titles from local viewing history, and may send the current title and history titles to TMDB or Douban as search keywords to build related lists.\n\nPlayback URLs, account information, source configuration, and playback progress are not sent. You can turn this off at any time.</string>
     <string name="setting_search_thread">Search threads</string>
     <string name="setting_search_ui">Search layout</string>
     <string name="setting_search_column">Search results per row</string>
     <string name="setting_site_column">Site display mode</string>
     <string name="setting_search_result_sort">Search result mode</string>
-    <string name="repo_github">GitHub repository</string>
-    <string name="repo_cnb">CNB repository</string>
     <string name="setting_debug_log">Debug log</string>
     <string name="setting_manage_page">Management page</string>
     <string name="setting_remote_trust">Remote trust</string>
@@ -1114,10 +1069,8 @@
     <string name="about_free_badge">Free</string>
     <string name="about_version">Version %1$s · %2$s/%3$s</string>
     <string name="about_disclaimer">TianYang TV is a technical learning and research project based on open source ecosystems. The software itself is completely free and does not provide paid services, video content, live sources, API sources, resource storage, or content distribution.\n\nThis software is only for technical learning, research, and personal testing. Please uninstall it within 24 hours after downloading, installing, or trying it. All behavior and consequences arising from continued use are borne by the user.\n\nThis software does not embed, sell, or distribute any video resources, and is not responsible for interfaces, sources, plugins, scripts, links, cloud-drive resources, or third-party service content added by users. Users must comply with local laws and regulations, respect the rights of copyright owners and content providers, and must not use this software for infringement, piracy, illegal content distribution, or other illegal purposes.\n\nAny individual or organization is strictly prohibited from selling, traffic diversion, paid maintenance, membership services, advertising monetization, box preinstallation, TV box bundle sales, or any other form of profit-making in the name of this software. The project clearly opposes and condemns selling or promoting this software as part of TV boxes, set-top boxes, paid packages, or commercial services.\n\nIf you do not agree with this statement, please stop using and uninstall this software immediately.</string>
-    <string name="about_check_update">Check updates</string>
     <string name="about_acknowledge">I understand</string>
     <string name="setting_github_proxy">GitHub acceleration sources</string>
-    <string name="setting_github_proxy_short">Accelerate</string>
     <string name="setting_github_proxy_hint">Enter a source URL</string>
     <string name="setting_github_proxy_message">Tap a source to make it active. Turn acceleration off to use direct GitHub Raw/Release connections.</string>
     <string name="setting_github_proxy_enabled">Use GitHub acceleration</string>
@@ -1533,8 +1486,6 @@
     <string name="player_subtitle_source">Subtitle sources</string>
     <string name="player_subtitle_source_count">%1$d loaded</string>
     <string name="player_subtitle_source_empty">No subtitle sources available</string>
-    <string name="player_subtitle_ai_max_concurrency">AI subtitle max concurrency</string>
-    <string name="player_subtitle_ai_chunk_count">AI subtitle chunks</string>
     <string name="subtitle_auto_match_hit">Subtitle matched: %1$s</string>
     <string name="subtitle_auto_match_hit_not_applied">Subtitle found but not applied: %1$s</string>
     <string name="subtitle_auto_match_empty">No matching subtitle found</string>
@@ -1550,61 +1501,6 @@
     <string name="subtitle_manual_applied">Subtitle applied: %1$s</string>
     <string name="subtitle_manual_apply_failed">Subtitle found but could not be applied</string>
     <string name="subtitle_manual_inactive">Start playback before searching subtitles</string>
-    <string name="player_subtitle_realtime_model">Real-time recognition language</string>
-    <string name="subtitle_realtime_source_language">Original audio language</string>
-    <string name="subtitle_realtime_model_status">%1$s · %2$s</string>
-    <string name="subtitle_realtime_model_select_title">Select audio source language</string>
-    <string name="subtitle_realtime_model_delete_action">Delete model</string>
-    <string name="subtitle_realtime_model_missing">Not downloaded (tap to download)</string>
-    <string name="subtitle_realtime_model_ready">Downloaded (tap to delete)</string>
-    <string name="subtitle_realtime_model_downloading">Downloading...</string>
-    <string name="subtitle_realtime_model_downloading_progress">Downloading %1$d%%</string>
-    <string name="subtitle_realtime_model_deleting">Deleting...</string>
-    <string name="subtitle_realtime_model_download_success">Real-time subtitle model downloaded</string>
-    <string name="subtitle_realtime_model_download_failed">Model download failed: %1$s</string>
-    <string name="subtitle_realtime_model_delete_title">Delete real-time subtitle model</string>
-    <string name="subtitle_realtime_model_delete_message">Delete the downloaded model and disable real-time AI subtitles?</string>
-    <string name="subtitle_realtime_model_delete_success">Real-time subtitle model deleted</string>
-    <string name="subtitle_realtime_model_delete_failed">Model deletion failed: %1$s</string>
-    <string name="subtitle_realtime_action">Real-time AI subtitles</string>
-    <string name="subtitle_realtime_preparing">Preparing the selected real-time subtitle model...</string>
-    <string name="subtitle_realtime_preparing_progress">Preparing subtitle model %1$d%%</string>
-    <string name="subtitle_realtime_on">Real-time AI subtitles enabled</string>
-    <string name="subtitle_realtime_off">Real-time AI subtitles disabled</string>
-    <string name="subtitle_realtime_failed">Real-time subtitle failed: %1$s</string>
-    <string name="subtitle_realtime_pcm_title">Disable incompatible audio modes</string>
-    <string name="subtitle_realtime_pcm_required">Real-time AI subtitles require PCM audio. Disable audio passthrough and tunnel mode now, then continue?</string>
-    <string name="subtitle_realtime_speed_title">Reset playback speed</string>
-    <string name="subtitle_realtime_speed_required">Synchronized real-time subtitles currently require 1x playback. Reset the speed and continue?</string>
-    <string name="subtitle_realtime_speed_disabled">Real-time subtitles were disabled because playback speed changed</string>
-    <string name="subtitle_realtime_model_delete_error">Cannot delete the subtitle model</string>
-    <string name="subtitle_realtime_model_directory_error">Cannot create the subtitle model directory</string>
-    <string name="subtitle_realtime_model_partial_error">Cannot replace the partial model download</string>
-    <string name="subtitle_realtime_model_incomplete">Incomplete model file: %1$s</string>
-    <string name="subtitle_realtime_model_checksum_error">Model file checksum failed: %1$s</string>
-    <string name="subtitle_realtime_model_install_error">Cannot install model file: %1$s</string>
-    <string name="subtitle_realtime_model_memory_low">This model requires at least %1$d MB of device memory</string>
-    <string name="subtitle_realtime_model_memory_available_low">Available memory is low. Close background apps and try again</string>
-    <string name="subtitle_realtime_model_storage_low">At least %1$d MB of free storage is required</string>
-    <string name="subtitle_ai_translate_title">AI subtitle translation</string>
-    <string name="subtitle_ai_translate_message">Translate this subtitle to Chinese with the current AI configuration?</string>
-    <string name="subtitle_ai_translate_action">AI translate to Chinese</string>
-    <string name="subtitle_ai_regenerate_action">Regenerate AI subtitle</string>
-    <string name="subtitle_ai_translating">Translating subtitle...</string>
-    <string name="subtitle_ai_preparing">Preparing AI subtitle translation...</string>
-    <string name="subtitle_ai_regenerating">Regenerating AI subtitle...</string>
-    <string name="subtitle_ai_progress">AI translating: %1$d/%2$d chunks</string>
-    <string name="subtitle_ai_progress_eta">AI translating: %1$d/%2$d chunks, about %3$s left</string>
-    <string name="subtitle_ai_cache_hit">Using cached AI subtitle...</string>
-    <string name="subtitle_ai_applied">AI subtitle applied: %1$s</string>
-    <string name="subtitle_ai_apply_failed">AI subtitle generated but could not be applied</string>
-    <string name="subtitle_ai_failed">AI subtitle translation failed: %1$s</string>
-    <string name="subtitle_ai_config_required">Configure and enable AI first</string>
-    <string name="subtitle_ai_no_selected_subtitle">Select a subtitle first</string>
-    <string name="subtitle_ai_local_srt_required">Select a local SRT subtitle first</string>
-    <string name="subtitle_ai_unsupported_format">AI subtitle translation currently supports SRT only</string>
-    <string name="subtitle_ai_stale_result">Playback changed, AI subtitle result was ignored</string>
-    <string name="subtitle_ai_unknown_reason">unknown error</string>
     <string name="lut_original">Original</string>
     <string name="lut_missing">Preset missing</string>
     <string name="lut_summary">%1$s · %2$d%%</string>
@@ -1839,9 +1735,6 @@
     <string name="update_backup_done">Backup completed, starting update</string>
     <string name="update_backup_failed">Backup failed, will continue update anyway</string>
     <string name="update_backup_permission_denied">Storage permission denied, cannot backup, will continue update anyway</string>
-    <string name="update_settings">Update settings</string>
-    <string name="update_settings_title">Update settings</string>
-    <string name="update_settings_source">Download method</string>
     <string name="update_source_github">GitHub</string>
     <string name="update_source_oci">OCI</string>
     <string name="update_github_proxy">GitHub proxy</string>
@@ -1854,8 +1747,6 @@
     <string name="update_proxy_direct">Direct</string>
     <string name="update_proxy_custom">Custom</string>
     <string name="update_proxy_invalid">Enter a valid HTTPS origin without credentials or a path.</string>
-    <string name="update_settings_save">Save</string>
-    <string name="update_settings_saved">Update settings saved</string>
     <string name="apk_push_url_busy">Another APK link download is already active</string>
     <string name="apk_push_url_schedule_failed">Unable to start the APK link download</string>
     <string name="apk_push_url_downloading">APK link received. Downloading on this device...</string>
@@ -2021,7 +1912,6 @@
         <item>Cast page</item>
         <item>Keep page</item>
         <item>Setting page</item>
-        <item>Following page</item>
         <item>Site injection</item>
     </string-array>
 
@@ -2122,36 +2012,6 @@
         <item>System</item>
     </string-array>
 
-    <string-array name="select_realtime_subtitle_model">
-        <item>Mandarin (about 31 MB)</item>
-        <item>Cantonese (about 135 MB)</item>
-        <item>English (about 45 MB)</item>
-        <item>German (about 71 MB)</item>
-        <item>French (about 71 MB)</item>
-        <item>Spanish (about 156 MB)</item>
-        <item>Japanese (about 73 MB)</item>
-        <item>Chinese + English (about 199 MB)</item>
-    </string-array>
-    <string-array name="select_realtime_subtitle_model_value">
-        <item>zh</item>
-        <item>yue</item>
-        <item>en</item>
-        <item>de</item>
-        <item>fr</item>
-        <item>es</item>
-        <item>ja</item>
-        <item>zh-en</item>
-    </string-array>
-    <string-array name="select_realtime_subtitle_language">
-        <item>Mandarin</item>
-        <item>Cantonese</item>
-        <item>English</item>
-        <item>German</item>
-        <item>French</item>
-        <item>Spanish</item>
-        <item>Japanese</item>
-        <item>Chinese + English</item>
-    </string-array>
     <string-array name="select_subtitle_language">
         <item>Chinese first</item>
         <item>Simplified Chinese</item>
@@ -2199,7 +2059,6 @@
     <string name="select_secondary_subtitle_track">Select secondary subtitle</string>
 
     <string name="setting_tmdb_source">TMDB data config</string>
-    <string name="setting_ai_recommendation">AI configuration</string>
     <string name="setting_tmdb_match_mode">TMDB match mode</string>
     <string name="setting_detail_open_mode">Detail page mode</string>
     <string name="setting_detail_open_original">Original detail</string>
@@ -2228,15 +2087,6 @@
     <string name="tmdb_season_auto_by_counts">Split by episode number keys</string>
     <string name="tmdb_season_auto_by_counts_failed">Cannot safely auto-split this source with the current TMDB season counts</string>
     <string name="tmdb_season_keep_original">Keep original episode list</string>
-    <string name="tmdb_season_ai_analyze">AI identify episodes / seasons</string>
-    <string name="tmdb_season_ai_analyzing">AI is analyzing episode structure...</string>
-    <string name="tmdb_season_ai_loading_title">AI episode / season analysis</string>
-    <string name="tmdb_season_ai_cancelled">AI analysis canceled</string>
-    <string name="tmdb_season_ai_config_required">Configure and enable AI first</string>
-    <string name="tmdb_season_ai_failed">AI analysis failed; the original episode list is unchanged</string>
-    <string name="tmdb_season_ai_preview_title">AI episode / season suggestion</string>
-    <string name="tmdb_season_ai_apply">Apply suggestion</string>
-    <string name="tmdb_season_ai_explicit_preview_only">Explicit per-episode mapping passed validation but is preview-only in this version.</string>
     <string name="tmdb_season_special">Specials · %1$d episodes</string>
     <string name="tmdb_season_option">Season %1$d · %2$d episodes</string>
     <string name="tmdb_season_match_saved">TMDB season match saved</string>
@@ -2293,60 +2143,11 @@
     <string name="tmdb_crew_label">Crew</string>
     <string name="tmdb_recommendations_label">You May Like</string>
     <string name="tmdb_related_videos_label">Related Videos</string>
-    <string name="tmdb_personal_recommendations_tmdb_label">Personal Picks - TMDB</string>
-    <string name="tmdb_personal_recommendations_douban_label">Personal Picks - Douban</string>
-    <string name="tmdb_personal_recommendations_ai_label">Personal Picks - Smart</string>
-    <string name="dialog_ai_enable">Enable AI service</string>
-    <string name="dialog_ai_title_extraction">AI real title recognition</string>
-    <string name="dialog_ai_section_service">Service</string>
-    <string name="dialog_ai_section_connection">Connection</string>
-    <string name="dialog_ai_section_model">Model settings</string>
-    <string name="dialog_ai_protocol_label">Protocol type</string>
-    <string-array name="dialog_ai_protocol_labels">
-        <item>OpenAI Responses API</item>
-        <item>OpenAI Chat Completions</item>
-        <item>Anthropic Messages</item>
-        <item>Gemini Native generateContent</item>
-    </string-array>
-    <string name="dialog_ai_endpoint_label">API endpoint / base URL</string>
-    <string name="dialog_ai_endpoint_hint">https://api.openai.com/v1/responses</string>
-    <string name="dialog_ai_api_key_label">API key</string>
-    <string name="dialog_ai_api_key_hint">sk-...</string>
-    <string name="dialog_ai_model_label">Model</string>
-    <string name="dialog_ai_model_hint">gpt-4.1-mini</string>
-    <string name="dialog_ai_fetch_models">Fetch</string>
-    <string name="dialog_ai_fetch_models_running">Fetching model list...</string>
-    <string name="dialog_ai_fetch_models_success">Fetched %1$d model(s)</string>
-    <string name="dialog_ai_fetch_models_empty">No available models found</string>
-    <string name="dialog_ai_fetch_models_failed">Failed to fetch models: %1$s</string>
-    <string name="dialog_ai_user_agent_label">Custom User-Agent</string>
-    <string name="dialog_ai_user_agent_hint">Optional, for UA-restricted providers</string>
     <string name="dialog_ai_prompt_config">AI prompt configuration</string>
-    <string name="dialog_ai_recommend_prompt_label">Recommendation prompt</string>
-    <string name="dialog_ai_title_extraction_prompt_label">Title extraction prompt</string>
-    <string name="dialog_ai_viewing_report_prompt_label">Viewing report prompt</string>
-    <string name="dialog_ai_ad_detection_prompt_label">Ad detection prompt</string>
-    <string name="dialog_ai_group_rule_prompt_label">Group rule prompt</string>
-    <string name="dialog_ai_prompt_reset">Reset default</string>
-    <string name="dialog_ai_test">Test configuration</string>
-    <string name="dialog_ai_test_running">Testing AI configuration...</string>
-    <string name="dialog_ai_test_success">AI test passed: %1$s (time %2$s)</string>
-    <string name="dialog_ai_test_failed">AI test failed: %1$s (time %2$s)</string>
-    <string name="ai_recommendation_info_title">Recommendation details</string>
-    <string name="ai_recommendation_reason_label">Recommendation reason</string>
     <string name="recommendation_not_interested">Not interested</string>
-    <string name="recommendation_feedback_title">Not interested management</string>
-    <string name="recommendation_feedback_summary">These titles are temporarily excluded from personal recommendations and automatically restored after 90 days. Select a title to restore it now.</string>
-    <string name="recommendation_feedback_empty">No hidden titles</string>
-    <string name="recommendation_feedback_remaining_days">About %1$d days remaining</string>
-    <string name="recommendation_feedback_restore_hint">Select to restore</string>
-    <string name="recommendation_feedback_restore_all">Restore all</string>
-    <string name="recommendation_feedback_restored">Restored to recommendations</string>
-    <string name="recommendation_feedback_restored_all">All titles restored</string>
     <string name="recommendation_not_interested_recorded">Hidden for 90 days; restore anytime in Personal settings</string>
     <string name="recommendation_overview_label">Overview</string>
     <string name="recommendation_overview_unavailable">No synopsis is available in the current cache.</string>
-    <string name="recommendation_source_ai">Smart recommendation</string>
     <string name="recommendation_source_tmdb">Personalized · TMDB</string>
     <string name="recommendation_source_douban">Personalized · Douban</string>
     <string name="recommendation_source_related">You may also like</string>
@@ -2356,7 +2157,6 @@
     <string name="recommendation_data_douban_only">Douban item matched</string>
     <string name="recommendation_data_metadata_only">Basic recommendation metadata only</string>
     <string name="recommendation_data_no_poster">No usable poster</string>
-    <string name="ai_recommendation_reason_preview">Reason: %1$s</string>
     <string name="detail_work_searching">Searching current source for %1$s...</string>
     <string name="detail_work_global_searching">No current-source result. Searching all sites for %1$s...</string>
     <string name="detail_image_save">Save</string>
@@ -2475,7 +2275,6 @@
     <string name="viewing_report_refreshing">Refreshing report...</string>
     <string name="viewing_report_loading_local">Loading cached report...</string>
     <string name="viewing_report_generating">Generating report...</string>
-    <string name="viewing_report_ai_analyzing">AI analyzing...</string>
     <string name="viewing_report_empty">No viewing records in this time range</string>
     <string name="viewing_report_unit_hours">hours</string>
     <string name="viewing_report_unit_vods">titles</string>
@@ -2495,11 +2294,9 @@
     <string name="viewing_report_people_preference">👤 People Preference</string>
     <string name="viewing_report_top_actors">Top Actors</string>
     <string name="viewing_report_top_directors">Top Directors</string>
-    <string name="viewing_report_ai_persona">✨ Your Viewing Persona</string>
     <string name="viewing_report_badges">🏆 Achievements</string>
 
     <!-- AI 智能去广 -->
-    <string name="setting_ai_ad_detection">AI ad detection</string>
     <string name="setting_ad_rule_manage">Ad rule manager</string>
     <string name="ad_rule_add_manual">Add rule manually</string>
     <string name="ad_rule_import_candidates">Source rules pending review (%d)</string>
@@ -2533,20 +2330,6 @@
     <string name="ad_rule_invalid_regex">Invalid regular expression: %s</string>
     <string name="ad_rule_count">%d rules</string>
     <string name="ad_rule_count_with_pending">%1$d rules · %2$d pending review</string>
-    <string name="play_ad_feedback">Report ad</string>
-    <string name="ad_feedback_analyzing">AI is analyzing ad patterns…</string>
-    <string name="ad_feedback_no_url">No playback URL available to analyze</string>
-    <string name="ad_feedback_ai_disabled">Turn on AI and ad detection in Ad blocking settings first</string>
-    <string name="ad_feedback_failed">Analysis failed: %s</string>
-    <string name="ad_feedback_empty_result">AI found no clear ad patterns</string>
-    <string name="ad_feedback_preview_title">AI ad analysis</string>
-    <string name="ad_feedback_confidence">Confidence %d%%</string>
-    <string name="ad_feedback_reasoning">Reasoning</string>
-    <string name="ad_feedback_apply">Apply and block</string>
-    <string name="ad_feedback_applied">Ad rule added</string>
-    <string name="ad_feedback_low_confidence">Low confidence. Review manually before applying.</string>
-    <string name="ad_feedback_no_ad">AI found no clear ad patterns</string>
-    <string name="ad_feedback_saved">Ad rule added</string>
     <string name="ad_rule_preview_title">AI ad analysis</string>
     <string name="ad_rule_confidence_value">Confidence: %d%%</string>
     <string name="ad_rule_low_confidence_warning">Low confidence and weak evidence. Review manually before applying.</string>
@@ -2554,8 +2337,6 @@
     <string name="ad_rule_preview_regex">Ad patterns (regex)</string>
     <string name="ad_block_stats">Ad blocking stats</string>
     <string name="ad_block_total">Total blocked</string>
-    <string name="ad_feedback_count">AI reports</string>
-    <string name="ad_ai_success_rate">AI success rate</string>
     <string name="ad_site_rank">Sites</string>
     <string name="ad_rule_rank">Rules</string>
     <string name="ad_pipeline_rank">Pipelines</string>
@@ -2599,7 +2380,6 @@
     <string name="ad_stats_count">Count</string>
     <string name="ad_stats_source">Source</string>
     <string name="ad_stats_source_default">Default</string>
-    <string name="ad_stats_source_ai">AI</string>
     <string name="ad_stats_source_manual">Manual</string>
     <string name="ad_stats_source_unknown">Unknown</string>
     <string name="ad_rule_preview_exclude">Allowlist (regex)</string>
@@ -2993,74 +2773,6 @@
     <string name="dialog_tmdb_test_omdb_success">OMDb API: connected and returned valid data (%1$d ms)</string>
     <string name="dialog_tmdb_test_omdb_failed">OMDb API: failed (%1$s, %2$d ms)</string>
     <string name="site_health_report_search_hint">Search by site name</string>
-    <string name="nav_following">Following</string>
-    <string name="home_following">Following</string>
-    <string name="sync_item_follow">Following</string>
-    <string name="following">Follow</string>
-    <string name="following_add">Add to following</string>
-    <string name="following_added">Following</string>
-    <string name="following_channel_name">Following updates</string>
-    <string name="following_channel_description">New episode updates for followed shows</string>
-    <string name="following_notification_title">%1$s has a new episode</string>
-    <string name="following_notification_text">Official release: episode %1$d; current source: episode %2$d</string>
-    <string name="following_check_all">Check updates</string>
-    <string name="following_check">Check</string>
-    <string name="following_checking">Checking…</string>
-    <string name="following_check_done">Update check complete</string>
-    <string name="following_check_failed">Update check failed. Previous data was kept.</string>
-    <string name="following_empty">No followed shows yet. Open a series detail page and tap “Add to following”.</string>
-    <string name="following_summary">%1$d followed · %2$d unread</string>
-    <string name="following_continue">Continue</string>
-    <string name="following_read">Mark read</string>
-    <string name="following_read_all">Mark all read</string>
-    <string name="following_notify_on">Notify on</string>
-    <string name="following_notify_off">Notify off</string>
-    <string name="following_change_source">Source</string>
-    <string name="following_cancel">Unfollow</string>
-    <string name="following_delete_title">Unfollow this show?</string>
-    <string name="following_delete_message">The viewing history and TMDB progress will be kept.</string>
-    <string name="following_canceled">Unfollowed</string>
-    <string name="following_official">Official: episode %1$d</string>
-    <string name="following_season_total">Season: %1$d episodes</string>
-    <string name="following_series_total">Series: %1$d episodes</string>
-    <string name="following_weekday">Updates every %1$s</string>
-    <string name="following_official_unknown">Official status unknown</string>
-    <string name="following_source">Current source: episode %1$d</string>
-    <string name="following_source_unknown">Current source not checked</string>
-    <string name="following_source_failed">Current source check failed</string>
-    <string name="following_watched">Watched to episode %1$d</string>
-    <string name="following_watched_unknown">No watch progress yet</string>
-    <string name="following_unwatched">%1$d episodes remaining</string>
-    <string name="following_unwatched_none">Up to date</string>
-    <string name="following_new_count">New %1$d</string>
-    <string name="following_enabled_hint">Following is currently disabled.</string>
-    <string name="following_notification_permission_hint">Notifications were not authorized; in-app badges still work.</string>
-    <string name="following_server_import">Import subscriptions</string>
-    <string name="following_server_url">Server address (http/https)</string>
-    <string name="following_server_token">Token (not stored)</string>
-    <string name="following_server_preview">Preview</string>
-    <string name="following_server_import_action">Import</string>
-    <string name="following_server_invalid">Enter a valid http/https server address</string>
-    <string name="following_server_empty">No importable subscriptions found</string>
-    <string name="following_server_preview_title">Subscriptions to import</string>
-    <string name="following_server_result">Imported %1$d, updated %2$d</string>
-    <string name="following_filter_updates">Updates only</string>
-    <string name="following_filter_all">Show all</string>
-    <string name="following_filter_empty">No followed shows have unwatched updates.</string>
-    <string name="following_filter_unwatched">Unfinished</string>
-    <string name="following_filter_ended">Ended</string>
-    <string name="following_filter_failed">Check failed</string>
-    <string name="setting_following">Following updates</string>
-    <string name="following_next_season">Follow new season S%1$d</string>
-    <string-array name="following_weekdays">
-        <item>Sunday</item>
-        <item>Monday</item>
-        <item>Tuesday</item>
-        <item>Wednesday</item>
-        <item>Thursday</item>
-        <item>Friday</item>
-        <item>Saturday</item>
-    </string-array>
     <string name="setting_plugin_manager">Plugin manager</string>
     <string name="plugin_manager_entry_count">%1$d plugin(s)</string>
     <string name="plugin_manager_import">Import package</string>
@@ -3119,4 +2831,5 @@
     <string name="plugin_manager_perm_episode_data">Episode data (plugin.data.episode)</string>
     <string name="plugin_panel_title">Plugin panel</string>
     <string name="crash_action_failed">Action failed. Please try again.</string>
+    <string name="group_rule_config_changed">The VOD configuration changed. Please try again.</string>
 </resources>

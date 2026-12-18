@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 观影报告数据模型。本地统计层填充基础字段，AI 分析层补充画像与洞察。
+ * 观影报告数据模型。本地统计层填充基础字段。
  */
 public class ViewingReport {
 
@@ -41,15 +41,8 @@ public class ViewingReport {
     // 成就徽章
     private List<Badge> badges = new ArrayList<>();
 
-    // AI 分析结果
-    private String aiSummary;
-    private String aiPersona;
-    private final List<String> styleTags = new ArrayList<>();
-    private final List<String> insights = new ArrayList<>();
-
     // 元数据
     private long generatedAt;
-    private boolean aiAnalyzed;
 
     public ViewingReportRange getRange() {
         return range;
@@ -211,29 +204,11 @@ public class ViewingReport {
         this.badges = badges;
     }
 
-    public String getAiSummary() {
-        return aiSummary;
-    }
 
-    public void setAiSummary(String aiSummary) {
-        this.aiSummary = aiSummary;
-    }
 
-    public String getAiPersona() {
-        return aiPersona;
-    }
 
-    public void setAiPersona(String aiPersona) {
-        this.aiPersona = aiPersona;
-    }
 
-    public List<String> getStyleTags() {
-        return styleTags;
-    }
 
-    public List<String> getInsights() {
-        return insights;
-    }
 
     public long getGeneratedAt() {
         return generatedAt;
@@ -243,13 +218,7 @@ public class ViewingReport {
         this.generatedAt = generatedAt;
     }
 
-    public boolean isAiAnalyzed() {
-        return aiAnalyzed;
-    }
 
-    public void setAiAnalyzed(boolean aiAnalyzed) {
-        this.aiAnalyzed = aiAnalyzed;
-    }
 
     public boolean isEmpty() {
         return recordCount == 0;

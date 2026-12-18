@@ -17,17 +17,14 @@ import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
-import com.fongmi.android.tv.bean.TmdbItem;
 import com.fongmi.android.tv.bean.TmdbPerson;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.db.AppDatabase;
-import com.fongmi.android.tv.service.RecommendationFeedbackStore;
 import com.fongmi.android.tv.ui.activity.SearchActivity;
 import com.fongmi.android.tv.ui.activity.TmdbDetailActivity;
 import com.fongmi.android.tv.ui.activity.TmdbPersonActivity;
 import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.ui.activity.WebThemeDetailActivity;
-import com.fongmi.android.tv.ui.dialog.AiRecommendationInfoDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeDetailDialog;
 import com.fongmi.android.tv.ui.dialog.WebThemeImageViewer;
 import com.fongmi.android.tv.ui.helper.TmdbNavigation;
@@ -82,8 +79,6 @@ final class WebHomeThemeBridge {
                 case "history.item" -> historyItem(payload, context);
                 case "person.open" -> openPerson(payload, context, active);
                 case "recommendation.open" -> openRecommendation(payload, context, active);
-                case "recommendation.info" -> recommendationInfo(payload, context, active);
-                case "recommendation.feedback" -> recommendationFeedback(payload, context, active);
                 case "episode.info" -> episodeInfo(payload, context, active);
                 default -> throw new SecurityException("PERMISSION_DENIED");
             };
@@ -370,36 +365,7 @@ final class WebHomeThemeBridge {
         return acceptedJson();
     }
 
-    private String recommendationInfo(JsonObject payload, CallContext context, BooleanSupplier active) {
-        activeDetailRoute(payload, context);
-        String ref = requiredRef(payload, "recommendationRef");
-        WebThemeDetailActionSession.Recommendation recommendation = context.detailActionSession
-                .resolveRecommendation(ref);
-        if (recommendation == null) throw new IllegalArgumentException("Unknown recommendation reference");
-        postIfActive(active, () -> AiRecommendationInfoDialog.show(activity, recommendation.item(),
-                recommendation.source(), ignored -> {
-                    if (!active.getAsBoolean()) return;
-                    context.detailActionSession.markNotInterested(ref);
-                    controller.dispatchDetailChanged();
-                }, active));
-        return acceptedJson();
-    }
 
-    private String recommendationFeedback(JsonObject payload, CallContext context, BooleanSupplier active) {
-        activeDetailRoute(payload, context);
-        String action = limited(Json.safeString(payload, "action"), 32);
-        if (!"notInterested".equals(action)) throw new IllegalArgumentException("Unsupported feedback action");
-        String ref = requiredRef(payload, "recommendationRef");
-        WebThemeDetailActionSession.Recommendation recommendation = context.detailActionSession
-                .resolveRecommendation(ref);
-        if (recommendation == null) throw new IllegalArgumentException("Unknown recommendation reference");
-        postIfActive(active, () -> {
-            if (context.detailActionSession.markNotInterested(ref) == null) return;
-            RecommendationFeedbackStore.add(recommendation.item(), recommendation.source());
-            controller.dispatchDetailChanged();
-        });
-        return acceptedJson();
-    }
 
     private String openExternal(JsonObject payload, CallContext context, BooleanSupplier active) {
         activeDetailRoute(payload, context);

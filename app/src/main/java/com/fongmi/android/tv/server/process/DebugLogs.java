@@ -3,10 +3,8 @@ package com.fongmi.android.tv.server.process;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
-import com.fongmi.android.tv.bean.AiConfig;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.server.impl.Process;
-import com.fongmi.android.tv.service.AiLogDiagnosisService;
 import com.fongmi.android.tv.setting.Setting;
 import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.crawler.diagnostics.DiagnosticLogBuffer;
@@ -33,12 +31,11 @@ public class DebugLogs implements Process {
 
     @Override
     public boolean isRequest(IHTTPSession session, String url) {
-        return url.startsWith("/debug/diagnose") || url.startsWith("/debug/diag/") || url.startsWith("/debug/logs") || url.startsWith("/debug/mpd") || url.startsWith("/debug/stream") || url.startsWith("/debug/clear") || url.startsWith("/debug/enable") || url.startsWith("/debug/disable");
+        return url.startsWith("/debug/diag/") || url.startsWith("/debug/logs") || url.startsWith("/debug/mpd") || url.startsWith("/debug/stream") || url.startsWith("/debug/clear") || url.startsWith("/debug/enable") || url.startsWith("/debug/disable");
     }
 
     @Override
     public Response doResponse(IHTTPSession session, String url, Map<String, String> files) {
-        if (url.startsWith("/debug/diagnose")) return diagnose();
         if (url.startsWith("/debug/diag/")) return diagnosticAction(session, url, files);
         if (url.startsWith("/debug/enable") || url.startsWith("/debug/disable") || url.startsWith("/debug/clear")) {
             Response rejection = controlRequestError(session);
@@ -86,13 +83,6 @@ public class DebugLogs implements Process {
         return noCache(response, null);
     }
 
-    private Response diagnose() {
-        String result = new AiLogDiagnosisService(AiConfig.objectFrom(Setting.getAiConfig())).diagnose(DebugLogStore.text());
-        String html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><title>AI诊断</title><style>" + css() + "</style></head><body>"
-                + "<main><header class=\"console-head\"><div class=\"brand\"><h1>AI诊断</h1></div><div class=\"primary-actions\"><a class=\"action\" href=\"/debug/logs\">返回日志</a><a class=\"action\" href=\"/debug/logs.txt\" download=\"webhtv-debug-log.txt\">下载日志</a></div></header>"
-                + "<pre class=\"fallback\">" + escape(result) + "</pre></main></body></html>";
-        return noCache(NanoHTTPD.newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html), null);
-    }
 
     private boolean originAllowed(IHTTPSession session) {
         java.util.Set<String> hosts = new java.util.HashSet<>();
@@ -232,7 +222,7 @@ public class DebugLogs implements Process {
                 + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">"
                 + "<title>调试日志</title><style>" + css() + "</style></head><body>"
                 + "<main><header class=\"console-head\"><div class=\"brand\"><h1>调试日志</h1><span id=\"meta\" class=\"meta\" data-version=\"" + DebugLogStore.version() + "\">" + status + " · " + DebugLogStore.bytes() / 1024 + " KB</span></div>"
-                + "<div class=\"primary-actions\"><a class=\"action\" href=\"/debug/diagnose\">AI诊断</a><a id=\"download\" class=\"action\" href=\"/debug/logs.txt\" download=\"webhtv-debug-log.txt\" title=\"下载 TXT 日志\" aria-label=\"下载 TXT 日志\">下载</a>" + clear + "<button id=\"pause\" aria-pressed=\"false\">暂停</button><button id=\"tools-open\" aria-haspopup=\"dialog\" aria-controls=\"log-drawer\">工具<span id=\"filter-count\" class=\"count\" hidden></span></button></div>"
+                + "<div class=\"primary-actions\"><a id=\"download\" class=\"action\" href=\"/debug/logs.txt\" download=\"webhtv-debug-log.txt\" title=\"下载 TXT 日志\" aria-label=\"下载 TXT 日志\">下载</a>" + clear + "<button id=\"pause\" aria-pressed=\"false\">暂停</button><button id=\"tools-open\" aria-haspopup=\"dialog\" aria-controls=\"log-drawer\">工具<span id=\"filter-count\" class=\"count\" hidden></span></button></div>"
                 + "<div id=\"search-panel\" class=\"search-panel\" hidden><input id=\"filter\" type=\"search\" aria-label=\"搜索日志\" placeholder=\"搜索日志关键词\"><button id=\"search-hide\">收起</button></div>"
                 + "<div class=\"category-row\"><nav class=\"tabs\" aria-label=\"日志分类\"><button class=\"chip on\" data-mode=\"all\" aria-pressed=\"true\">全部</button><button class=\"chip\" data-mode=\"diagnostic\">音视频诊断</button><button class=\"chip\" data-mode=\"console\">Console</button><button class=\"chip\" data-mode=\"player\">播放</button><button class=\"chip\" data-mode=\"proxy\">代理</button><button class=\"chip\" data-mode=\"webhome\">WebHome</button><button class=\"chip\" data-mode=\"webview\">WebView</button><button class=\"chip\" data-mode=\"api\">站源</button><button class=\"chip\" data-mode=\"pan\">网盘</button><button class=\"chip\" data-mode=\"server\">服务</button><button class=\"chip\" data-mode=\"sync\">同步</button><button class=\"chip\" data-mode=\"startup\">启动</button><button class=\"chip\" data-mode=\"error\">错误</button></nav><button id=\"search-toggle\" aria-expanded=\"false\" aria-controls=\"search-panel\">搜索</button></div></header>"
                 + banner

@@ -206,12 +206,9 @@ public class WebThemeDetailWiringTest {
     @Test
     public void detailTmdbActionsResolveOpaqueReferencesBeforeNativeSideEffects() throws Exception {
         String bridge = read("src/main/java/com/fongmi/android/tv/web/WebHomeThemeBridge.java");
-        String recommendationInfo = section(bridge, "private String recommendationInfo", "private String recommendationFeedback");
-        String recommendationFeedback = section(bridge, "private String recommendationFeedback", "private String openExternal");
         String controller = read("src/main/java/com/fongmi/android/tv/web/HomeWebController.java");
         String activity = read("src/main/java/com/fongmi/android/tv/ui/activity/WebThemeDetailActivity.java");
         String viewer = read("src/main/java/com/fongmi/android/tv/ui/dialog/WebThemeImageViewer.java");
-        String recommendationDialog = read("src/main/java/com/fongmi/android/tv/ui/dialog/AiRecommendationInfoDialog.java");
         String detailPage = read("src/main/assets/webhome/eclipse-detail.html");
 
         assertTrue(bridge.contains("case \"person.open\""));
@@ -222,11 +219,6 @@ public class WebThemeDetailWiringTest {
         assertTrue(bridge.contains("resolveExternal(requiredRef(payload, \"linkRef\"))"));
         assertTrue(bridge.contains("resolveEpisode(requiredRef(payload, \"episodeRef\"))"));
         assertTrue(bridge.contains("TmdbNavigation.open"));
-        assertTrue(recommendationInfo.contains("if (!active.getAsBoolean()) return;"));
-        assertTrue(recommendationInfo.contains("}, active));"));
-        assertTrue(recommendationFeedback.indexOf("postIfActive(active")
-                < recommendationFeedback.indexOf("markNotInterested"));
-        assertTrue(recommendationDialog.contains("if (active != null && !active.getAsBoolean())"));
         assertFalse(bridge.contains("Json.safeString(payload, \"url\")"));
         assertFalse(bridge.contains("catch (Throwable ignored)"));
         assertTrue(controller.contains("private final WebThemeSession themeSession;"));
@@ -234,10 +226,6 @@ public class WebThemeDetailWiringTest {
         assertTrue(controller.contains("person:{open:"));
         assertTrue(controller.contains("const recommendation={"));
         assertTrue(controller.contains("episode:{info:"));
-        assertTrue(activity.contains("getPersonalTmdbRecommendations()"));
-        assertTrue(activity.contains("getPersonalDoubanRecommendations()"));
-        assertTrue(activity.contains("getPersonalAiRecommendations()"));
-        assertTrue(activity.contains("RefreshEvent.Type.VOD_PERSONAL"));
         assertTrue(activity.contains("dispatchKeyEvent"));
         assertTrue(activity.contains("event.isLongPress() || event.getRepeatCount() > 0"));
         assertTrue(activity.contains("controller.dispatchFocusedLongPress()"));

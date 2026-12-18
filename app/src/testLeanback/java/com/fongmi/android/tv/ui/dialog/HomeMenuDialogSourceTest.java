@@ -43,8 +43,8 @@ public class HomeMenuDialogSourceTest {
         String java = read("app/src/leanback/java/com/fongmi/android/tv/ui/dialog/HomeMenuDialog.java");
         assertTrue(java.contains("items.remove(0)"));
         int options = countItems(read("app/src/main/res/values-zh-rCN/strings.xml"));
-        // 数组共 12 项，去掉第 0 项后 position 0..10 对应 onHomeMenuItem 的 case 1..11
-        assertEquals(12, options);
+        // 数组共 11 项，去掉第 0 项后 position 0..9 对应 onHomeMenuItem 的 case 1..10
+        assertEquals(11, options);
         String activity = read("app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java");
         for (int index = 1; index <= options - 1; index++) {
             assertTrue("缺少 case " + index, activity.contains("case " + index + " ->"));
@@ -52,22 +52,20 @@ public class HomeMenuDialogSourceTest {
     }
 
     @Test
-    public void menuOptionsIncludeFollowingAndSiteInjectionAndKeepDialogDefault() throws Exception {
+    public void menuOptionsIncludeSiteInjectionAndKeepDialogDefault() throws Exception {
         String strings = read("app/src/main/res/values-zh-rCN/strings.xml");
         assertTrue(strings.contains("<item>选项弹窗</item>"));
-        assertTrue(strings.contains("<item>追更页面</item>"));
         assertTrue(strings.contains("<item>站点注入</item>"));
         for (String locale : new String[]{"values", "values-zh-rCN", "values-zh-rTW"}) {
-            assertEquals(locale, 12, countItems(read("app/src/main/res/" + locale + "/strings.xml")));
+            assertEquals(locale, 11, countItems(read("app/src/main/res/" + locale + "/strings.xml")));
         }
 
         String setting = read("app/src/main/java/com/fongmi/android/tv/setting/Setting.java");
         assertTrue(setting.contains("Prefers.getInt(\"home_menu_key\", 0)"));
-        assertTrue(setting.contains("menuKey > 11"));
+        assertTrue(setting.contains("menuKey > 10"));
 
         String activity = read("app/src/leanback/java/com/fongmi/android/tv/ui/activity/HomeActivity.java");
-        assertTrue(activity.contains("case 10 -> FollowingActivity.start(this, null);"));
-        assertTrue(activity.contains("case 11 -> openCustomCsp();"));
+        assertTrue(activity.contains("case 10 -> openCustomCsp();"));
     }
 
     @Test
@@ -79,7 +77,7 @@ public class HomeMenuDialogSourceTest {
         // 菜单项按 3 列排布，新增条目也会由运行时数组自动显示
         assertTrue(dialog.contains("app:spanCount=\"3\""));
         assertTrue(dialog.contains("GridLayoutManager"));
-        // 英文文案最长 14 字符（Following page/Site injection），18sp 在窄列上会被 ellipsize 截断，需要自适应缩字兜底
+        // 英文文案最长 14 字符（Site injection），18sp 在窄列上会被 ellipsize 截断，需要自适应缩字兜底
         assertTrue(adapter.contains("app:autoSizeTextType=\"uniform\""));
         assertTrue(adapter.contains("xmlns:app="));
         String java = read("app/src/leanback/java/com/fongmi/android/tv/ui/dialog/HomeMenuDialog.java");

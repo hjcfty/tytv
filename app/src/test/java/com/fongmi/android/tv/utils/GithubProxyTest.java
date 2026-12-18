@@ -32,9 +32,11 @@ public class GithubProxyTest {
 
     @Test
     public void applyPrefixesFixedUpdateChannelUrl() {
+        // 包内不内置更新通道地址，Github 全部返回空串，apply 原样返回不拼接。
         String url = Github.getChannelAsset("mobile-arm64_v8a-beta.json");
 
-        assertEquals("https://ghfast.top/" + url, GithubProxy.apply(url, "https://ghfast.top/"));
+        assertEquals("", url);
+        assertEquals("", GithubProxy.apply(url, "https://ghfast.top/"));
     }
 
     @Test
@@ -76,7 +78,7 @@ public class GithubProxyTest {
 
     @Test
     public void probeUrlUsesNormalizedSourceAndFixedTarget() {
-        assertEquals("https://ghfast.top/https://github.com/Silent1566/webhtv/releases/download/update-channel/update.json",
+        assertEquals("https://ghfast.top/https://github.com/favicon.ico",
                 GithubProxy.probeUrl("https://ghfast.top"));
     }
 

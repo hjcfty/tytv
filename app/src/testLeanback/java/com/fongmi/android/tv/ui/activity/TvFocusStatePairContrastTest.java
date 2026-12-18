@@ -203,10 +203,6 @@ public class TvFocusStatePairContrastTest {
                 "卡片动作文字：卡片填充 selector_card/ dialog_card_bg 随表变");
         EXEMPT_FOREGROUNDS.put("main/color/dialog_toggle_button_text.xml",
                 "开关按钮文字：填充 dialog_toggle_button_bg 同族");
-        EXEMPT_FOREGROUNDS.put("main/color/following_button_danger_text.xml",
-                "追更危害按钮文字：填充 following_button_danger_bg 同族，且由手机端契约测试覆盖");
-        EXEMPT_FOREGROUNDS.put("main/color/following_button_secondary_text.xml",
-                "追更次要按钮文字：填充 following_button_secondary_bg 同族");
         EXEMPT_FOREGROUNDS.put("main/color/site_button_text.xml",
                 "站点按钮文字：填充 site_button_bg 同族");
         EXEMPT_FOREGROUNDS.put("main/color/sync_device_text.xml",
@@ -253,12 +249,6 @@ public class TvFocusStatePairContrastTest {
                 "开关按钮背景色，不是文字");
         EXEMPT_FOREGROUNDS.put("main/color/dialog_checkbox_tint.xml",
                 "复选框 tint，不是文字");
-        EXEMPT_FOREGROUNDS.put("main/color/following_button_danger_bg.xml",
-                "背景色，不是文字");
-        EXEMPT_FOREGROUNDS.put("main/color/following_button_primary_bg.xml",
-                "背景色，不是文字");
-        EXEMPT_FOREGROUNDS.put("main/color/following_button_secondary_bg.xml",
-                "背景色，不是文字");
         EXEMPT_FOREGROUNDS.put("main/color/site_button_bg.xml",
                 "背景色，不是文字");
         EXEMPT_FOREGROUNDS.put("main/color/site_button_stroke.xml",

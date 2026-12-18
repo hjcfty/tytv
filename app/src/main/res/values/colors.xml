@@ -62,7 +62,7 @@
     <color name="tv_player_focus_ring">@color/webhtv_color_player_focus_ring</color>
     <color name="tv_player_current_ring">@color/webhtv_color_player_current_ring</color>
     <!--
-        自带主题色填充的控件（关于弹窗按钮、齿轮、追更页按钮组）获得焦点时的边框环色。
+        自带主题色填充的控件（关于弹窗按钮、齿轮）获得焦点时的边框环色。
         环色取控件**焦点态实际填充色**的配对 on-色，由主题解析器保证两者对比度，因此换任何
         主题都仍然可见；“焦点色 == 填充色”那类看不见焦点的写法从此不再需要。
 
@@ -72,9 +72,6 @@
           primaryContainer      -> on_primary_container
           secondaryContainer    -> on_secondary_container
           errorContainer        -> on_error_container
-        注意 `following_button_*_bg` 的焦点态填充就是 FOCUS 色(== primary)，追更页
-        “全部已读/显示全部/导入订阅/标记已读”因此取 on_primary；只有填充不随焦点变化的
-        “检查/提醒开/换源/下季”才取 on_secondary_container。
     -->
     <color name="focus_ring_on_primary">@color/webhtv_color_on_primary</color>
     <!--
@@ -91,19 +88,6 @@
     <color name="site_health_warn">@color/webhtv_color_health_warn</color>
     <color name="site_health_bad">@color/webhtv_color_health_bad</color>
 
-    <color name="following_page_bg">@color/webhtv_color_surface</color>
-    <color name="following_card_bg">@color/webhtv_color_surface_container_high</color>
-    <color name="following_card_stroke">@color/webhtv_color_outline_variant</color>
-    <color name="following_text_primary">@color/webhtv_color_on_surface</color>
-    <color name="following_text_secondary">@color/webhtv_color_on_surface_variant</color>
-    <color name="following_accent">@color/webhtv_color_primary</color>
-    <color name="following_accent_focus">@color/webhtv_color_primary</color>
-    <color name="following_button_focus">@color/webhtv_color_focus</color>
-    <color name="following_button_focus_pressed">@color/webhtv_color_primary</color>
-    <color name="following_button_secondary">@color/webhtv_color_surface_container</color>
-    <color name="following_button_text">@color/webhtv_color_primary</color>
-    <color name="following_danger_soft">@color/webhtv_color_error_container</color>
-    <color name="following_danger">@color/webhtv_color_error</color>
     <!--
         固定浅底上的前景：adapter_ad_block_log / adapter_ad_stats_item / dialog_ad_block_stats
         的宿主底是字面量浅色（shape_ad_stats_content #FAFBFC、selector_ad_stats_item 的

@@ -192,13 +192,7 @@ public class DanmakuApi {
             List<String> cleanedTitles = resolver.queryCleanedTitles(request, 3);
             cleanedTitles.removeIf(title -> containsTitle(titles, title));
             if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "cleaned fallback titles raw=%s episode=%s titles=%s", request.getRawTitle(), request.getEpisodeName(), cleanedTitles);
-            searchFirst(owner, cleanedTitles, request.getEpisodeName(), 0, found, () -> {
-                if (owner.canceled) return;
-                List<String> fallbackTitles = resolver.queryAiFallbackTitles(request, 3);
-                fallbackTitles.removeIf(title -> containsTitle(titles, title) || containsTitle(cleanedTitles, title));
-                if (SpiderDebug.isEnabled()) SpiderDebug.log("danmaku", "ai fallback titles raw=%s episode=%s titles=%s", request.getRawTitle(), request.getEpisodeName(), fallbackTitles);
-                searchFirst(owner, fallbackTitles, request.getEpisodeName(), 0, found, null);
-            });
+            searchFirst(owner, cleanedTitles, request.getEpisodeName(), 0, found, null);
         });
         return owner;
     }

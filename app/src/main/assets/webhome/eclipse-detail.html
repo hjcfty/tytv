@@ -962,12 +962,6 @@
         }
       }
 
-      function openRecommendationInfo(item) {
-        var api = nativeApi();
-        if (!api || !api.recommendation || typeof api.recommendation.info !== 'function'
-          || !text(item && item.recommendationRef)) return;
-        actionFailure(api.recommendation.info(item.recommendationRef), '无法打开推荐说明');
-      }
 
       function updateRecommendationSummary() {
         var root = byId('recommendationGroups');
@@ -977,41 +971,7 @@
         show(byId('recommendationSection'), total > 0);
       }
 
-      function focusAfterRecommendationRemoval(rail, fallbackGroup, removedIndex) {
-        var cards = rail ? rail.querySelectorAll('.recommendation-card') : [];
-        var target = cards.length ? cards[Math.min(removedIndex, cards.length - 1)] : null;
-        if (!target && fallbackGroup) target = fallbackGroup.querySelector('.recommendation-card');
-        if (!target) target = byId('playButton');
-        w.setTimeout(function () {
-          if (!target || target.disabled) return;
-          target.focus();
-          ensureFocusVisible(target);
-        }, 0);
-      }
 
-      function dismissRecommendation(item, card) {
-        var api = nativeApi();
-        if (!api || !api.recommendation || typeof api.recommendation.feedback !== 'function'
-          || !text(item && item.recommendationRef)) return;
-        var result = api.recommendation.feedback(item.recommendationRef, 'notInterested');
-        if (!result || typeof result.then !== 'function') return;
-        result.then(function () {
-          var rail = card && card.parentNode;
-          var group = rail && rail.parentNode;
-          var cards = rail ? Array.prototype.slice.call(rail.querySelectorAll('.recommendation-card')) : [];
-          var removedIndex = Math.max(0, cards.indexOf(card));
-          var fallbackGroup = group && (group.nextElementSibling || group.previousElementSibling);
-          if (rail && card.parentNode === rail) rail.removeChild(card);
-          if (group) {
-            var count = rail.querySelectorAll('.recommendation-card').length;
-            var label = group.querySelector('.recommendation-group-head span');
-            if (label) label.textContent = count + ' 部';
-            if (!count && group.parentNode) group.parentNode.removeChild(group);
-          }
-          updateRecommendationSummary();
-          focusAfterRecommendationRemoval(rail, fallbackGroup, removedIndex);
-        }).catch(function (error) { toast(error && error.message ? error.message : '反馈失败'); });
-      }
 
       function renderRecommendationGroups() {
         var root = byId('recommendationGroups');
@@ -1053,11 +1013,7 @@
               && typeof api.recommendation.open === 'function' && text(item.recommendationRef))
               || (api && api.app && typeof api.app.search === 'function')
               || (api && typeof api.search === 'function'));
-            var canInspect = Boolean(capabilities.canInspectRecommendations && api && api.recommendation
-              && typeof api.recommendation.info === 'function' && text(item.recommendationRef));
-            var canFeedback = Boolean(capabilities.canSendRecommendationFeedback && api && api.recommendation
-              && typeof api.recommendation.feedback === 'function' && text(item.recommendationRef));
-            var interactive = canOpen || canInspect || canFeedback;
+            var interactive = canOpen;
             var card = d.createElement(interactive ? 'button' : 'article');
             var poster = d.createElement('div');
             var fallback = d.createElement('span');
@@ -1070,14 +1026,13 @@
             if (interactive) {
               card.type = 'button';
               card.setAttribute('data-focus-row', rowId);
-              if (canOpen) card.addEventListener('click', function () { openRecommendation(item); });
-              else if (canInspect) card.addEventListener('click', function () { openRecommendationInfo(item); });
+              card.addEventListener('click', function () { openRecommendation(item); });
             }
             card.setAttribute('data-recommendation-id', text(group.source || item.source || 'related') + '-'
               + text(item.recommendationRef || item.tmdbId || index));
             card.addEventListener('focus', function () {
               var explanation = text(item.reason || item.overview);
-              if (text(group.source || item.source) === 'ai' && explanation) {
+              if (explanation) {
                 reason.textContent = '推荐理由：' + explanation;
                 show(reason, true);
               }
@@ -1086,20 +1041,6 @@
               w.setTimeout(function () {
                 if (!section.contains(d.activeElement)) show(reason, false);
               }, 0);
-            });
-            if (canInspect) {
-              bindLongPress(card, function () {
-                card.focus();
-                ensureFocusVisible(card);
-                openRecommendationInfo(item);
-              });
-            }
-            card.addEventListener('keydown', function (event) {
-              if ((event.key === 'Delete' || event.key === 'Backspace')
-                && canFeedback) {
-                event.preventDefault();
-                dismissRecommendation(item, card);
-              }
             });
             poster.className = 'recommendation-poster';
             fallback.className = 'person-fallback';

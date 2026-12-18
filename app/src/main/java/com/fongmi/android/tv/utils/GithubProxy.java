@@ -120,7 +120,8 @@ public final class GithubProxy {
 
     public static String probeUrl(String source) {
         String proxy = normalize(isEmpty(source) ? first(Setting.getGithubProxy()) : source);
-        return proxy + "https://github.com/hjcfty/tytv/releases/download/debug-latest/tytv-mobile-arm64-debug.apk";
+        // 测速探针只用通用地址经加速源拼接，不指向任何具体仓库。
+        return proxy + "https://github.com/favicon.ico";
     }
 
     public static final class Config {
