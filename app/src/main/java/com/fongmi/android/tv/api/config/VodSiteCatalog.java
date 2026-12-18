@@ -247,8 +247,17 @@ public final class VodSiteCatalog {
     private static JsonObject objectOf(String configUrl, int depth) throws Exception {
         if (depth > MAX_DEPOT_DEPTH) throw new IllegalArgumentException("配置订阅层级过深");
         // 猫源（bundle）只复用已在服务的那一个：换源会杀掉激活配置的子进程，见 CatSource.reuse。
-        String url = CatSource.isBundle(configUrl) ? CatSource.reuse(configUrl) : UrlUtil.convert(configUrl);
-        String raw = Decoder.getJson(url, TAG);
+        // py 配置与激活加载同规矩：执行脚本生成 JSON，相对路径按脚本所在位置拼。
+        String url;
+        String raw;
+        if (PyConfig.isPyConfig(configUrl)) {
+            PyConfig.Result result = PyConfig.execute(configUrl, false, TAG);
+            url = result.baseUrl();
+            raw = result.json();
+        } else {
+            url = CatSource.isBundle(configUrl) ? CatSource.reuse(configUrl) : UrlUtil.convert(configUrl);
+            raw = Decoder.getJson(url, TAG);
+        }
         TmdbSourceCredentialIngress.Ingress ingress = TmdbSourceCredentialIngress.extractRootAndStrip(raw);
         JsonObject object = CatSource.normalize(url, Json.parse(ingress.getSanitizedJson()));
         // 订阅列表：取首条继续解析，且不像 VodConfig 那样把中间配置写进数据库。

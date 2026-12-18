@@ -30,8 +30,9 @@ import android.os.Looper;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
-import android.widget.FrameLayout;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -179,6 +180,13 @@ public class TyAppActivity extends Activity {
     private List<LocalItem> items = new ArrayList<>();
     private String filterType = "all";
     private LinearLayout filterRow;
+    /** 筛选类型表（顺序即标签顺序）：以后加新源类型只往这里加一行 {type, 标签}，
+        本地列表与勾选弹窗两处筛选行共用，版面自动适配不用再改。 */
+    private static final String[][] FILTER_TYPES = {
+            {"py", "py"}, {"js", "js"}, {"html", "html"}, {"caiji", "采集"}, {"jar", "JAR"}
+    };
+    /** 筛选标签等宽均分的上限：不超过这个数全露脸均分，超过自动横向滑动。 */
+    private static final int FILTER_CHIP_EQUAL_MAX = 6;
     private boolean selectMode;
     private final Set<String> selected = new HashSet<>();
     private LinearLayout selectBar;
@@ -767,7 +775,7 @@ public class TyAppActivity extends Activity {
         searchLp.bottomMargin = dp(8);
         localPage.addView(searchInput, searchLp);
 
-        // 筛选标签动态显示：没导入源不显示，有哪种源才出哪种标签（全部/py/js/html/采集），
+        // 筛选标签动态显示：没导入源不显示，有哪种源才出哪种标签（全部/py/js/html/采集/JAR），
         // 在 renderList 里按实际存在的类型重建。
         filterRow = new LinearLayout(this);
         filterRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -865,6 +873,81 @@ public class TyAppActivity extends Activity {
         t.setTextColor(selected ? Color.WHITE : FG2);
     }
 
+    private interface ChipSelectListener {
+        void onSelect(String type);
+    }
+
+    /** 筛选标签文案：全部固定，其余查类型表，表里没有的原样显示 type。 */
+    private static String filterChipLabel(String type) {
+        if ("all".equals(type)) return "全部";
+        for (String[] row : FILTER_TYPES) if (row[0].equals(type)) return row[1];
+        return type;
+    }
+
+    /** 按类型表顺序拼筛选标签：全部打头，只出实际存在的类型。 */
+    private static List<String> filterTypesPresent(Set<String> present) {
+        List<String> types = new ArrayList<>();
+        types.add("all");
+        for (String[] row : FILTER_TYPES) if (present.contains(row[0])) types.add(row[0]);
+        return types;
+    }
+
+    /**
+     * 自适应筛选标签行（本地列表与勾选弹窗共用）：
+     * 标签数不超过 {@link #FILTER_CHIP_EQUAL_MAX} 时等宽均分整行、全露脸；
+     * 超过则整行横向滑动，标签按内容宽排。标签一律单行不折行。
+     * 配色走 paintTab（RED/CHIP_BG/FG2），红白/黑色双主题自动跟随。
+     * host 须为 MATCH_PARENT 宽的横向 LinearLayout，本方法负责清空重填。
+     */
+    private void fillAdaptiveChipRow(LinearLayout host, List<String> types, String selected,
+                                     int chipHeightDp, ChipSelectListener listener) {
+        host.removeAllViews();
+        host.setOrientation(LinearLayout.HORIZONTAL);
+        boolean equal = types.size() <= FILTER_CHIP_EQUAL_MAX;
+        LinearLayout row = host;
+        HorizontalScrollView scroller = null;
+        if (!equal) {
+            scroller = new HorizontalScrollView(this);
+            scroller.setHorizontalScrollBarEnabled(false);
+            row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            scroller.addView(row, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            host.addView(scroller, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        List<TextView> chips = new ArrayList<>();
+        TextView selectedChip = null;
+        for (int i = 0; i < types.size(); i++) {
+            String type = types.get(i);
+            TextView chip = text(filterChipLabel(type), 12, FG, false);
+            chip.setGravity(Gravity.CENTER);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            // 均分时内边距收小防文字被挤，滑动时按内容宽留足内边距。
+            chip.setPadding(equal ? dp(4) : dp(14), 0, equal ? dp(4) : dp(14), 0);
+            paintTab(chip, type.equals(selected));
+            if (type.equals(selected)) selectedChip = chip;
+            chip.setOnClickListener(v -> {
+                for (int j = 0; j < chips.size(); j++) paintTab(chips.get(j), types.get(j).equals(type));
+                listener.onSelect(type);
+            });
+            chips.add(chip);
+            LinearLayout.LayoutParams chipLp = equal
+                    ? new LinearLayout.LayoutParams(0, dp(chipHeightDp), 1)
+                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(chipHeightDp));
+            if (!equal) chip.setMinWidth(dp(56));
+            if (i > 0) chipLp.leftMargin = dp(8);
+            row.addView(chip, chipLp);
+        }
+        // 滑动模式下把选中标签滚进可见区（重建后不丢位置感）。
+        if (scroller != null && selectedChip != null) {
+            HorizontalScrollView target = scroller;
+            TextView anchor = selectedChip;
+            target.post(() -> target.scrollTo(Math.max(0, anchor.getLeft() - dp(8)), 0));
+        }
+    }
+
     private void refreshList() {
         if (listBox == null) return;
         synchronized (LOCK) {
@@ -887,36 +970,20 @@ public class TyAppActivity extends Activity {
     /** 筛选标签按实际存在的源类型动态出现；没源整行隐藏，当前筛选类型没了自动回全部。 */
     private void rebuildFilterChips() {
         if (filterRow == null) return;
-        String[] order = {"py", "js", "html", "caiji", "jar"};
-        List<String> present = new ArrayList<>();
-        for (String t : order) {
-            for (LocalItem item : items) if (t.equals(item.type)) { present.add(t); break; }
-        }
-        if (items.isEmpty() || present.isEmpty()) {
+        Set<String> present = new HashSet<>();
+        for (LocalItem item : items) present.add(item.type);
+        List<String> types = filterTypesPresent(present);
+        if (items.isEmpty() || types.size() <= 1) {
             filterRow.setVisibility(View.GONE);
             filterType = "all";
             return;
         }
-        if (!"all".equals(filterType) && !present.contains(filterType)) filterType = "all";
+        if (!types.contains(filterType)) filterType = "all";
         filterRow.setVisibility(View.VISIBLE);
-        filterRow.removeAllViews();
-        List<String> types = new ArrayList<>();
-        types.add("all");
-        types.addAll(present);
-        for (int i = 0; i < types.size(); i++) {
-            String type = types.get(i);
-            TextView chip = text("all".equals(type) ? "全部" : "caiji".equals(type) ? "采集" : "jar".equals(type) ? "JAR" : type, 12, FG, false);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(dp(14), 0, dp(14), 0);
-            paintTab(chip, type.equals(filterType));
-            chip.setOnClickListener(v -> {
-                filterType = type;
-                renderList();
-            });
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-            if (i > 0) chipLp.leftMargin = dp(8);
-            filterRow.addView(chip, chipLp);
-        }
+        fillAdaptiveChipRow(filterRow, types, filterType, 32, type -> {
+            filterType = type;
+            renderList();
+        });
     }
 
     /** 查重复：按内容哈希/直链/采集 api 分组，每组保留一个，其余勾选删除。 */
@@ -2503,36 +2570,20 @@ public class TyAppActivity extends Activity {
             updateTitle.run();
         });
 
-        String[] chipOrder = {"py", "js", "html", "caiji", "jar"};
-        List<String> chipTypes = new ArrayList<>();
-        chipTypes.add("all");
-        for (String t : chipOrder) {
-            for (Pending pending : pendings) if (t.equals(pending.type)) { chipTypes.add(t); break; }
-        }
+        Set<String> chipPresent = new HashSet<>();
+        for (Pending pending : pendings) chipPresent.add(pending.type);
+        List<String> chipTypes = filterTypesPresent(chipPresent);
         if (chipTypes.size() <= 2) {
             chipRow.setVisibility(View.GONE);
         } else {
-            for (int i = 0; i < chipTypes.size(); i++) {
-                String type = chipTypes.get(i);
-                TextView chip = text("all".equals(type) ? "全部" : "caiji".equals(type) ? "采集" : "jar".equals(type) ? "JAR" : type, 12, FG, false);
-                chip.setGravity(Gravity.CENTER);
-                chip.setPadding(dp(12), 0, dp(12), 0);
-                paintTab(chip, type.equals(checklistFilter[0]));
-                chip.setOnClickListener(v -> {
-                    checklistFilter[0] = type;
-                    shown.clear();
-                    for (int j = 0; j < pendings.size(); j++) {
-                        if ("all".equals(type) || type.equals(pendings.get(j).type)) shown.add(j);
-                    }
-                    for (int j = 0; j < chipRow.getChildCount(); j++) {
-                        paintTab((TextView) chipRow.getChildAt(j), chipTypes.get(j).equals(type));
-                    }
-                    adapter.notifyDataSetChanged();
-                });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30));
-                if (i > 0) lp.leftMargin = dp(8);
-                chipRow.addView(chip, lp);
-            }
+            fillAdaptiveChipRow(chipRow, chipTypes, checklistFilter[0], 30, type -> {
+                checklistFilter[0] = type;
+                shown.clear();
+                for (int j = 0; j < pendings.size(); j++) {
+                    if ("all".equals(type) || type.equals(pendings.get(j).type)) shown.add(j);
+                }
+                adapter.notifyDataSetChanged();
+            });
         }
 
         TextView selectAll = text("全选", 14, FG, false);

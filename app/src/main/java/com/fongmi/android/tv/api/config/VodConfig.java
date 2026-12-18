@@ -72,6 +72,8 @@ public class VodConfig extends BaseConfig {
     private List<String> flags;
     private List<Parse> parses;
     private volatile FailoverRound failoverRound;
+    /** py 配置延迟清站：脚本执行成功并校验通过后才清旧站，失败旧配置原样保留。 */
+    private volatile boolean clearBeforeParse;
     private volatile AlertDialog failoverDialog;
 
     public static VodConfig get() {
@@ -113,18 +115,25 @@ public class VodConfig extends BaseConfig {
 
     private void startNewLoad(Config config, Callback callback, String reason) {
         abandonFailover();
-        clear(reason).config(config);
+        // py 配置先执行后清站：脚本挂了旧站源还在，不把用户晾在空列表上。
+        clearBeforeParse = config != null && PyConfig.isPyConfig(config.getUrl());
+        if (!clearBeforeParse) clear(reason);
+        config(config);
         super.load(callback);
     }
 
     @Override
     public void load(Callback callback) {
         abandonFailover();
+        // 原地重载本来就不清站，py 执行失败时旧站源自然保留。
+        clearBeforeParse = false;
         super.load(callback);
     }
 
     private void loadFailoverAttempt(Config config, Callback callback) {
-        clear("vod-config-failover").config(config);
+        clearBeforeParse = config != null && PyConfig.isPyConfig(config.getUrl());
+        if (!clearBeforeParse) clear("vod-config-failover");
+        config(config);
         super.load(callback);
     }
 
@@ -180,6 +189,11 @@ public class VodConfig extends BaseConfig {
 
     @Override
     protected void load(Config config) throws Throwable {
+        if (PyConfig.isPyConfig(config.getUrl())) {
+            loadPyConfig(config);
+            return;
+        }
+        clearBeforeParse = false;
         // 猫源填的是 bundle 地址（.js.md5），要先在本机把 Node 服务跑起来，再读它的 /config
         String url;
         String json;
@@ -199,6 +213,34 @@ public class VodConfig extends BaseConfig {
         checkJson(config, CatSource.normalize(url, Json.parse(ingress.getSanitizedJson())));
         if (!isLoaded()) throw new Exception("VOD sites is empty");
         acceptSubscriptionCredential(ingress.getCandidateKey(), config);
+    }
+
+    /**
+     * py 配置：先执行脚本拿到 JSON 并校验形态，全部通过后才清旧站进现有解析。
+     * 任一步失败都抛给既有失败路径（提示/故障切换），旧站源与 loader 原样保留、不闪退。
+     */
+    private void loadPyConfig(Config config) throws Throwable {
+        try {
+            PyConfig.Result result = PyConfig.execute(config.getUrl(), isOriginPrivateLoad(), TAG);
+            TmdbSourceCredentialIngress.Ingress ingress = TmdbSourceCredentialIngress.extractRootAndStrip(result.json());
+            JsonObject object = CatSource.normalize(result.baseUrl(), Json.parse(ingress.getSanitizedJson()));
+            if (object.has("msg")) throw new Exception(object.get("msg").getAsString());
+            boolean depot = object.has("urls");
+            boolean hasSites = object.has("sites") && object.get("sites").isJsonArray() && !object.getAsJsonArray("sites").isEmpty();
+            if (!depot && !hasSites) throw new Exception("py 配置没有 sites: " + config.getUrl());
+            if (clearBeforeParse) {
+                clear("vod-config-py");
+                clearBeforeParse = false;
+                // clear 是异步队列：等它跑完再 parseJar/建站，避免清掉刚加载的新 jar。
+                BaseLoader.get().awaitClear();
+            }
+            checkJson(config, object);
+            if (!isLoaded()) throw new Exception("VOD sites is empty");
+            acceptSubscriptionCredential(ingress.getCandidateKey(), config);
+        } catch (Throwable e) {
+            clearBeforeParse = false;
+            throw e;
+        }
     }
 
     public void loadOriginConfig(Config origin) throws Throwable {

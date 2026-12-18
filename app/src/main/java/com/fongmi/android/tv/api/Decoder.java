@@ -39,6 +39,14 @@ public class Decoder {
         return fix(url, data);
     }
 
+    /**
+     * 把配置文本里的 ./、../ 相对路径按配置所在目录拼成绝对地址。
+     * py 配置生成的 JSON 与拉取的 json 配置共用同一拼法，相对 jar/api/ext 行为一致。
+     */
+    public static String fixRelative(String url, String data) {
+        return fix(url, data);
+    }
+
     private static String fix(String url, String data) {
         Matcher matcher = JS_URI.matcher(data);
         while (matcher.find()) data = replace(url, data, matcher.group());

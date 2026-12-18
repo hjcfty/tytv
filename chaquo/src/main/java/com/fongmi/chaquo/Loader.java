@@ -54,6 +54,17 @@ public class Loader {
         }
     }
 
+    /**
+     * 执行 py 配置脚本（chaquo python/pyconfig.py），返回生成的配置 JSON 字符串。
+     * 只起 Python 不加载 app 模块：配置加载可能早于任何 py 站源，且失败要原样抛给
+     * 配置加载链兜底，不能在这里吞掉。
+     */
+    public static String executeConfigFile(String path) {
+        startPythonOnce();
+        PyObject result = Python.getInstance().getModule("pyconfig").callAttr("execute", path);
+        return result == null ? "" : result.toString();
+    }
+
     public Spider spider(String api) {
         String name = scriptName(api);
         String source = source(api, name);
