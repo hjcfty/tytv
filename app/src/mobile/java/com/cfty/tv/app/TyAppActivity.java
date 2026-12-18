@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.graphics.Canvas;
+import android.graphics.Outline;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -28,6 +29,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.os.Handler;
 import android.os.Looper;
@@ -65,6 +67,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.IDN;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -148,7 +151,7 @@ public class TyAppActivity extends Activity {
                 Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
                 float cx = getWidth() / 2f, cy = getHeight() / 2f;
                 paint.setColor(CHIP_BG);
-                canvas.drawCircle(cx, cy, Math.min(cx, cy), paint);
+                canvas.drawCircle(cx, cy, Math.max(0, Math.min(cx, cy) - dp(1)), paint);
                 if (lightTheme) {
                     // 月亮
                     paint.setColor(0xFF5A648C);
@@ -169,6 +172,7 @@ public class TyAppActivity extends Activity {
                 }
             }
         };
+        v.setElevation(0);
         v.setOnClickListener(x -> toggleTheme());
         return v;
     }
@@ -516,6 +520,9 @@ public class TyAppActivity extends Activity {
 
     /** 已有源指纹：采集按 api、在线引用按直链、本地文件按内容哈希（缺哈希现算）。 */
     private static String itemFingerprint(LocalItem item) {
+        if (!TextUtils.isEmpty(item.jsonUrl) && !TextUtils.isEmpty(item.siteKey)) {
+            return "s:" + item.jsonUrl.trim() + "|" + item.siteKey.trim() + "|" + item.type;
+        }
         if ("jar".equals(item.type)) return "j:" + item.jsonUrl.trim() + "|" + item.siteKey.trim() + "|" + item.api.trim();
         if ("caiji".equals(item.type) && !TextUtils.isEmpty(item.api)) return "a:" + item.api.trim();
         if (!TextUtils.isEmpty(item.url)) return "u:" + item.url.trim();
@@ -564,7 +571,8 @@ public class TyAppActivity extends Activity {
     private String pendingFingerprint(Pending pending) {
         if (!TextUtils.isEmpty(pending.fingerprint)) return pending.fingerprint;
         String fp = "";
-        if ("jar".equals(pending.type)) fp = "j:" + (pending.jsonUrl == null ? "" : pending.jsonUrl.trim()) + "|" + (pending.siteKey == null ? "" : pending.siteKey.trim()) + "|" + (pending.api == null ? "" : pending.api.trim());
+        if (!TextUtils.isEmpty(pending.jsonUrl) && !TextUtils.isEmpty(pending.siteKey)) fp = "s:" + pending.jsonUrl.trim() + "|" + pending.siteKey.trim() + "|" + pending.type;
+        else if ("jar".equals(pending.type)) fp = "j:" + (pending.jsonUrl == null ? "" : pending.jsonUrl.trim()) + "|" + (pending.siteKey == null ? "" : pending.siteKey.trim()) + "|" + (pending.api == null ? "" : pending.api.trim());
         else if ("caiji".equals(pending.type) && !TextUtils.isEmpty(pending.api)) fp = "a:" + pending.api.trim();
         else if (!TextUtils.isEmpty(pending.url)) fp = "u:" + pending.url.trim();
         else if (!TextUtils.isEmpty(pending.downloadLink)) fp = "u:" + pending.downloadLink.trim();
@@ -628,13 +636,7 @@ public class TyAppActivity extends Activity {
         }
         LinearLayout cancelRow = new LinearLayout(this);
         cancelRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button cancel = new Button(this);
-        cancel.setText("取消");
-        cancel.setTextColor(FG);
-        cancel.setTextSize(15);
-        cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CHIP_BG, 12));
-        cancel.setOnClickListener(v -> {
+        Button cancel = cancelButton(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         cancelRow.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
@@ -667,13 +669,7 @@ public class TyAppActivity extends Activity {
         }
         LinearLayout cancelRow = new LinearLayout(this);
         cancelRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button cancel = new Button(this);
-        cancel.setText("取消");
-        cancel.setTextColor(FG);
-        cancel.setTextSize(15);
-        cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CHIP_BG, 12));
-        cancel.setOnClickListener(v -> {
+        Button cancel = cancelButton(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         cancelRow.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
@@ -827,6 +823,40 @@ public class TyAppActivity extends Activity {
         return d;
     }
 
+    /** 统一圆角裁切：背景、outline、阴影形状一致，避免默认 Button 阴影在圆角外露月牙。 */
+    private void applyRoundedOutline(View view, int radiusDp) {
+        view.setElevation(0);
+        view.setTranslationZ(0);
+        view.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline outline) {
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(radiusDp));
+            }
+        });
+        view.setClipToOutline(true);
+    }
+
+    /** 自绘按钮去默认 Material elevation/stateListAnimator，只保留圆角底色与按压反馈。 */
+    private void flattenButton(Button button, int radiusDp) {
+        button.setStateListAnimator(null);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        applyRoundedOutline(button, radiusDp);
+    }
+
+    private Button cancelButton(View.OnClickListener click) {
+        Button cancel = new Button(this);
+        cancel.setText("取消");
+        cancel.setTextColor(FG);
+        cancel.setTextSize(15);
+        cancel.setAllCaps(false);
+        cancel.setBackground(rounded(CHIP_BG, 12));
+        flattenButton(cancel, 12);
+        cancel.setOnClickListener(click);
+        return cancel;
+    }
+
     private TextView text(String s, float size, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(s);
@@ -843,6 +873,7 @@ public class TyAppActivity extends Activity {
         b.setTextSize(15);
         b.setAllCaps(false);
         b.setBackground(rounded(RED, 12));
+        flattenButton(b, 12);
         b.setOnClickListener(click);
         return b;
     }
@@ -856,6 +887,7 @@ public class TyAppActivity extends Activity {
         GradientDrawable inputBg = rounded(INPUT_BG, 10);
         inputBg.setStroke(dp(1), STROKE);
         e.setBackground(inputBg);
+        applyRoundedOutline(e, 10);
         e.setPadding(dp(12), dp(10), dp(12), dp(10));
         return e;
     }
@@ -889,6 +921,7 @@ public class TyAppActivity extends Activity {
         downloadBar = new LinearLayout(this);
         downloadBar.setOrientation(LinearLayout.VERTICAL);
         downloadBar.setBackground(cardBg(14));
+        applyRoundedOutline(downloadBar, 14);
         downloadBar.setPadding(dp(16), dp(12), dp(16), dp(12));
         downloadBar.setVisibility(downloadRunning.get() ? View.VISIBLE : View.GONE);
         LinearLayout downloadRow = new LinearLayout(this);
@@ -919,6 +952,7 @@ public class TyAppActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBg(14));
+        applyRoundedOutline(card, 14);
         card.setPadding(dp(16), dp(16), dp(16), dp(16));
         LinearLayout cardTitle = new LinearLayout(this);
         cardTitle.setOrientation(LinearLayout.HORIZONTAL);
@@ -929,9 +963,9 @@ public class TyAppActivity extends Activity {
                         + "文件导入：选单个或多个源文件。\n"
                         + "目录导入：选整个文件夹，递归批量导入。\n"
                         + "粘贴导入：把源代码直接粘贴进来。\n"
-                        + "网络导入：粘贴带 .py/.js/.html 后缀的直链（一行一个可批量），可下载存本地，也可在线引用不下载。不支持短链。\n"
+                        + "网络导入：粘贴 .py/.js/.html 直链、json 接口或域名型接口地址（一行一个可批量），可下载存本地，也可在线引用不下载。\n"
                         + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址、jar 按接口+原站key+api），重复的标「已存在」默认不勾，勾上重新导入就是全字段对比更新（源名/key 不动）；「已导入源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
-                        + "json 抽源：网络导入粘贴 json 接口地址，抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站勾选导入，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。\n"
+                        + "接口抽源：网络导入粘贴 json 或域名型接口地址（无后缀、跳转、伪装图片后缀都按内容识别），抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）与 csp_ jar 站勾选导入，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。\n"
                         + "在线引用与下载导入：勾选后二选一。在线引用只记地址，点开/刷新时全字段现读上游最新值（api/ext/playUrl/jar/md5），自动跟更新。下载导入把 py/js/html/jar 文件单线程逐个下到本地（采集记配置），断网能用，但不自动跟更新，上游变了列表标「有更新」，重新下载覆盖。\n"
                         + "限流：下载间隔 2-3 秒随机、装正常拉取，碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰就停下报数，不硬撞封接口。下载在后台跑有进度条，可取消，已下的正常进列表。\n"
                         + "自动备份：源清单每次改动自动备份三份轮换，清单损坏自动恢复；点「已导入源」旁倒三角或长按标题，可手动退回上一步/更早一份。"));
@@ -977,6 +1011,7 @@ public class TyAppActivity extends Activity {
         TextView triangle = text("▾", 14, FG2, true);
         triangle.setGravity(Gravity.CENTER);
         triangle.setBackground(rounded(CHIP_BG, 12));
+        applyRoundedOutline(triangle, 12);
         triangle.setOnClickListener(v -> showRestoreMenu());
         LinearLayout.LayoutParams triangleLp = new LinearLayout.LayoutParams(dp(32), dp(32));
         triangleLp.leftMargin = dp(6);
@@ -989,6 +1024,7 @@ public class TyAppActivity extends Activity {
         refresh.setSingleLine(true);
         refresh.setPadding(dp(14), 0, dp(14), 0);
         refresh.setBackground(rounded(CHIP_BG, 12));
+        applyRoundedOutline(refresh, 12);
         refresh.setOnClickListener(v -> refreshAllJar());
         LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
         refreshLp.rightMargin = dp(4);
@@ -1000,6 +1036,7 @@ public class TyAppActivity extends Activity {
         dedup.setSingleLine(true);
         dedup.setPadding(dp(14), 0, dp(14), 0);
         dedup.setBackground(rounded(CHIP_BG, 12));
+        applyRoundedOutline(dedup, 12);
         dedup.setOnClickListener(v -> checkDuplicates());
         LinearLayout.LayoutParams dedupLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
         dedupLp.rightMargin = dp(4);
@@ -1016,6 +1053,7 @@ public class TyAppActivity extends Activity {
         GradientDrawable searchBg = rounded(INPUT_BG, 12);
         searchBg.setStroke(dp(1), STROKE);
         searchInput.setBackground(searchBg);
+        applyRoundedOutline(searchInput, 12);
         searchInput.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
         searchLp.bottomMargin = dp(12);
@@ -1041,6 +1079,7 @@ public class TyAppActivity extends Activity {
         selectBar.setOrientation(LinearLayout.HORIZONTAL);
         selectBar.setGravity(Gravity.CENTER_VERTICAL);
         selectBar.setBackground(rounded(SELECT_BG, 12));
+        applyRoundedOutline(selectBar, 12);
         selectBar.setPadding(dp(14), dp(8), dp(6), dp(8));
         selectBar.setVisibility(View.GONE);
         selectCount = text("已选 0", 14, FG, true);
@@ -1109,6 +1148,7 @@ public class TyAppActivity extends Activity {
         d.setShape(GradientDrawable.OVAL);
         d.setColor(RED);
         t.setBackground(d);
+        applyRoundedOutline(t, 23);
         t.setElevation(dp(6));
         return t;
     }
@@ -1122,6 +1162,7 @@ public class TyAppActivity extends Activity {
 
     private void paintTab(TextView t, boolean selected) {
         t.setBackground(rounded(selected ? RED : CHIP_BG, 12));
+        applyRoundedOutline(t, 12);
         t.setTextColor(selected ? Color.WHITE : FG2);
     }
 
@@ -1297,6 +1338,7 @@ public class TyAppActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(rounded(DIALOG_BG, 20));
+        applyRoundedOutline(box, 20);
         box.setPadding(dp(20), dp(20), dp(20), dp(16));
         TextView title = text("", 18, FG, true);
         box.addView(title);
@@ -1349,6 +1391,7 @@ public class TyAppActivity extends Activity {
                     tagText.setGravity(Gravity.CENTER);
                     tagText.setPadding(dp(8), dp(3), dp(8), dp(3));
                     tagText.setBackground(rounded(CHIP_BG, 8));
+                    applyRoundedOutline(tagText, 8);
                     row.addView(tagText);
                     row.setTag(new Object[]{check, nameText, tagText});
                 }
@@ -1371,13 +1414,7 @@ public class TyAppActivity extends Activity {
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         buttonLp.topMargin = dp(14);
-        Button cancel = new Button(this);
-        cancel.setText("取消");
-        cancel.setTextColor(FG);
-        cancel.setTextSize(15);
-        cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CHIP_BG, 12));
-        cancel.setOnClickListener(v -> {
+        Button cancel = cancelButton(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(48), 1);
@@ -1403,6 +1440,7 @@ public class TyAppActivity extends Activity {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setElevation(0);
             int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
@@ -1433,6 +1471,7 @@ public class TyAppActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setBackground(selectMode && checked ? rounded(SELECT_BG, 14) : cardBg(14));
+            applyRoundedOutline(row, 14);
             row.setPadding(dp(16), dp(8), dp(10), dp(8));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.bottomMargin = dp(8);
@@ -1584,9 +1623,9 @@ public class TyAppActivity extends Activity {
     private int refreshItem(LocalItem item) {
         if (TextUtils.isEmpty(item.jsonUrl)) return REFRESH_FAIL;
         try {
-            String[] fetched = fetchUrl(item.jsonUrl, 8000, 12000);
+            String[] fetched = fetchConfig(item.jsonUrl, 8000, 12000);
             List<Pending> pendings = new ArrayList<>();
-            parseJsonSources(fetched[2], fetched[0], pendings, new int[]{0});
+            parseJsonSources(fetched[1], fetched[0], item.jsonUrl, pendings, new int[]{0});
             Pending match = null;
             for (Pending pending : pendings) {
                 boolean keyMatch = !TextUtils.isEmpty(item.siteKey)
@@ -1628,7 +1667,7 @@ public class TyAppActivity extends Activity {
         List<LocalItem> targets = new ArrayList<>();
         for (LocalItem item : items) if (!TextUtils.isEmpty(item.jsonUrl)) targets.add(item);
         if (targets.isEmpty()) {
-            toast("没有可刷新的源（从 json 接口抽的源才能刷新）");
+            toast("没有可刷新的源（从接口抽的源才能刷新）");
             return;
         }
         toast("正在刷新 " + targets.size() + " 个源…");
@@ -2059,7 +2098,7 @@ public class TyAppActivity extends Activity {
                         // 本地 json 抽源：相对路径拼不出服务器地址的源不可选，写直链的才可选。
                         String jsonText = readAllText(uri);
                         if (!TextUtils.isEmpty(jsonText)) {
-                            parseJsonSources(jsonText, null, pendings, skipped);
+                            parseJsonSources(jsonText, null, "", pendings, skipped);
                             fromJson[0] = true;
                         }
                         continue;
@@ -2110,8 +2149,9 @@ public class TyAppActivity extends Activity {
      * 在线 js 只认 cat：drpy js 跳过计数（本地 js 不走这里、不筛）。
      * 抽出的源勾选后可选在线引用或单线程下载导入，全类型记来源 json+原站 key 供全字段对比。
      */
-    private void parseJsonSources(String jsonText, String baseUrl, List<Pending> out, int[] skipped) throws Exception {
-        JSONObject root = new JSONObject(jsonText);
+    private void parseJsonSources(String jsonText, String baseUrl, String configSourceUrl,
+                                  List<Pending> out, int[] skipped) throws Exception {
+        JSONObject root = new JSONObject(cleanConfigText(jsonText));
         JSONArray sites = root.optJSONArray("sites");
         if (sites == null) throw new Exception("json 里没有 sites 站源列表");
         String topSpider = root.optString("spider").trim();
@@ -2189,7 +2229,7 @@ public class TyAppActivity extends Activity {
             }
             pending.playUrl = obj.optString("playUrl");
             // 全类型都记来源 json + 原站 key：在线点开/刷新全字段现读、下载版比对更新都靠它。
-            pending.jsonUrl = baseUrl == null ? "" : baseUrl;
+            pending.jsonUrl = configSourceUrl == null ? "" : configSourceUrl;
             pending.siteKey = key;
             if (jarSite) {
                 pending.api = api;
@@ -2234,10 +2274,11 @@ public class TyAppActivity extends Activity {
 
     /** api 是直链原样用；相对路径按 json 地址目录拼；本地 json 无基准返回 null。 */
     private static String resolveApiUrl(String api, String baseUrl) {
-        if (api.startsWith("http://") || api.startsWith("https://")) return api;
+        String value = api == null ? "" : api.trim();
+        if (value.startsWith("http://") || value.startsWith("https://")) return normalizeHttpUrl(value);
         if (TextUtils.isEmpty(baseUrl)) return null;
         try {
-            return new URL(new URL(baseUrl), api).toString();
+            return normalizeHttpUrl(new URL(new URL(normalizeHttpUrl(baseUrl)), value).toString());
         } catch (Exception e) {
             return null;
         }
@@ -2404,6 +2445,7 @@ public class TyAppActivity extends Activity {
         d.setColor(CHIP_BG);
         d.setStroke(dp(1), STROKE);
         t.setBackground(d);
+        applyRoundedOutline(t, 11);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(22), dp(22));
         lp.leftMargin = dp(8);
         t.setLayoutParams(lp);
@@ -2422,11 +2464,11 @@ public class TyAppActivity extends Activity {
         holder[0] = showBox(title, text(body, 14, FG, false), row);
     }
 
-    /** 网络导入：粘贴直链/json 接口地址，解析勾选后选在线引用或下载导入。 */
+    /** 网络导入：粘贴直链/json/域名型接口地址，解析勾选后选在线引用或下载导入。 */
     private void networkDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        EditText linkInput = input("粘贴带 .py/.js/.html 后缀的直链或 json 接口地址，一行一个可批量");
+        EditText linkInput = input("粘贴 .py/.js/.html 直链、json 接口或域名型接口地址，一行一个可批量");
         linkInput.setMinLines(3);
         linkInput.setGravity(Gravity.TOP);
         // 限高：批量粘贴再多链接也不撑满弹窗，框内滚动，按钮固定可见。
@@ -2445,7 +2487,7 @@ public class TyAppActivity extends Activity {
                 if (!link.isEmpty()) links.add(link);
             }
             if (links.isEmpty()) {
-                toast("先粘贴带后缀的直链或 json 接口地址，一行一个");
+                toast("先粘贴直链或接口地址，一行一个");
                 return;
             }
             if (holder[0] != null) holder[0].dismiss();
@@ -2453,22 +2495,16 @@ public class TyAppActivity extends Activity {
         });
         row.addView(parse, new LinearLayout.LayoutParams(0, dp(48), 1));
         row.addView(helpMark("网络导入说明",
-                "粘贴带 .py/.js/.html 后缀的直链或 json 接口地址（一行一个可批量，不支持短链），解析出源后勾选，底部选「在线引用」或「下载导入」。\n\n"
+                "粘贴 .py/.js/.html 直链、json 接口或域名型接口地址（一行一个可批量；域名/短链/跳转地址按内容识别接口配置），解析出源后勾选，底部选「在线引用」或「下载导入」。\n\n"
                         + "在线引用：只记地址，点开/刷新全字段现读上游最新值，自动跟更新；断网或上游失效就用不了。\n"
                         + "下载导入：单线程逐个把 py/js/html/jar 下到本地（采集记配置），间隔 2-3 秒随机防限流，后台进度可取消；断网能用，但不自动跟更新，上游变了标「有更新」，重新下载覆盖。\n"
                         + "限流：碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰停下报数，不硬撞封接口。\n"
-                        + "json 抽源含 py/js/html、采集站、csp_cfty 网页站与 csp_ jar 站，混合接口一个清单带类型筛选；在线 js 只认 cat，drpy js 跳过。"));
+                        + "接口抽源含 py/js/html、采集站、csp_cfty 网页站与 csp_ jar 站，混合接口一个清单带类型筛选；在线 js 只认 cat，drpy js 跳过。"));
         box.addView(row, rowLp);
 
         LinearLayout cancelRow = new LinearLayout(this);
         cancelRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button cancel = new Button(this);
-        cancel.setText("取消");
-        cancel.setTextColor(FG);
-        cancel.setTextSize(15);
-        cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CHIP_BG, 12));
-        cancel.setOnClickListener(v -> {
+        Button cancel = cancelButton(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         cancelRow.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
@@ -2476,37 +2512,42 @@ public class TyAppActivity extends Activity {
     }
 
     /**
-     * 网络导入：直链 + json 接口抽源统一解析成勾选清单，勾选后底部选在线引用/下载导入。
-     * json 只拉 json 本身抽源；源文件下载在勾选确认后单线程逐个下，没勾的不拉取。
+     * 网络导入：直链 + 接口抽源统一解析成勾选清单，勾选后底部选在线引用/下载导入。
+     * .py/.js/.html 按直链源处理；其余 http(s) 地址（json、域名、短链、跳转、
+     * 伪装后缀）拉取后按内容嗅探接口配置。源文件下载在勾选确认后单线程逐个下。
      */
     private void startNetworkImport(List<String> links) {
         List<String> sourceLinks = new ArrayList<>();
-        List<String> jsonLinks = new ArrayList<>();
+        List<String> configLinks = new ArrayList<>();
         List<String> failed = new ArrayList<>();
         for (String link : links) {
-            String fileName = fileNameOfUrl(link);
-            boolean http = link.startsWith("http://") || link.startsWith("https://");
-            if (http && fileName.toLowerCase(Locale.ROOT).endsWith(".json")) jsonLinks.add(link);
-            else if (http && isSourceFile(fileName)) sourceLinks.add(link);
-            else failed.add(link + "（不是带 .py/.js/.html 后缀的直链或 json 接口地址，不支持短链）");
+            String normalized = normalizeHttpUrl(link);
+            boolean http = normalized.startsWith("http://") || normalized.startsWith("https://");
+            String fileName = fileNameOfUrl(normalized);
+            if (http && isSourceFile(fileName)) sourceLinks.add(normalized);
+            else if (http && fileName.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                failed.add(link + "（不支持粘贴 jar 直链，请粘贴接口地址抽源）");
+            } else if (http) configLinks.add(normalized);
+            else failed.add(link + "（不是 http/https 直链或接口地址）");
         }
-        if (sourceLinks.isEmpty() && jsonLinks.isEmpty()) {
-            toast("没有可用的链接：只支持带 .py/.js/.html 后缀的直链或 json 接口地址，不支持短链");
+        if (sourceLinks.isEmpty() && configLinks.isEmpty()) {
+            toast("没有可用的链接：请粘贴 .py/.js/.html 直链或接口地址");
             return;
         }
-        toast(jsonLinks.isEmpty() ? "正在整理…" : "正在拉取 json 抽源…");
+        toast(configLinks.isEmpty() ? "正在整理…" : "正在拉取接口抽源…");
         new Thread(() -> {
             List<Pending> pendings = new ArrayList<>();
             int[] skipped = {0};
             for (String link : sourceLinks) pendings.add(onlinePending(link));
-            for (String jsonLink : jsonLinks) {
+            for (String configLink : configLinks) {
                 try {
-                    String[] fetched = fetchUrl(jsonLink, 10000, 15000);
-                    // 相对路径按 json 最终地址目录拼（跟跳转后的真实地址）。
-                    parseJsonSources(fetched[2], fetched[0], pendings, skipped);
+                    String[] fetched = fetchConfig(configLink, 10000, 15000);
+                    // 相对路径按最终配置地址拼；来源身份保留用户粘贴的入口地址，
+                    // 上游以后换跳转目标，刷新/防重仍认同一个入口。
+                    parseJsonSources(fetched[1], fetched[0], configLink, pendings, skipped);
                 } catch (Exception e) {
                     synchronized (failed) {
-                        failed.add(jsonLink + "（json 拉取/解析失败：" + e.getMessage() + "）");
+                        failed.add(configLink + "（接口拉取/解析失败：" + e.getMessage() + "）");
                     }
                 }
             }
@@ -2514,7 +2555,14 @@ public class TyAppActivity extends Activity {
             int total = pendings.size() + skipped[0] + failed.size();
             runOnUiThread(() -> {
                 if (pendings.isEmpty()) {
-                    toast("没抽到可导入的源" + (note == null ? "" : "，" + note));
+                    String msg = "没抽到可导入的源" + (note == null ? "" : "，" + note);
+                    toast(msg);
+                    if (!failed.isEmpty()) {
+                        StringBuilder body = new StringBuilder(msg);
+                        body.append("\n\n失败的链接：\n");
+                        for (String f : failed) body.append("· ").append(f).append("\n");
+                        showInfoDialog("导入结果", body.toString());
+                    }
                     return;
                 }
                 showChecklist(pendings, note, true,
@@ -2933,7 +2981,7 @@ public class TyAppActivity extends Activity {
 
     private static String fileNameOfUrl(String link) {
         try {
-            String path = new URL(link).getPath();
+            String path = new URL(normalizeHttpUrl(link)).getPath();
             int slash = path.lastIndexOf('/');
             String name = slash >= 0 ? path.substring(slash + 1) : path;
             return Uri.decode(name);
@@ -2952,11 +3000,14 @@ public class TyAppActivity extends Activity {
     private static class CancelledException extends Exception {
     }
 
-    /** 正常拉取的请求头：跟壳子点开站源一样，不带批量下载特征。 */
+    /**
+     * 正常拉取的请求头：与壳子点播用 OkHttp 拉 Vod 配置一致。
+     * 域名型接口常按 UA 分流（浏览器 UA 给落地页、okhttp UA 给真配置），
+     * 这里不能伪装浏览器。OkHttp 版本与 gradle/libs.versions.toml 对齐。
+     */
     private static void applyNormalHeaders(HttpURLConnection conn) {
-        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+        conn.setRequestProperty("User-Agent", "okhttp/5.4.0");
         conn.setRequestProperty("Accept", "*/*");
-        conn.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9");
     }
 
     /**
@@ -2964,7 +3015,7 @@ public class TyAppActivity extends Activity {
      * 429/403 抛 RateLimitException；下载取消标志置位时抛 CancelledException（半截丢弃）。
      */
     private Object[] fetchBytes(String link, int connectTimeout, int readTimeout, int maxBytes, boolean cancellable) throws Exception {
-        String current = link;
+        String current = normalizeHttpUrl(link);
         for (int hop = 0; hop < 6; hop++) {
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
@@ -2976,7 +3027,7 @@ public class TyAppActivity extends Activity {
                 String location = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (TextUtils.isEmpty(location)) throw new Exception("跳转地址为空");
-                current = new URL(new URL(current), location).toString();
+                current = normalizeHttpUrl(new URL(new URL(current), location).toString());
                 continue;
             }
             if (code == 429 || code == 403) {
@@ -3008,6 +3059,249 @@ public class TyAppActivity extends Activity {
             }
         }
         throw new Exception("跳转次数太多");
+    }
+
+    /**
+     * 规范化 http(s) 地址：中文域名转 IDNA/punycode，路径/查询里的中文与空格
+     * 百分号编码，已有 %XX 不重复编码。无协议的域名型地址补 http://。
+     * 非 http(s) 原样返回，交给上层报错。
+     */
+    private static String normalizeHttpUrl(String link) {
+        if (link == null) return "";
+        String value = link.trim();
+        if (value.startsWith("//")) value = "http:" + value;
+        else if (!value.contains("://") && value.matches("(?i)[^\\s/]+\\.[^\\s/]+(?:/.*)?")) {
+            value = "http://" + value;
+        }
+        int schemeEnd = value.indexOf("://");
+        if (schemeEnd < 0) return value;
+        String scheme = value.substring(0, schemeEnd).toLowerCase(Locale.ROOT);
+        if (!"http".equals(scheme) && !"https".equals(scheme)) return value;
+        String rest = value.substring(schemeEnd + 3);
+        int authorityEnd = rest.length();
+        for (char c : new char[]{'/', '?', '#'}) {
+            int at = rest.indexOf(c);
+            if (at >= 0 && at < authorityEnd) authorityEnd = at;
+        }
+        String authority = rest.substring(0, authorityEnd);
+        String tail = rest.substring(authorityEnd);
+        String userInfo = "";
+        int atSign = authority.lastIndexOf('@');
+        if (atSign >= 0) {
+            userInfo = authority.substring(0, atSign + 1);
+            authority = authority.substring(atSign + 1);
+        }
+        String host = authority;
+        String port = "";
+        if (authority.startsWith("[")) {
+            int close = authority.indexOf(']');
+            if (close >= 0) {
+                host = authority.substring(0, close + 1);
+                port = authority.substring(close + 1);
+            }
+        } else {
+            int colon = authority.lastIndexOf(':');
+            if (colon > 0 && authority.substring(colon + 1).matches("\\d+")) {
+                host = authority.substring(0, colon);
+                port = authority.substring(colon);
+            }
+            try {
+                host = IDN.toASCII(host, IDN.ALLOW_UNASSIGNED);
+            } catch (Exception ignored) {
+                // 域名本身不合法时保留原样，拉取阶段给出明确失败。
+            }
+        }
+        return scheme + "://" + userInfo + host + port + encodeUrlTail(tail);
+    }
+
+    /** 只编码 URL 尾部必须编码的字符；保留结构字符与已有 %XX。 */
+    private static String encodeUrlTail(String tail) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < tail.length();) {
+            int cp = tail.codePointAt(i);
+            int width = Character.charCount(cp);
+            if (cp == '%' && i + 2 < tail.length()
+                    && Character.digit(tail.charAt(i + 1), 16) >= 0
+                    && Character.digit(tail.charAt(i + 2), 16) >= 0) {
+                out.append(tail, i, i + 3);
+                i += 3;
+                continue;
+            }
+            if (cp < 128 && cp > 32 && cp != '"' && cp != '<' && cp != '>' && cp != '\\'
+                    && cp != '^' && cp != '`' && cp != '{' && cp != '|' && cp != '}') {
+                out.appendCodePoint(cp);
+            } else {
+                for (byte b : new String(Character.toChars(cp)).getBytes(StandardCharsets.UTF_8)) {
+                    out.append(String.format(Locale.ROOT, "%%%02X", b & 0xff));
+                }
+            }
+            i += width;
+        }
+        return out.toString();
+    }
+
+    /** 清理接口配置文本：去 BOM、字符串外的行注释与块注释、尾逗号。 */
+    private static String cleanConfigText(String text) {
+        if (text == null) return "";
+        String value = text.replace("\uFEFF", "").trim();
+        StringBuilder out = new StringBuilder(value.length());
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (inString) {
+                out.append(c);
+                if (escaped) escaped = false;
+                else if (c == '\\') escaped = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+                out.append(c);
+            } else if (c == '/' && i + 1 < value.length() && value.charAt(i + 1) == '/') {
+                while (i < value.length() && value.charAt(i) != '\n') i++;
+                if (i < value.length()) out.append('\n');
+            } else if (c == '/' && i + 1 < value.length() && value.charAt(i + 1) == '*') {
+                i += 2;
+                while (i + 1 < value.length()
+                        && !(value.charAt(i) == '*' && value.charAt(i + 1) == '/')) i++;
+                i++;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString().replaceAll(",\\s*([}\\]])", "$1").trim();
+    }
+
+    /** 内容是否像 TVBox 接口配置（有 sites 数组），不看后缀/Content-Type。 */
+    private static boolean isConfigText(String text) {
+        try {
+            JSONObject root = new JSONObject(cleanConfigText(text));
+            return root.optJSONArray("sites") != null || root.optJSONArray("urls") != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 拉接口配置并按内容识别，返回 {最终配置地址, 配置文本}。
+     * 域名/短链先跟随 HTTP 跳转；若拿到 HTML 落地页，只在页面明确写出的
+     * 配置地址里有限层数续拉，不做任意网页爬取。限流异常原样上抛。
+     */
+    private String[] fetchConfig(String link, int connectTimeout, int readTimeout) throws Exception {
+        return fetchConfig(link, connectTimeout, readTimeout, 0, new HashSet<>());
+    }
+
+    private String[] fetchConfig(String link, int connectTimeout, int readTimeout,
+                                 int depth, Set<String> visited) throws Exception {
+        String entry = normalizeHttpUrl(link);
+        if (!visited.add(entry)) throw new Exception("接口地址循环跳转");
+        String[] fetched = fetchUrl(entry, connectTimeout, readTimeout);
+        String finalUrl = normalizeHttpUrl(fetched[0]);
+        String text = fetched[2] == null ? "" : fetched[2];
+        if (isConfigText(text)) {
+            String cleaned = cleanConfigText(text);
+            JSONObject root = new JSONObject(cleaned);
+            if (root.optJSONArray("sites") != null) return new String[]{finalUrl, cleaned};
+            // 多仓 depot 配置：urls 里逐个试子接口，第一个能抽的为准。
+            JSONArray urls = root.optJSONArray("urls");
+            Exception last = null;
+            int tried = 0;
+            if (urls != null) {
+                for (int i = 0; i < urls.length() && tried < 5; i++) {
+                    JSONObject item = urls.optJSONObject(i);
+                    String child = item == null ? urls.optString(i) : item.optString("url");
+                    if (TextUtils.isEmpty(child)) continue;
+                    tried++;
+                    try {
+                        String resolved = normalizeHttpUrl(new URL(new URL(finalUrl), child.trim()).toString());
+                        return fetchConfig(resolved, connectTimeout, readTimeout, depth + 1, visited);
+                    } catch (RateLimitException e) {
+                        throw e;
+                    } catch (Exception e) {
+                        last = e;
+                    }
+                }
+            }
+            throw new Exception("多仓接口里没找到可用子接口" + (last == null ? "" : "：" + last.getMessage()));
+        }
+
+        String trimmed = text.replace("\uFEFF", "").trim();
+        if (trimmed.startsWith("{")) {
+            throw new Exception("返回的是 JSON，但没有 sites 站源列表，不是接口配置");
+        }
+        boolean html = trimmed.startsWith("<")
+                || trimmed.toLowerCase(Locale.ROOT).contains("<html")
+                || trimmed.toLowerCase(Locale.ROOT).contains("<meta");
+        if (!html) throw new Exception("返回内容不是接口配置");
+        if (depth >= 2) throw new Exception("落地页跳转层数太多，没找到接口配置");
+
+        List<String> candidates = configCandidates(text, finalUrl);
+        if (candidates.isEmpty()) throw new Exception("返回的是网页落地页，里面没找到接口配置地址");
+        Exception last = null;
+        int tried = 0;
+        for (String candidate : candidates) {
+            if (visited.contains(candidate) || tried >= 5) continue;
+            tried++;
+            try {
+                return fetchConfig(candidate, connectTimeout, readTimeout, depth + 1, visited);
+            } catch (RateLimitException e) {
+                throw e;
+            } catch (Exception e) {
+                last = e;
+            }
+        }
+        throw new Exception("落地页里的配置地址拉取失败"
+                + (last == null ? "" : "：" + last.getMessage()));
+    }
+
+    /** 从落地页提取明确的候选配置地址，按 json/config/tvbox 特征排序。 */
+    private static List<String> configCandidates(String html, String baseUrl) {
+        Map<String, Integer> scored = new LinkedHashMap<>();
+        String[] patterns = {
+                "(?i)(?:href|src|action)\\s*=\\s*[\"']([^\"']+)[\"']",
+                "(?i)content\\s*=\\s*[\"'][^\"']*url\\s*=\\s*([^\"';]+)[\"']",
+                "(?i)(?:window\\.)?location(?:\\.href)?\\s*=\\s*[\"']([^\"']+)[\"']",
+                "(?i)[\"'](https?://[^\"'\\s<>]+)[\"']",
+                "(?i)(https?://[^\\s<>\"']+)"
+        };
+        for (String regex : patterns) {
+            Matcher matcher = Pattern.compile(regex).matcher(html);
+            while (matcher.find()) {
+                String raw = matcher.group(1).replace("&amp;", "&").trim()
+                        .replaceAll("[\\),.;]+$", "");
+                if (raw.isEmpty() || raw.startsWith("#") || raw.startsWith("javascript:")
+                        || raw.startsWith("mailto:") || raw.startsWith("data:")) continue;
+                String resolved;
+                try {
+                    resolved = normalizeHttpUrl(new URL(new URL(baseUrl), raw).toString());
+                } catch (Exception e) {
+                    continue;
+                }
+                if (!resolved.startsWith("http://") && !resolved.startsWith("https://")) continue;
+                String lower = resolved.toLowerCase(Locale.ROOT);
+                String path = lower.split("[?#]", 2)[0];
+                if (path.endsWith(".css") || path.endsWith(".ico") || path.endsWith(".png")
+                        || path.endsWith(".gif") || path.endsWith(".svg") || path.endsWith(".woff")
+                        || path.endsWith(".woff2") || path.endsWith(".py") || path.endsWith(".js")
+                        || path.endsWith(".html") || path.endsWith(".htm")) continue;
+                int score = 0;
+                if (path.endsWith(".json")) score += 100;
+                if (lower.contains("tvbox")) score += 50;
+                if (lower.contains("config")) score += 40;
+                if (lower.contains("/api")) score += 20;
+                if (lower.contains("vod")) score += 10;
+                if (path.endsWith(".jpg") || path.endsWith(".jpeg")) score += 5;
+                Integer old = scored.get(resolved);
+                if (old == null || score > old) scored.put(resolved, score);
+            }
+        }
+        List<Map.Entry<String, Integer>> entries = new ArrayList<>(scored.entrySet());
+        entries.sort((a, b) -> Integer.compare(b.getValue(), a.getValue()));
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, Integer> entry : entries) out.add(entry.getKey());
+        return out;
     }
 
     /** 下载带后缀直链（服务器跳转照跟），返回 {最终地址, Content-Disposition 文件名, 内容}。 */
@@ -3118,6 +3412,7 @@ public class TyAppActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(rounded(DIALOG_BG, 20));
+        applyRoundedOutline(box, 20);
         box.setPadding(dp(20), dp(20), dp(20), dp(16));
         TextView title = text("", 18, FG, true);
         box.addView(title);
@@ -3198,6 +3493,7 @@ public class TyAppActivity extends Activity {
                     tagText.setGravity(Gravity.CENTER);
                     tagText.setPadding(dp(8), dp(3), dp(8), dp(3));
                     tagText.setBackground(rounded(CHIP_BG, 8));
+                    applyRoundedOutline(tagText, 8);
                     row.addView(tagText);
                     row.setTag(new Object[]{check, nameText, tagText, existsText});
                 }
@@ -3261,13 +3557,7 @@ public class TyAppActivity extends Activity {
         buttonRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         buttonLp.topMargin = dp(14);
-        Button cancel = new Button(this);
-        cancel.setText("取消");
-        cancel.setTextColor(FG);
-        cancel.setTextSize(15);
-        cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CHIP_BG, 12));
-        cancel.setOnClickListener(v -> {
+        Button cancel = cancelButton(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         buttonRow.addView(cancel, new LinearLayout.LayoutParams(0, dp(48), 1));
@@ -3281,6 +3571,7 @@ public class TyAppActivity extends Activity {
             GradientDrawable onlineBg = rounded(CARD, 12);
             onlineBg.setStroke(dp(1), RED);
             online.setBackground(onlineBg);
+            flattenButton(online, 12);
             online.setOnClickListener(v -> {
                 List<Pending> selected = new ArrayList<>();
                 for (int i = 0; i < pendings.size(); i++) if (checked[i]) selected.add(pendings.get(i));
@@ -3330,6 +3621,7 @@ public class TyAppActivity extends Activity {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setElevation(0);
             int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
@@ -3552,13 +3844,7 @@ public class TyAppActivity extends Activity {
         final AlertDialog[] holder = new AlertDialog[1];
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        Button cancel = new Button(this);
-        cancel.setText("取消");
-        cancel.setTextColor(FG);
-        cancel.setTextSize(15);
-        cancel.setAllCaps(false);
-        cancel.setBackground(rounded(CHIP_BG, 12));
-        cancel.setOnClickListener(v -> {
+        Button cancel = cancelButton(v -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         Button positive = button(positiveText, v -> {
@@ -3578,6 +3864,7 @@ public class TyAppActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(rounded(DIALOG_BG, 20));
+        applyRoundedOutline(box, 20);
         box.setPadding(dp(20), dp(20), dp(20), dp(16));
         box.addView(text(title, 18, FG, true));
         ScrollView contentScroll = new ScrollView(this);
@@ -3603,6 +3890,7 @@ public class TyAppActivity extends Activity {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            window.setElevation(0);
             int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
