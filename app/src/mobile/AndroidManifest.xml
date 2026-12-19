@@ -237,10 +237,18 @@
 
         <activity
             android:name="com.cfty.tv.app.TyAppActivity"
-            android:exported="true"
+            android:exported="false"
             android:launchMode="singleTask"
             android:label="应用"
             android:parentActivityName=".ui.activity.HomeActivity" />
+
+        <!-- 第七十三刀：外部导入无界面中转页，接住内容生成一次性令牌后立刻退出，不留最近任务痕迹。 -->
+        <activity
+            android:name="com.cfty.tv.app.TyImportActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- 分享/打开 .py/.js/.html 的入口别名：标签只用「天扬影视」，不再出现「导入源」假 App 名。
              主页入口同名打开 .py/.js/.html 也转导入，两个入口行为一致。 -->
@@ -249,7 +257,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="天扬影视"
-            android:targetActivity="com.cfty.tv.app.TyAppActivity">
+            android:targetActivity="com.cfty.tv.app.TyImportActivity">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
