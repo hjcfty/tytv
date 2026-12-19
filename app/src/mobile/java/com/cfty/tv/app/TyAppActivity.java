@@ -202,9 +202,10 @@ public class TyAppActivity extends Activity {
     /** 下载完成时页面不存在：完成提示先存着，下次进应用页再弹。 */
     private static volatile String pendingDownloadMsg;
     private static volatile List<String> pendingDownloadFailed;
-    /** 第七十一刀：外部导入短时去重，同一张导入单被重复转发时只处理一次。 */
-    private static volatile String lastIncomingKey = "";
-    private static volatile long lastIncomingAt;
+    /** 第七十三刀：当前导入令牌与弹窗单例，同一令牌只弹一个确认窗。 */
+    private String activeTokenId;
+    private String dialogTokenId;
+    private AlertDialog importDialog;
     /** 单例提示：新提示替换旧提示，不排队叠加。 */
     private Toast currentToast;
 
@@ -667,7 +668,12 @@ public class TyAppActivity extends Activity {
         applyBarColors();
         buildUi();
         migrateOldInjected();
-        if (savedInstanceState == null) handleIncoming(getIntent());
+        handleIncoming(getIntent());
+        // 未决令牌进程被杀后回来恢复同一弹窗；已决永不复活。
+        if (activeTokenId == null) {
+            TyImportTokenStore.Record pending = TyImportTokenStore.latestPending(this);
+            if (pending != null) processToken(pending);
+        }
     }
 
     @Override
@@ -1072,7 +1078,7 @@ public class TyAppActivity extends Activity {
                         + "目录导入：选整个文件夹，递归批量导入。\n"
                         + "粘贴导入：把源代码直接粘贴进来。\n"
                         + "网络导入：粘贴 .py/.js/.html 直链、json 接口或域名型接口地址（一行一个可批量），可下载存本地，也可在线引用不下载。\n"
-                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址、抽源按来源+原站key+类型），重复的标「已存在」默认不勾，勾上重新导入就是全字段对比更新（源名/key 不动）；「已导入源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
+                        + "防重：导入前自动筛选重复（本地源按内容、在线引用按直链、采集按接口网址、抽源按来源+原站key+类型）。单个打开/分享/粘贴到已存在的源不再弹覆盖窗，直接打开已有源；批量清单里重复的标「已存在」默认不勾，勾上重新导入就是全字段对比更新（源名/key 不动）；「已导入源」行「清空」左边的「查重复」可清理已导入的重复源。\n"
                         + "接口抽源：网络导入粘贴 json 或域名型接口地址（无后缀、跳转、伪装图片后缀都按内容识别），抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）勾选导入，csp_ jar 站跳过不抽，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。\n"
                         + "在线引用与下载导入：勾选后二选一。在线引用只记地址与原站配置快照，点开直接用快照秒开，不自动检查更新；源不能用了点「已导入源」行「刷新」手动检查（按接口分组每份配置只拉一次，全字段比对更新）。下载导入把 py/js/html 文件单线程逐个下到本地（采集记配置），断网能用，手动刷新发现上游变了列表标「有更新」，重新下载覆盖。下载中途退出/取消/被杀，进应用页可继续下载只补未完成。\n"
                         + "限流：下载间隔 2-3 秒随机、装正常拉取，碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰就停下报数，不硬撞封接口。下载在后台跑有进度条，可取消，已下的正常进列表。\n"
@@ -2142,45 +2148,89 @@ public class TyAppActivity extends Activity {
     }
 
     /**
-     * 第七十一刀：导入单只处理一次。处理前先把 action/data/extra 摘掉并换空 intent，
-     * 配置回调或页面重入再拿到同一张单也不会重复弹防重窗；同一 Uri 两秒内
-     * 重复到达（重复转发）直接忽略，不同文件连续导入不受影响。
+     * 第七十三刀：应用页只认一次性令牌。外部原始单只进中转页，
+     * 系统重投旧单带历史标志直接忽略；漏网的外部单转交中转页，
+     * 不在本页直接处理，避免任务原始单复活弹窗。
      */
     private void handleIncoming(Intent intent) {
         if (intent == null) return;
+        String tokenId = intent.getStringExtra(TyImportTokenStore.EXTRA_TOKEN);
+        String error = intent.getStringExtra(TyImportTokenStore.EXTRA_ERROR);
         String action = intent.getAction();
-        Uri data = intent.getData();
-        Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-        ArrayList<Uri> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-        String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
-        intent.setAction(null);
-        intent.setData(null);
-        intent.removeExtra(Intent.EXTRA_STREAM);
-        intent.removeExtra(Intent.EXTRA_TEXT);
+        intent.removeExtra(TyImportTokenStore.EXTRA_TOKEN);
+        intent.removeExtra(TyImportTokenStore.EXTRA_ERROR);
         setIntent(new Intent());
+        if (!TextUtils.isEmpty(tokenId)) {
+            TyImportTokenStore.Record record = TyImportTokenStore.load(this, tokenId);
+            if (record == null || !"pending".equals(record.state)) return;
+            if (!TextUtils.isEmpty(error)) toast(error);
+            processToken(record);
+            return;
+        }
         if (action == null) return;
-        String key = action + "|" + data + "|" + stream + "|" + streams
-                + "|" + (shared == null ? "" : sha256(shared.getBytes(StandardCharsets.UTF_8)));
-        long now = System.currentTimeMillis();
-        if (key.equals(lastIncomingKey) && now - lastIncomingAt < 2000) return;
-        lastIncomingKey = key;
-        lastIncomingAt = now;
-        if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
-            if (streams != null && !streams.isEmpty()) readAndConfirm(streams);
-        } else if (Intent.ACTION_SEND.equals(action)) {
-            if (stream != null) {
-                readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(stream)));
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (Intent.ACTION_VIEW.equals(action) || Intent.ACTION_SEND.equals(action)
+                || Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            Intent relay = new Intent(intent);
+            relay.setClass(this, TyImportActivity.class);
+            relay.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(relay);
+        }
+    }
+
+    private void processToken(TyImportTokenStore.Record record) {
+        if (record == null || !"pending".equals(record.state)) return;
+        if (record.id.equals(activeTokenId) && importDialog != null && importDialog.isShowing()) return;
+        activeTokenId = record.id;
+        if (!TextUtils.isEmpty(record.error)) toast(record.error);
+        if ("text".equals(record.kind)) {
+            String text = record.text == null ? "" : record.text.trim();
+            String link = singleHttpLink(text);
+            if (link != null) {
+                List<String> links = new ArrayList<>();
+                links.add(link);
+                startNetworkImport(links, record.id);
                 return;
             }
-            if (!TextUtils.isEmpty(shared)) {
-                String inner = extractSourceName(shared, "py");
-                List<Pending> list = single(inner.isEmpty() ? "分享导入" : inner, shared, "分享文本");
-                list.get(0).noSpider = !shared.contains("class Spider");
-                confirmImport(list);
-            }
-        } else if (Intent.ACTION_VIEW.equals(action) && data != null) {
-            readAndConfirm(new ArrayList<>(java.util.Collections.singletonList(data)));
+            String inner = extractSourceName(text, "py");
+            List<Pending> list = single(inner.isEmpty() ? "分享导入" : inner, text, "分享文本");
+            list.get(0).noSpider = !text.contains("class Spider");
+            confirmImport(list, null, false, record.id);
+            return;
         }
+        List<Uri> uris = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        for (TyImportTokenStore.Item item : record.items) {
+            File file = new File(item.path);
+            if (file.isFile()) {
+                uris.add(Uri.fromFile(file));
+                names.add(item.name);
+            }
+        }
+        if (uris.isEmpty()) {
+            decideToken(record.id);
+            toast("导入失败：暂存文件不存在，请重新打开或分享");
+            return;
+        }
+        readAndConfirm(uris, names, record.id);
+    }
+
+    /** 分享文本正好是一条 http(s) 链接才转网络导入，识别不了仍按源码文本。 */
+    private String singleHttpLink(String text) {
+        if (TextUtils.isEmpty(text) || text.contains(" ") || text.contains("\n")) return null;
+        String value = text.trim();
+        if (!value.startsWith("http://") && !value.startsWith("https://")) return null;
+        return value;
+    }
+
+    private void decideToken(String tokenId) {
+        if (TextUtils.isEmpty(tokenId)) return;
+        TyImportTokenStore.markDecided(this, tokenId);
+        if (tokenId.equals(activeTokenId)) activeTokenId = null;
+    }
+
+    private boolean tokenAlive(String tokenId) {
+        return TextUtils.isEmpty(tokenId) || TyImportTokenStore.isPending(this, tokenId);
     }
 
     private List<Pending> single(String name, String code, String source) {
@@ -2190,14 +2240,21 @@ public class TyAppActivity extends Activity {
     }
 
     private void readAndConfirm(List<Uri> uris) {
+        readAndConfirm(uris, null, null);
+    }
+
+    private void readAndConfirm(List<Uri> uris, List<String> stagedNames, String tokenId) {
         new Thread(() -> {
             List<Pending> pendings = new ArrayList<>();
             int[] skipped = {0};
             boolean[] fromJson = {false};
             String[] readError = {null};
-            for (Uri uri : uris) {
+            for (int uriIndex = 0; uriIndex < uris.size(); uriIndex++) {
+                Uri uri = uris.get(uriIndex);
                 try {
-                    String name = displayName(uri);
+                    String name = stagedNames != null && uriIndex < stagedNames.size()
+                            && !TextUtils.isEmpty(stagedNames.get(uriIndex))
+                            ? stagedNames.get(uriIndex) : displayName(uri);
                     if (name.toLowerCase(Locale.ROOT).endsWith(".json")) {
                         // 本地 json 抽源：相对路径拼不出服务器地址的源不可选，写直链的才可选。
                         String jsonText = readAllText(uri);
@@ -2228,10 +2285,12 @@ public class TyAppActivity extends Activity {
             }
             String note = skipped[0] > 0 ? "跳过 csp_ jar 站/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (pendings.isEmpty()) toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站源"
-                        : "没读到文件内容" + (readError[0] == null ? "" : "：" + readError[0]));
-                else confirmImport(pendings, note, fromJson[0]);
+                if (isFinishing() || isDestroyed() || !tokenAlive(tokenId)) return;
+                if (pendings.isEmpty()) {
+                    decideToken(tokenId);
+                    toast(fromJson[0] ? "json 里没抽到 py/js/html/采集站/csp_cfty 网页站源"
+                            : "没读到文件内容" + (readError[0] == null ? "" : "：" + readError[0]));
+                } else confirmImport(pendings, note, fromJson[0], tokenId);
             });
         }).start();
     }
@@ -2622,7 +2681,7 @@ public class TyAppActivity extends Activity {
                         + "在线引用：只记地址与原站配置快照，点开用快照秒开不自动检查；源不能用了回应用页点「刷新」手动检查更新。断网或上游失效就用不了。\n"
                         + "下载导入：单线程逐个把 py/js/html 下到本地（采集记配置），间隔 2-3 秒随机防限流，后台进度可取消；断网能用，但不自动跟更新，上游变了标「有更新」，重新下载覆盖。\n"
                         + "限流：碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰停下报数，不硬撞封接口。\n"
-                        + "接口抽源含 py/js/html、采集站、csp_cfty 网页站，csp_ jar 站跳过不抽，混合接口一个清单带类型筛选；在线 js 只认 cat，drpy js 跳过。"));
+                        + "只粘一条直链且已在线引用过，不再出勾选清单，直接打开已有源；已有的是下载版或粘多条时仍出清单，可选更新或转换。接口抽源含 py/js/html、采集站、csp_cfty 网页站，csp_ jar 站跳过不抽，混合接口一个清单带类型筛选；在线 js 只认 cat，drpy js 跳过。"));
         box.addView(row, rowLp);
 
         LinearLayout cancelRow = new LinearLayout(this);
@@ -2640,6 +2699,10 @@ public class TyAppActivity extends Activity {
      * 伪装后缀）拉取后按内容嗅探接口配置。源文件下载在勾选确认后单线程逐个下。
      */
     private void startNetworkImport(List<String> links) {
+        startNetworkImport(links, null);
+    }
+
+    private void startNetworkImport(List<String> links, String tokenId) {
         List<String> sourceLinks = new ArrayList<>();
         List<String> configLinks = new ArrayList<>();
         List<String> failed = new ArrayList<>();
@@ -2654,6 +2717,7 @@ public class TyAppActivity extends Activity {
             else failed.add(link + "（不是 http/https 直链或接口地址）");
         }
         if (sourceLinks.isEmpty() && configLinks.isEmpty()) {
+            decideToken(tokenId);
             toast("没有可用的链接：请粘贴 .py/.js/.html 直链或接口地址");
             return;
         }
@@ -2676,8 +2740,41 @@ public class TyAppActivity extends Activity {
             }
             String note = skipped[0] > 0 ? "跳过 csp_ jar 站/drpy js 等不支持的源 " + skipped[0] + " 个（csp_cfty 已抽 html，在线 js 只认 cat）" : null;
             int total = pendings.size() + skipped[0] + failed.size();
+            // 第七十三刀：单条重复在线引用跳过勾选清单直接打开；下载版/多源/带失败保留清单。
+            LocalItem[] direct = {null};
+            if (pendings.size() == 1 && pendings.get(0).selectable
+                    && skipped[0] == 0 && failed.isEmpty()) {
+                Pending only = pendings.get(0);
+                synchronized (LOCK) {
+                    try {
+                        List<LocalItem> local = loadLocal();
+                        String fp = pendingFingerprint(only);
+                        LocalItem existing = fp.isEmpty() ? null : findByFingerprint(local, fp);
+                        boolean fingerprintMatch = existing != null;
+                        if (existing == null) existing = findByUrlOrApi(local, only);
+                        if (existing != null && !existing.downloaded) {
+                            if (fingerprintMatch && !TextUtils.isEmpty(only.siteKey)) {
+                                // 接口抽单源：先全字段更新快照（源名/key 不动）再打开。
+                                applyPendingFields(existing, only);
+                                existing.hasUpdate = false;
+                                saveLocal(local);
+                            }
+                            direct[0] = existing;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
             runOnUiThread(() -> {
+                if (!tokenAlive(tokenId)) return;
+                if (direct[0] != null) {
+                    decideToken(tokenId);
+                    toastShort("已存在，正在打开「" + direct[0].name + "」");
+                    useLocalQuiet(direct[0]);
+                    return;
+                }
                 if (pendings.isEmpty()) {
+                    decideToken(tokenId);
                     String msg = "没抽到可导入的源" + (note == null ? "" : "，" + note);
                     toast(msg);
                     if (!failed.isEmpty()) {
@@ -2688,7 +2785,7 @@ public class TyAppActivity extends Activity {
                     }
                     return;
                 }
-                showChecklist(pendings, note, true,
+                showChecklist(pendings, note, true, tokenId,
                         (selected, download) -> importSelected(selected, download,
                                 total - (pendings.size() - selected.size()), failed, note));
             });
@@ -3170,6 +3267,17 @@ public class TyAppActivity extends Activity {
     private LocalItem findByFingerprint(List<LocalItem> local, String fingerprint) {
         if (TextUtils.isEmpty(fingerprint)) return null;
         for (LocalItem item : local) if (fingerprint.equals(itemFingerprint(item))) return item;
+        return null;
+    }
+
+    /** 单直链二次匹配：接口抽源指纹与裸直链指纹对不上时，按已有源 url/api 认人，只打开不覆盖配置。 */
+    private LocalItem findByUrlOrApi(List<LocalItem> local, Pending pending) {
+        String link = !TextUtils.isEmpty(pending.url) ? pending.url.trim()
+                : pending.downloadLink == null ? "" : pending.downloadLink.trim();
+        if (link.isEmpty()) return null;
+        for (LocalItem item : local) {
+            if (link.equals(nz(item.url)) || link.equals(nz(item.api))) return item;
+        }
         return null;
     }
 
@@ -3677,8 +3785,12 @@ public class TyAppActivity extends Activity {
     }
 
     private void confirmImport(List<Pending> pendings, String note, boolean forceChecklist) {
-        if (pendings.size() == 1 && !forceChecklist && pendings.get(0).selectable) confirmSingle(pendings.get(0));
-        else confirmBatch(pendings, note);
+        confirmImport(pendings, note, forceChecklist, null);
+    }
+
+    private void confirmImport(List<Pending> pendings, String note, boolean forceChecklist, String tokenId) {
+        if (pendings.size() == 1 && !forceChecklist && pendings.get(0).selectable) confirmSingle(pendings.get(0), tokenId);
+        else confirmBatch(pendings, note, tokenId);
     }
 
     private interface ChecklistCallback {
@@ -3692,6 +3804,10 @@ public class TyAppActivity extends Activity {
      * 几百个源也只渲染屏幕内行，不卡。不可选的源（本地 json 相对路径）灰显不可勾。
      */
     private void showChecklist(List<Pending> pendings, String note, boolean modeButtons, ChecklistCallback callback) {
+        showChecklist(pendings, note, modeButtons, null, callback);
+    }
+
+    private void showChecklist(List<Pending> pendings, String note, boolean modeButtons, String tokenId, ChecklistCallback callback) {
         // 导入前筛选重复：与已有源及本批前面的源比指纹，重复标「已存在」默认不勾。
         // 算哈希读文件放后台，几百个小源文件几秒内，算完再弹勾选清单。
         toastShort("正在筛选重复源…");
@@ -3703,12 +3819,14 @@ public class TyAppActivity extends Activity {
                 pending.exists = pending.selectable && !fp.isEmpty() && seen.contains(fp);
                 if (!fp.isEmpty()) seen.add(fp);
             }
-            runOnUiThread(() -> showChecklistDialog(pendings, note, modeButtons, callback));
+            runOnUiThread(() -> { if (tokenAlive(tokenId)) showChecklistDialog(pendings, note, modeButtons, tokenId, callback); });
         }).start();
     }
 
-    private void showChecklistDialog(List<Pending> pendings, String note, boolean modeButtons, ChecklistCallback callback) {
-        if (isFinishing() || isDestroyed()) return;
+    private void showChecklistDialog(List<Pending> pendings, String note, boolean modeButtons, String tokenId, ChecklistCallback callback) {
+        if (isFinishing() || isDestroyed() || !tokenAlive(tokenId)) return;
+        if (importDialog != null && importDialog.isShowing()
+                && tokenId != null && tokenId.equals(dialogTokenId)) return;
         boolean[] checked = new boolean[pendings.size()];
         int selectableCount = 0;
         for (int i = 0; i < pendings.size(); i++) {
@@ -3866,6 +3984,7 @@ public class TyAppActivity extends Activity {
         LinearLayout.LayoutParams buttonLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         buttonLp.topMargin = dp(14);
         Button cancel = cancelButton(v -> {
+            decideToken(tokenId);
             if (holder[0] != null) holder[0].dismiss();
         });
         buttonRow.addView(cancel, new LinearLayout.LayoutParams(0, dp(48), 1));
@@ -3887,6 +4006,7 @@ public class TyAppActivity extends Activity {
                     toast("还没勾选要导入的源");
                     return;
                 }
+                decideToken(tokenId);
                 if (holder[0] != null) holder[0].dismiss();
                 callback.onSelected(selected, false);
             });
@@ -3900,6 +4020,7 @@ public class TyAppActivity extends Activity {
                     toast("还没勾选要导入的源");
                     return;
                 }
+                decideToken(tokenId);
                 if (holder[0] != null) holder[0].dismiss();
                 callback.onSelected(selected, true);
             });
@@ -3914,6 +4035,7 @@ public class TyAppActivity extends Activity {
                     toast("还没勾选要导入的源");
                     return;
                 }
+                decideToken(tokenId);
                 if (holder[0] != null) holder[0].dismiss();
                 callback.onSelected(selected, false);
             });
@@ -3925,6 +4047,12 @@ public class TyAppActivity extends Activity {
 
         AlertDialog dialog = new AlertDialog.Builder(this).setView(box).create();
         holder[0] = dialog;
+        importDialog = dialog;
+        dialogTokenId = tokenId;
+        dialog.setOnCancelListener(d -> decideToken(tokenId));
+        dialog.setOnDismissListener(d -> {
+            if (importDialog == dialog) { importDialog = null; dialogTokenId = null; }
+        });
         dialog.show();
         Window window = dialog.getWindow();
         if (window != null) {
@@ -3935,42 +4063,43 @@ public class TyAppActivity extends Activity {
         }
     }
 
-    /** 单个导入先查重复：与已有源同指纹弹窗提示是否覆盖，不覆盖就取消导入。 */
-    private void confirmSingle(Pending pending) {
+    /**
+     * 第七十三刀：单个导入查到重复不再弹覆盖窗，直接打开已有源。
+     * 覆盖文件打开、分享、粘贴源码；异步回来先校验令牌未决，
+     * 取消后迟到结果不复活弹窗。
+     */
+    private void confirmSingle(Pending pending, String tokenId) {
         new Thread(() -> {
             String fp = pendingFingerprint(pending);
-            String[] dupKey = {null};
-            String[] dupName = {null};
+            LocalItem[] dup = {null};
             if (!fp.isEmpty()) {
                 synchronized (LOCK) {
                     for (LocalItem item : loadLocal()) {
                         if (fp.equals(itemFingerprint(item))) {
-                            dupKey[0] = item.key;
-                            dupName[0] = item.name;
+                            dup[0] = item;
                             break;
                         }
                     }
                 }
             }
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (dupKey[0] == null) {
-                    confirmSingleDialog(pending);
+                if (isFinishing() || isDestroyed() || !tokenAlive(tokenId)) return;
+                if (dup[0] == null) {
+                    confirmSingleDialog(pending, tokenId);
                     return;
                 }
-                showRoundedDialog("该源已存在",
-                        text("「" + dupName[0] + "」已存在，是否覆盖？覆盖后旧源被新源替换。", 15, FG, false),
-                        "覆盖", () -> {
-                            pending.overwriteKey = dupKey[0];
-                            confirmSingleDialog(pending);
-                            return true;
-                        });
+                decideToken(tokenId);
+                toastShort("已存在，正在打开「" + dup[0].name + "」");
+                useLocalQuiet(dup[0]);
             });
         }).start();
     }
 
     /** 单个导入：名称/key 可改（默认 local_<名>），重名 key 保存时自动加后缀。 */
-    private void confirmSingleDialog(Pending pending) {
+    private void confirmSingleDialog(Pending pending, String tokenId) {
+        if (!tokenAlive(tokenId)) return;
+        if (importDialog != null && importDialog.isShowing()
+                && tokenId != null && tokenId.equals(dialogTokenId)) return;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(label("类型"));
@@ -3993,7 +4122,7 @@ public class TyAppActivity extends Activity {
             warn.setPadding(0, dp(12), 0, 0);
             box.addView(warn);
         }
-        showRoundedDialog("导入自定义站源", box, "保存", () -> {
+        AlertDialog dialog = showRoundedDialog("导入自定义站源", box, "保存", () -> {
             String name = nameInput.getText().toString().trim();
             String key = keyInput.getText().toString().trim();
             if (name.isEmpty()) {
@@ -4002,20 +4131,26 @@ public class TyAppActivity extends Activity {
             }
             if (key.isEmpty()) key = "local_" + sanitize(name);
             pending.name = name;
+            decideToken(tokenId);
             List<Pending> list = new ArrayList<>();
             list.add(pending);
             doImport(list, key);
             return true;
+        }, () -> decideToken(tokenId));
+        importDialog = dialog;
+        dialogTokenId = tokenId;
+        if (dialog != null) dialog.setOnDismissListener(d -> {
+            if (importDialog == dialog) { importDialog = null; dialogTokenId = null; }
         });
     }
 
     /** 批量导入前勾选：默认全选，不喜欢的勾掉，只导入勾着的，重名 key 自动加后缀不覆盖。 */
-    private void confirmBatch(List<Pending> pendings, String note) {
+    private void confirmBatch(List<Pending> pendings, String note, String tokenId) {
         // 本地 json 抽出的源（带原站 key）也给在线引用/下载导入二选一；文件批量只有导入所选。
         boolean fromJson = false;
         for (Pending pending : pendings) if (pending.siteKey != null) fromJson = true;
         boolean network = fromJson;
-        showChecklist(pendings, note, network, (selected, download) -> {
+        showChecklist(pendings, note, network, tokenId, (selected, download) -> {
             if (network) importSelected(selected, download, selected.size(), new ArrayList<>(), note);
             else doImport(selected, null, selected.size(), new ArrayList<>(), note);
         });
@@ -4162,11 +4297,16 @@ public class TyAppActivity extends Activity {
     }
 
     /** 透明窗底 + 圆角20深色盒 + 宽88%。 */
-    private void showRoundedDialog(String title, View content, String positiveText, DialogAction action) {
+    private AlertDialog showRoundedDialog(String title, View content, String positiveText, DialogAction action) {
+        return showRoundedDialog(title, content, positiveText, action, null);
+    }
+
+    private AlertDialog showRoundedDialog(String title, View content, String positiveText, DialogAction action, Runnable onCancel) {
         final AlertDialog[] holder = new AlertDialog[1];
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         Button cancel = cancelButton(v -> {
+            if (onCancel != null) onCancel.run();
             if (holder[0] != null) holder[0].dismiss();
         });
         Button positive = button(positiveText, v -> {
@@ -4179,6 +4319,8 @@ public class TyAppActivity extends Activity {
         half2.leftMargin = dp(6);
         row.addView(positive, half2);
         holder[0] = showBox(title, content, row);
+        if (holder[0] != null && onCancel != null) holder[0].setOnCancelListener(d -> onCancel.run());
+        return holder[0];
     }
 
     /** 小窗体：内容区限高滚动，标题与底部按钮固定，源再多也看得见按钮。 */
