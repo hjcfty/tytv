@@ -155,6 +155,12 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
             return;
         }
         String action = intent.getAction();
+        // 第七十三刀第二道保险：历史重投的源文件单直接忽略，不再转发导入。
+        if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null && isSourceFile(intent.getData())
+                && (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            clearAction(intent);
+            return;
+        }
         if (Intent.ACTION_VIEW.equals(action) && intent.getData() != null && isSourceFile(intent.getData())) {
             android.net.Uri data = intent.getData();
             String type = intent.getType();
@@ -196,7 +202,8 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     private void forwardImport(android.net.Uri data, String type) {
         // .py/.js/.html 是本地源，转应用页走导入确认，不再当直播源写进直播栏。
         Intent target = new Intent(Intent.ACTION_VIEW);
-        target.setClassName(this, "com.cfty.tv.app.TyAppActivity");
+        // 第七十三刀：源文件只进无界面中转页生成一次性令牌，不再把原始单转发应用页。
+        target.setClassName(this, "com.cfty.tv.app.TyImportActivity");
         target.setDataAndType(data, type);
         target.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         startActivity(target);
