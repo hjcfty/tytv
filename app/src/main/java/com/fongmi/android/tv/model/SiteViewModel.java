@@ -137,7 +137,9 @@ public class SiteViewModel extends ViewModel {
     }
 
     public void homeContent() {
-        execute(TaskType.RESULT, result, () -> SiteApi.homeContent(VodConfig.get().getHome()));
+        // 先捕获当前 home 再提交，排队期间 home 被换掉也不会加载错源。
+        com.fongmi.android.tv.bean.Site home = VodConfig.get().getHome();
+        execute(TaskType.RESULT, result, () -> SiteApi.homeContent(home));
     }
 
     public void categoryContent(String key, String tid, String page, boolean filter, HashMap<String, String> extend) {

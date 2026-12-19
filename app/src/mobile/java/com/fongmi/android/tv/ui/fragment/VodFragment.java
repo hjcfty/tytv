@@ -83,6 +83,13 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private HomeWebController mWeb;
     private TypeAdapter mAdapter;
     private Result mResult;
+    private String mLoadedHomeKey = "";
+    private String mNativeLoadingKey = "";
+    private String mEmptyRetryKey = "";
+    private boolean mHomeLoading;
+    private int mEmptyRetryCount;
+    private long mHomeLoadStartedAt;
+    private long mLastResumeReloadAt;
     private String mChromeMode = WebHomeChrome.NORMAL;
     private int mHomeWebTopMargin;
     private Device pendingApkDevice;
@@ -183,7 +190,14 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void setAdapter(Result result) {
-        if (mWeb != null && mWeb.isVisible()) return;
+        if (mWeb != null && mWeb.isVisible()) {
+            // 双信号交错时网页可能被重新 show 回来；当前 home 的原生结果不能因此被丢。
+            if (mNativeLoadingKey.isEmpty() || !mNativeLoadingKey.equals(getHome().getKey())) return;
+            mWeb.hide();
+        }
+        mHomeLoading = false;
+        mNativeLoadingKey = "";
+        mLoadedHomeKey = getHome().getKey();
         mAdapter.addAll(mResult = result);
         notifyPagerAdapter();
         mBinding.typeMore.setVisibility(View.GONE);
@@ -380,6 +394,10 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void homeContent() {
+        mLoadedHomeKey = getHome().getKey();
+        mNativeLoadingKey = mLoadedHomeKey;
+        mHomeLoading = true;
+        mHomeLoadStartedAt = System.currentTimeMillis();
         requestNormalChrome();
         showProgress();
         if (mWeb != null) mWeb.hide();
@@ -394,7 +412,11 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         Site home = getHome();
         WebHomeChromeStartup.remember(getConfig(), home);
         setTitle();
+        mLoadedHomeKey = home.getKey();
         if (mWeb != null && mWeb.load(home)) {
+            mNativeLoadingKey = "";
+            mHomeLoading = true;
+            mHomeLoadStartedAt = System.currentTimeMillis();
             clearPagerTypes();
             hideProgress();
             hideNativeContent();
@@ -456,6 +478,11 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
                     if (!mWeb.load(home, true)) {
                         showNativeContent();
                         homeContent();
+                    } else {
+                        mLoadedHomeKey = home.getKey();
+                        mNativeLoadingKey = "";
+                        mHomeLoading = true;
+                        mHomeLoadStartedAt = System.currentTimeMillis();
                     }
                 } else {
                     loadHome();
@@ -604,6 +631,66 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     public void onResume() {
         super.onResume();
         if (mWeb != null) mWeb.onResume();
+        checkResumeReload();
+    }
+
+    @Override
+    public void onHiddenChanged(boolean hidden) {
+        super.onHiddenChanged(hidden);
+        if (!hidden && mBinding != null) mBinding.getRoot().post(this::checkResumeReload);
+    }
+
+    /**
+     * 热启动导入跳转时，换源刷新信号在应用页就发给了栈底暂停的本页，后台那一次
+     * 加载偶尔失败/被取消/网页没跑起来，回到前台又无人补刷，就会停在空白。
+     * 这里在回前台（onResume）与切标签回来（onHiddenChanged）时兜底：home 变了、
+     * 分类为空、或网页可见但 bridge 未就绪且加载已久，就补刷一次。
+     * 同一 key 空结果最多补 2 次，避免真空源每次回来都刷。
+     */
+    private void checkResumeReload() {
+        if (mBinding == null || mAdapter == null || !isResumed()) return;
+        if (VodConfig.get().getSites().isEmpty()) return;
+        Site home = getHome();
+        if (home == null) return;
+        String key = home.getKey();
+        boolean keyChanged = !key.equals(mLoadedHomeKey);
+        boolean webVisible = mWeb != null && mWeb.isVisible();
+        boolean emptyNative = !webVisible && mAdapter.getItemCount() == 0;
+        long loadElapsed = System.currentTimeMillis() - mHomeLoadStartedAt;
+        boolean webNotReady = webVisible && !mWeb.isReady() && loadElapsed > 3000;
+        if (webVisible && !mWeb.isReady() && loadElapsed <= 3000) {
+            // 网页还在正常加载窗口内，先约一次稍后复查，跑不起来再补刷。
+            mBinding.getRoot().postDelayed(this::checkResumeReload, 3200 - loadElapsed);
+        }
+        boolean loadingStale = mHomeLoading && loadElapsed > 15000;
+        if (!keyChanged && !emptyNative && !webNotReady) return;
+        if (mHomeLoading && !keyChanged && !webNotReady && !loadingStale) return;
+        long now = System.currentTimeMillis();
+        if (now - mLastResumeReloadAt < 1500) return;
+        if (!keyChanged && emptyNative) {
+            if (key.equals(mEmptyRetryKey) && mEmptyRetryCount >= 2) return;
+            if (!key.equals(mEmptyRetryKey)) {
+                mEmptyRetryKey = key;
+                mEmptyRetryCount = 0;
+            }
+            mEmptyRetryCount++;
+        } else {
+            mEmptyRetryKey = "";
+            mEmptyRetryCount = 0;
+        }
+        mLastResumeReloadAt = now;
+        if (webNotReady && !keyChanged && !emptyNative) {
+            mLoadedHomeKey = key;
+            mNativeLoadingKey = "";
+            mHomeLoading = true;
+            mHomeLoadStartedAt = now;
+            if (!mWeb.load(home, true)) {
+                showNativeContent();
+                homeContent();
+            }
+            return;
+        }
+        loadHome();
     }
 
     @Override
@@ -619,11 +706,14 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     @Override
     public void onWebReady() {
+        mHomeLoading = false;
+        mLoadedHomeKey = getHome().getKey();
         hideProgress();
     }
 
     @Override
     public void onWebError() {
+        mHomeLoading = false;
         requestNormalChrome();
         showNativeContent();
         homeContent();
