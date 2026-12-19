@@ -40,6 +40,8 @@ public class LiveConfig extends BaseConfig {
 
     private Live home;
     private List<Live> lives;
+    private volatile String lastLoadedUrl = "";
+    private volatile String lastLoadedText = "";
     private List<Rule> rules;
     private List<HlsAdRule> hlsRules;
     private List<String> ads;
@@ -86,7 +88,8 @@ public class LiveConfig extends BaseConfig {
     }
 
     public static void load(Config config, Callback callback) {
-        get().clear().config(config).load(callback);
+        // 不先清旧频道：新配置校验通过才替换，拉失败旧频道照常用。
+        get().config(config).load(callback);
     }
 
     public LiveConfig init() {
@@ -130,12 +133,67 @@ public class LiveConfig extends BaseConfig {
     @Override
     protected void load(Config config) throws Throwable {
         if (config.isEmpty()) {
+            clear();
             initLive(config, new JsonObject());
             return;
         }
-        String json = Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
-        if (Json.isObj(json)) checkJson(config, Json.parse(json).getAsJsonObject());
+        boolean cacheable = !isOriginPrivateLoad() && config.getUrl().contains("://");
+        boolean cacheUsed = cacheable && getLives().isEmpty() && applyCache(config);
+        String json;
+        try {
+            json = Decoder.getJson(UrlUtil.convert(config.getUrl()), TAG);
+        } catch (Throwable e) {
+            if (cacheUsed && !getLives().isEmpty()) {
+                com.fongmi.android.tv.App.post(() -> com.fongmi.android.tv.utils.Notify.show(com.fongmi.android.tv.R.string.config_cache_used));
+                return;
+            }
+            throw e;
+        }
+        if (TextUtils.isEmpty(json)) throw new Exception("LIVE config is empty");
+        JsonObject object = Json.isObj(json) ? Json.parse(json).getAsJsonObject() : null;
+        if (object != null && object.has("msg")) throw new Exception(object.get("msg").getAsString());
+        boolean depot = object != null && object.has("urls");
+        boolean hasLives = object != null && object.has("lives") && object.get("lives").isJsonArray()
+                && !object.getAsJsonArray("lives").isEmpty();
+        if (object != null && !depot && !hasLives) throw new Exception("LIVE lives is empty");
+        if (!depot && !getLives().isEmpty() && config.getUrl().equals(lastLoadedUrl) && json.equals(lastLoadedText)) {
+            if (cacheable && !depot) ConfigCache.write(LIVE, config.getUrl(), json);
+            return;
+        }
+        if (!depot) clear();
+        if (object != null) checkJson(config, object);
         else parseText(config, json);
+        if (getLives().isEmpty()) throw new Exception("LIVE lives is empty");
+        lastLoadedUrl = config.getUrl();
+        lastLoadedText = json;
+        if (cacheable && !depot) ConfigCache.write(LIVE, config.getUrl(), json);
+    }
+
+    /** 冷启动先用缓存频道进页面；缓存坏了清掉残局按无缓存处理。 */
+    private boolean applyCache(Config config) {
+        String cached = ConfigCache.read(LIVE, config.getUrl());
+        if (TextUtils.isEmpty(cached)) return false;
+        try {
+            if (Json.isObj(cached)) {
+                JsonObject object = Json.parse(cached).getAsJsonObject();
+                if (!object.has("lives") || !object.get("lives").isJsonArray()
+                        || object.getAsJsonArray("lives").isEmpty()) return false;
+                parseConfig(config, object);
+            } else {
+                parseText(config, cached);
+            }
+            if (getLives().isEmpty()) {
+                clear();
+                return false;
+            }
+            lastLoadedUrl = config.getUrl();
+            lastLoadedText = cached;
+            com.fongmi.android.tv.App.post(ConfigEvent::live);
+            return true;
+        } catch (Throwable e) {
+            clear();
+            return false;
+        }
     }
 
     @Override

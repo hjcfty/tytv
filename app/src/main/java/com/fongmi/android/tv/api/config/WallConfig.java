@@ -101,10 +101,29 @@ public class WallConfig extends BaseConfig {
         return false;
     }
 
+    /**
+     * 先下到临时文件、成功才替换正式壁纸：网络掐流时旧壁纸原样保留，不被半截文件顶掉。
+     * 瞬时失败重试两次（Download 内部走同一 OkHttp，掐流同理）。
+     */
     private void checkUrl(String url, File file) throws Throwable {
-        if (url.startsWith("file")) Path.copy(Path.local(url), file);
-        else Download.create(UrlUtil.convert(url), file).tag(TAG).get();
-        if (!Path.exists(file)) throw new FileNotFoundException();
+        File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+        Throwable last = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                if (attempt > 0) Thread.sleep(attempt * 1000L);
+                if (url.startsWith("file")) Path.copy(Path.local(url), tmp);
+                else Download.create(UrlUtil.convert(url), tmp).tag(TAG).get();
+                if (!Path.exists(tmp) || tmp.length() == 0) throw new FileNotFoundException();
+                Path.copy(tmp, file);
+                tmp.delete();
+                return;
+            } catch (Throwable e) {
+                if ("Canceled".equals(e.getMessage()) || e instanceof InterruptedException) throw e;
+                last = e;
+            }
+        }
+        tmp.delete();
+        throw last;
     }
 
     private int wallType(File file) {

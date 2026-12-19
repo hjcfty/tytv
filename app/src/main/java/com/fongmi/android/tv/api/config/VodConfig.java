@@ -71,8 +71,11 @@ public class VodConfig extends BaseConfig {
     private List<String> flags;
     private List<Parse> parses;
     private volatile FailoverRound failoverRound;
-    /** py 配置延迟清站：脚本执行成功并校验通过后才清旧站，失败旧配置原样保留。 */
+    /** 延迟清站：新配置拉取并校验通过后才清旧站，失败旧配置原样保留（py/json 同路）。 */
     private volatile boolean clearBeforeParse;
+    /** 上次成功解析的配置地址与文本：重拉内容没变就不清站重解析，页面无感。 */
+    private volatile String lastLoadedUrl = "";
+    private volatile String lastLoadedJson = "";
     private volatile AlertDialog failoverDialog;
     /** 天扬应用抽源的来源顶层环境（按命名空间作用域，当前 home 是该本地源时才生效）。 */
     private volatile LocalEnv localEnv;
@@ -174,9 +177,8 @@ public class VodConfig extends BaseConfig {
 
     private void startNewLoad(Config config, Callback callback, String reason) {
         abandonFailover();
-        // py 配置先执行后清站：脚本挂了旧站源还在，不把用户晾在空列表上。
-        clearBeforeParse = config != null && PyConfig.isPyConfig(config.getUrl());
-        if (!clearBeforeParse) clear(reason);
+        // 先拉后清：新配置校验通过才清旧站，拉失败旧站源照常用，不晾空列表。
+        clearBeforeParse = true;
         config(config);
         super.load(callback);
     }
@@ -184,14 +186,12 @@ public class VodConfig extends BaseConfig {
     @Override
     public void load(Callback callback) {
         abandonFailover();
-        // 原地重载本来就不清站，py 执行失败时旧站源自然保留。
-        clearBeforeParse = false;
+        clearBeforeParse = true;
         super.load(callback);
     }
 
     private void loadFailoverAttempt(Config config, Callback callback) {
-        clearBeforeParse = config != null && PyConfig.isPyConfig(config.getUrl());
-        if (!clearBeforeParse) clear("vod-config-failover");
+        clearBeforeParse = true;
         config(config);
         super.load(callback);
     }
@@ -254,25 +254,87 @@ public class VodConfig extends BaseConfig {
             return;
         }
         clearBeforeParse = false;
-        // 猫源填的是 bundle 地址（.js.md5），要先在本机把 Node 服务跑起来，再读它的 /config
+        boolean cat = CatSource.isBundle(config.getUrl());
+        boolean local = isLocalConfig(config.getUrl());
+        boolean cacheable = !cat && !local && !isOriginPrivateLoad();
+        // 冷启动先用缓存进页面，后台拉新无感替换；已有站源时不碰缓存，旧配置本身就是兜底。
+        boolean cacheUsed = cacheable && getSites().isEmpty() && applyCache(config);
         String url;
         String json;
-        if (isOriginPrivateLoad() && !CatSource.isBundle(config.getUrl()) && isLocalConfig(config.getUrl())) {
-            // 原源 worker 禁主 Server，file:// 不能经 Server 转 HTTP：直接在私有进程内只读原文件。
-            java.io.File file;
-            try { file = new java.io.File(java.net.URI.create(config.getUrl())); }
-            catch (IllegalArgumentException legacy) { file = com.github.catvod.utils.Path.local(config.getUrl()); }
-            if (!file.isFile()) throw new java.io.FileNotFoundException(config.getUrl());
-            url = file.toURI().toString();
-            json = com.github.catvod.utils.Path.read(file);
-        } else {
-            url = CatSource.isBundle(config.getUrl()) ? CatSource.serve(config.getUrl()) : UrlUtil.convert(config.getUrl());
-            json = Decoder.getJson(url, TAG);
+        try {
+            if (isOriginPrivateLoad() && !cat && local) {
+                // 原源 worker 禁主 Server，file:// 不能经 Server 转 HTTP：直接在私有进程内只读原文件。
+                java.io.File file;
+                try { file = new java.io.File(java.net.URI.create(config.getUrl())); }
+                catch (IllegalArgumentException legacy) { file = com.github.catvod.utils.Path.local(config.getUrl()); }
+                if (!file.isFile()) throw new java.io.FileNotFoundException(config.getUrl());
+                url = file.toURI().toString();
+                json = com.github.catvod.utils.Path.read(file);
+            } else {
+                url = cat ? CatSource.serve(config.getUrl()) : UrlUtil.convert(config.getUrl());
+                json = Decoder.getJson(url, TAG);
+            }
+        } catch (Throwable e) {
+            // 拉失败但缓存已顶上：页面能用，只轻提示，不走失败/故障切换。
+            if (cacheUsed && !getSites().isEmpty()) {
+                App.post(() -> Notify.show(R.string.config_cache_used));
+                return;
+            }
+            throw e;
         }
         TmdbSourceCredentialIngress.Ingress ingress = TmdbSourceCredentialIngress.extractRootAndStrip(json);
-        checkJson(config, CatSource.normalize(url, Json.parse(ingress.getSanitizedJson())));
+        String sanitized = ingress.getSanitizedJson();
+        JsonObject object = CatSource.normalize(url, Json.parse(sanitized));
+        validateObject(object);
+        // 内容与上次解析的一模一样：不清站、不重解析（本地源 home 也不被顶掉）。
+        if (hasSites(object) && !getSites().isEmpty() && config.getUrl().equals(lastLoadedUrl) && sanitized.equals(lastLoadedJson)) {
+            if (cacheable && hasSites(object)) ConfigCache.write(VOD, config.getUrl(), sanitized);
+            acceptSubscriptionCredential(ingress.getCandidateKey(), config);
+            return;
+        }
+        // 仓库地址（urls）不清站：子配置加载成功时自己延迟清站，失败旧站保留。
+        if (!object.has("urls")) {
+            clear("vod-config-json");
+            BaseLoader.get().awaitClear();
+        }
+        checkJson(config, object);
         if (!isLoaded()) throw new Exception("VOD sites is empty");
+        lastLoadedUrl = config.getUrl();
+        lastLoadedJson = sanitized;
+        if (cacheable && hasSites(object)) ConfigCache.write(VOD, config.getUrl(), sanitized);
         acceptSubscriptionCredential(ingress.getCandidateKey(), config);
+    }
+
+    private static boolean hasSites(JsonObject object) {
+        return object.has("sites") && object.get("sites").isJsonArray() && !object.getAsJsonArray("sites").isEmpty();
+    }
+
+    /** 清旧站之前先校验形态：msg、无 sites 又非仓库地址的配置直接失败，旧站源保留。 */
+    private static void validateObject(JsonObject object) throws Exception {
+        if (object.has("msg")) throw new Exception(object.get("msg").getAsString());
+        if (!object.has("urls") && !hasSites(object)) throw new Exception("VOD sites is empty");
+    }
+
+    /** 用落盘缓存先把站源建起来并通知首页刷新；缓存坏了清掉残局按无缓存处理。 */
+    private boolean applyCache(Config config) {
+        String cached = ConfigCache.read(VOD, config.getUrl());
+        if (TextUtils.isEmpty(cached)) return false;
+        try {
+            JsonObject object = Json.parse(cached).getAsJsonObject();
+            if (!hasSites(object)) return false;
+            checkJson(config, object);
+            if (!isLoaded()) {
+                clear("vod-config-cache-empty");
+                return false;
+            }
+            lastLoadedUrl = config.getUrl();
+            lastLoadedJson = cached;
+            App.post(RefreshEvent::home);
+            return true;
+        } catch (Throwable e) {
+            clear("vod-config-cache-bad");
+            return false;
+        }
     }
 
     /**
@@ -411,7 +473,7 @@ public class VodConfig extends BaseConfig {
 
     void onConfigFailure(Config config, Callback callback, Throwable error) {
         FailoverRound current = failoverRound;
-        String message = Notify.getError(R.string.error_config_get, error);
+        String message = configErrorMessage(error);
         // 原源私有加载绝不接管当前配置的失败切换：加载失败就是 CONFIG_LOAD_FAILED。
         if (isOriginPrivateLoad()) {
             App.post(() -> callback.error(message));
@@ -608,7 +670,7 @@ public class VodConfig extends BaseConfig {
     }
 
     private String errorMessage(String message) {
-        return TextUtils.isEmpty(message) ? Notify.getError(R.string.error_config_get, new Exception("Configuration get failed")) : message;
+        return TextUtils.isEmpty(message) ? ResUtil.getString(R.string.error_config_get) : message;
     }
 
     private void abandonFailover() {

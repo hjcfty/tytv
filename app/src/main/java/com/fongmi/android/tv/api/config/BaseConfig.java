@@ -10,6 +10,7 @@ import com.fongmi.android.tv.event.ConfigEvent;
 import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.utils.Notify;
+import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Task;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.bean.Header;
@@ -141,10 +142,22 @@ abstract class BaseConfig {
             // noConfig 渲染成空态并给出「添加接口」这种可执行的主动作。
             if (TextUtils.isEmpty(config.getUrl())) App.post(callback::noConfig);
             else if (this instanceof VodConfig) ((VodConfig) this).onConfigFailure(config, callback, e);
-            else App.post(() -> callback.error(Notify.getError(R.string.error_config_get, e)));
+            else App.post(() -> callback.error(configErrorMessage(e)));
         } finally {
             if (taskId.get() == id && !originPrivateLoad) postEvent();
         }
+    }
+
+    /**
+     * 配置失败提示只给中文结论：网络类英文原文（stream was reset: CANCEL 等）对用户
+     * 没有可执行信息，只进日志；配置自带 msg 这类有含义的说明保留。
+     */
+    protected static String configErrorMessage(Throwable e) {
+        if (e instanceof java.io.IOException || e.getCause() instanceof java.io.IOException
+                || TextUtils.isEmpty(e.getMessage())) {
+            return ResUtil.getString(R.string.error_config_get);
+        }
+        return Notify.getError(R.string.error_config_get, e);
     }
 
     protected boolean isCanceled(Throwable e) {

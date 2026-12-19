@@ -270,28 +270,44 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private boolean reloadConfig(View view) {
-        VodConfig.get().clear("mobile-vod-reload").config(getConfig()).load(new Callback() {
+        // 不先清站：拉失败旧站源照常用；真没站源时错误态给重试按钮，不留全空白。
+        VodConfig.get().config(getConfig()).load(new Callback() {
             @Override
             public void start() {
+                hideState();
                 showProgress();
-                hideContent();
             }
 
             @Override
             public void success() {
                 hideProgress();
+                hideState();
                 showContent();
             }
 
             @Override
             public void error(String msg) {
                 Notify.dismiss();
-                Notify.show(msg);
                 hideProgress();
-                showContent();
+                if (VodConfig.get().getSites().isEmpty()) showConfigError();
+                else {
+                    Notify.show(msg);
+                    showContent();
+                }
             }
         });
         return true;
+    }
+
+    /** 配置真拉不到且没旧站源可用：中文说明 + 可见重试按钮，点一下重拉配置。 */
+    private void showConfigError() {
+        if (mBinding == null) return;
+        mBinding.state.setVisibility(View.VISIBLE);
+        mBinding.state.showError(
+                R.string.config_error_title,
+                R.string.config_error_description,
+                R.string.config_error_retry,
+                view -> reloadConfig(view));
     }
 
     private void onFilter(View view) {
@@ -516,12 +532,15 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
                 hideState();
                 break;
             case ERROR:
-                // 失败不接管整屏：全屏错误态会把顶栏（含内容源切换）一起盖掉，用户既切不了源
-                // 也进不去设置，而吐司几秒后消失，页面上没有任何恢复入口。这里只收起转圈与
-                // 浮层、回到原生首页，失败原因由吐司提示。
                 hideProgress();
-                hideState();
-                showNativeContent();
+                if (VodConfig.get().getSites().isEmpty()) {
+                    // 没旧站源可用：给中文说明 + 重试按钮，不留全空白等吐司消失。
+                    showConfigError();
+                } else {
+                    // 有旧站源照常用：不接管整屏，失败由吐司提示。
+                    hideState();
+                    showNativeContent();
+                }
                 break;
             case NO_CONFIG:
                 // 还没配接口：不是失败，所以不给"重试"（它永远不会成功），也不接管首页——
@@ -584,8 +603,12 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
             @Override
             public void error(String msg) {
                 Notify.dismiss();
-                Notify.show(msg);
-                showContent();
+                hideProgress();
+                if (VodConfig.get().getSites().isEmpty()) showConfigError();
+                else {
+                    Notify.show(msg);
+                    showContent();
+                }
             }
         });
     }

@@ -1639,6 +1639,10 @@
 
     <!-- Error -->
     <string name="error_config_get">Configuration get failed</string>
+    <string name="config_cache_used">Network error, using cached configuration</string>
+    <string name="config_error_title">Could not load configuration</string>
+    <string name="config_error_description">The network may be unstable. Check the connection and try again.</string>
+    <string name="config_error_retry">Tap to retry</string>
     <!-- 内容源加载失败时的错误态：设计文档 §9.9 要求「错误色 + 原因 + 重试动作」。 -->
     <string name="error_config_load">Could not load content source</string>
     <!-- 首页空态（确实没有内容，与"加载失败"是两件事）：设计文档 §9.9 的三件套。 -->

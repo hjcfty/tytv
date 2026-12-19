@@ -1592,7 +1592,11 @@
     <string name="dialog_config_addresses">备用地址，每行一个…</string>
 
     <!-- Error -->
-    <string name="error_config_get">配置取得失败</string>
+    <string name="error_config_get">配置拉取失败</string>
+    <string name="config_cache_used">网络异常，已使用缓存配置</string>
+    <string name="config_error_title">配置拉取失败</string>
+    <string name="config_error_description">网络可能不稳定，检查连接后重试。</string>
+    <string name="config_error_retry">点此重试</string>
     <!-- 内容源加载失败时的错误态：设计文档 §9.9 要求「错误色 + 原因 + 重试动作」。 -->
     <string name="error_config_load">内容源加载失败</string>
     <!-- 首页空态（确实没有内容，与"加载失败"是两件事）：设计文档 §9.9 的三件套。 -->
