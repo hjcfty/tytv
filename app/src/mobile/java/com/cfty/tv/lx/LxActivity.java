@@ -161,6 +161,19 @@ public class LxActivity extends AppCompatActivity {
     private volatile boolean engineInitDone = false;
     /** 「我的」页音源列表因引擎未就绪暂显占位，引擎就绪后需补刷新。 */
     private boolean apiListPendingEngine = false;
+    // ---- 音源市场（LX 目录试用）状态：市场对话框打开期间有效 ----
+    private AlertDialog marketDialog;
+    private LinearLayout marketListBox;
+    private TextView marketStatusText;
+    private Button marketCheckBtn;
+    private final List<MarketItem> marketItems = new ArrayList<>();
+    private final List<MarketItem> marketLatestItems = new ArrayList<>();
+    private long marketCatalogAt = 0;
+    private long marketLatestAt = 0;
+    private String marketLatestLabel = "";
+    private boolean marketRefreshing = false;
+    private boolean marketInstalling = false;
+    private String marketInstallingUrl = "";
     // 主题色缓存：applyThemeColors 一次算齐，构建期取色不再逐次重读 settings.json；
     // 切主题/同步改主题都走 recreate()，缓存随新实例重算，不会过期。
     private int cachedPrimary = PRIMARY;
@@ -3428,7 +3441,10 @@ public class LxActivity extends AppCompatActivity {
         // 勾选多源/上下调序/删除都在上方列表区完成。
         Button apiManageBtn = primaryButton("导入音源");
         apiManageBtn.setOnClickListener(v -> showImportSourceDialog());
-        page.addView(buttonRow(apiManageBtn));
+        // 音源市场入口与导入并排在音源导入区（不占底栏）：拉 LX 目录一键安装
+        Button apiMarketBtn = primaryButton("音源市场");
+        apiMarketBtn.setOnClickListener(v -> showSourceMarket());
+        page.addView(buttonRow(apiManageBtn, apiMarketBtn));
         rebuildApiSourceList();
         page.addView(settingRadio("歌曲来源名称",
                 new String[][]{{"real", "原名"}, {"alias", "别名"}},
@@ -4282,6 +4298,1048 @@ public class LxActivity extends AppCompatActivity {
                 .show();
     }
 
+
+    // ------------------------------------------------------------------ 音源市场（LX 目录）
+
+    /**
+     * 音源市场试用：只接 LX 生态目录 lx-list.json（GitHub 仓库
+     * hebijunge/musicfree-plugins），多线路拉目录、本地缓存、失败保留上次目录；
+     * 一键安装下载 JS 后走现有 LX 导入同路（engine.importScript 落盘 sources.json
+     * 并启用）。目录/插件都按 gh-proxy -> raw -> Pages -> jsDelivr 顺序兜底。
+     * 音源是可执行脚本，安装前弹来源确认（社区仓库、非官方认证）；
+     * 下载/校验失败不调用导入，旧版不被覆盖。
+     */
+    private static final String[] MARKET_CATALOG_URLS = {
+            "https://gh-proxy.org/https://raw.githubusercontent.com/hebijunge/musicfree-plugins/master/lx-list.json",
+            "https://raw.githubusercontent.com/hebijunge/musicfree-plugins/master/lx-list.json",
+            "https://hebijunge.github.io/musicfree-plugins/lx-list.json",
+            "https://cdn.jsdelivr.net/gh/hebijunge/musicfree-plugins@master/lx-list.json",
+    };
+    private static final String MARKET_CACHE_FILE = "market-catalog.json";
+    private static final String MARKET_LATEST_CACHE_FILE = "market-latest.json";
+    private static final String MARKET_LATEST_PAGE = "https://77f77.48364836.xyz/lx/";
+    private static final String MARKET_INSTALLED_KEY = "market.installedSources";
+
+    private static class MarketItem {
+        String name = "";
+        String author = "";
+        String version = "";
+        String description = "";
+        String url = "";
+        String group = "仓库目录";
+        String scriptName = ""; // 脚本头实际 @name（直通车条目与目录名常不同）
+        String latestVersion = ""; // 手动检查更新时拉到的最新版
+        String latestHash = "";
+        String date = ""; // 最新发布日期 yyyy-MM-dd（与 version 分开）
+        String fileName = "";
+        String rawUrl = ""; // 最新条目 raw 回退地址
+        boolean direct = false; // 77f77 直通车短链接
+        boolean latest = false; // 77f77 最新发布区
+        String installedKey() { return scriptName.isEmpty() ? name : scriptName; }
+    }
+
+    /** 77f77 直通车 8 条（2026-12-21 逐条实拉验通：200/JS/@name/@version 齐全）。
+     *  只接入不自动更新：短链接内容由第三方服务器动态下发，手动检查才重新拉取比对。 */
+    private static List<MarketItem> directMarketItems() {
+        String[][] rows = {
+            {"HelloWorld", "hello world", "260925", "HelloWorld音源(中秋快乐).js", "1", "𝖧౿ᥣᥣ𝗈 Ԝ𝗈𝗋ᥣᑯ"},
+            {"回避聚合", "回避", "0.0.1", "回避聚合V0.0.1.js", "2", "回避聚合 (HuiBi Aggregate)"},
+            {"栖弦", "", "橘子·最后更新·2026-11-19", "栖弦Dev1.1.2蛊.js", "3", "栖弦Dev1.1.2蛊"},
+            {"星海", "万去了了 / 科学大魔王", "v3.2.23", "星海音乐源 v3.2.23.js", "4", "星海音乐源"},
+            {"安妮独家", "电狗（原音源）/ 移植：风宝", "7.0.1", "安妮独家音源 v7.01 洛雪兼容版.js", "5", "安妮独家音源 v7 洛雪版（QQ 修复）"},
+            {"缝合音源贰", "aya", "1.0.1", "缝合音源贰-v1.0.1-安卓6兼容.js", "6", "缝合音源(贰)"},
+            {"星尘音源", "", "1.1.0", "星尘音源 V1.1.0.js", "7", "星尘音乐源"},
+            {"椰子音源", "椰椰", "春·清明", "椰子音源 春·清明.js", "8", "椰子音源"},
+        };
+        List<MarketItem> items = new ArrayList<>();
+        for (String[] r : rows) {
+            MarketItem item = new MarketItem();
+            item.name = r[0]; item.author = r[1]; item.version = r[2];
+            item.fileName = r[3];
+            item.description = "直通车金牌固定源 #" + r[4] + "：" + r[3];
+            item.url = "https://77f77.48364836.xyz/lx/?" + r[4];
+            item.group = "直通车"; item.scriptName = r[5]; item.direct = true;
+            items.add(item);
+        }
+        return items;
+    }
+
+
+    /** 最新发布内置快照（2026-12-11 组优质 12 条，逐条实拉验通）；在线解析成功后以在线为准。 */
+    private static List<MarketItem> builtinLatestItems() {
+        String[][] rows = {
+            {"椰子音源 春·清明.js", "椰子音源", "春·清明"},
+            {"独家音源-v8.js", "独家音源", "8"},
+            {"裤佬SVIP音源(二改整合版) v3.1.0.js", "👖裤佬SVIP音源(二改整合版)", "v3.1.0"},
+            {"星尘音源 V1.1.0.js", "星尘音乐源", "1.1.0"},
+            {"星海音乐源 v3.2.23.js", "星海音乐源", "v3.2.23"},
+            {"杰翔聚合音源V2.3.0.js", "杰翔聚合音源", "2.3.0"},
+            {"栖弦Dev1.1.2蛊.js", "栖弦Dev1.1.2蛊", "橘子·最后更新·2026-11-19"},
+            {"回避聚合V0.0.1.js", "回避聚合 (HuiBi Aggregate)", "0.0.1"},
+            {"墨澜音乐源v2.4.0.js", "墨澜聚合音源", "2.4.0"},
+            {"安妮独家音源 v7.01 洛雪兼容版.js", "安妮独家音源 v7 洛雪版（QQ 修复）", "7.0.1"},
+            {"HYWmusic_公益版-lx_v1.3.0（QQ音乐修复中）.js", "HYWmusic_公益版", "v1.3.0"},
+            {"HelloWorld音源(中秋快乐).js", "𝖧౿ᥣᥣ𝗈 Ԝ𝗈𝗋ᥣᑯ", "260925"},
+        };
+        List<MarketItem> items = new ArrayList<>();
+        for (String[] r : rows) {
+            MarketItem item = new MarketItem();
+            item.fileName = r[0];
+            item.name = r[0].endsWith(".js") ? r[0].substring(0, r[0].length() - 3) : r[0];
+            item.scriptName = r[1]; item.version = r[2];
+            item.date = "2026-12-11"; item.group = "最新发布"; item.latest = true;
+            item.description = "V120609-安卓6兼容 / 优质 · " + r[0];
+            String path = "V120609-安卓6兼容/优质/" + r[0];
+            item.url = MARKET_LATEST_PAGE + "?file=" + urlEncode(path);
+            item.rawUrl = "https://raw.githubusercontent.com/sowahsun/lxmusic-/main/" + urlEncodePath(path);
+            items.add(item);
+        }
+        return items;
+    }
+
+    private static String urlEncode(String text) {
+        try { return java.net.URLEncoder.encode(text, "UTF-8").replace("+", "%20"); }
+        catch (Exception e) { return text; }
+    }
+
+    private static String urlEncodePath(String path) {
+        String[] parts = path.split("/", -1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) sb.append('/');
+            sb.append(urlEncode(parts[i]));
+        }
+        return sb.toString();
+    }
+
+    /** 去重别名归一：小写、去空白/符号/括号注释/尾部版本与常见后缀。 */
+    private static String marketAlias(String text) {
+        if (text == null) return "";
+        String t = text.toLowerCase(Locale.ROOT).trim();
+        if (t.endsWith(".js")) t = t.substring(0, t.length() - 3);
+        t = t.replaceAll("\\([^)]*\\)", "").replaceAll("（[^）]*）", "");
+        t = t.replaceAll("[\\s_\\-·.]+", "");
+        t = t.replaceAll("(洛雪兼容版|洛雪版|音乐源|音源)$", "");
+        t = t.replaceAll("v?\\d+(\\.\\d+)*$", "");
+        t = t.replaceAll("(洛雪兼容版|洛雪版|音乐源|音源)$", "");
+        return t;
+    }
+
+    private static java.util.Set<String> marketAliases(MarketItem item) {
+        java.util.Set<String> set = new java.util.HashSet<>();
+        for (String v : new String[]{item.name, item.fileName, item.scriptName}) {
+            String a = marketAlias(v);
+            if (!a.isEmpty()) set.add(a);
+        }
+        return set;
+    }
+
+    private static boolean marketSameSource(MarketItem a, MarketItem b) {
+        if (!a.url.isEmpty() && a.url.equals(b.url)) return true;
+        if (!a.scriptName.isEmpty() && a.scriptName.equals(b.scriptName)) return true;
+        java.util.Set<String> set = marketAliases(a);
+        for (String alias : marketAliases(b)) if (set.contains(alias)) return true;
+        return false;
+    }
+
+    /** 最新区可见条目：内部去重，上限 30。 */
+    private List<MarketItem> visibleLatestItems() {
+        List<MarketItem> out = new ArrayList<>();
+        for (MarketItem item : marketLatestItems) {
+            boolean dup = false;
+            for (MarketItem e : out) if (marketSameSource(item, e)) { dup = true; break; }
+            if (!dup) out.add(item);
+            if (out.size() >= 30) break;
+        }
+        return out;
+    }
+
+    /** 下方列表可见条目：与最新区同源的金牌条目隐藏，避免重复两条装两次。 */
+    private List<MarketItem> visibleMarketItems() {
+        List<MarketItem> latest = visibleLatestItems();
+        List<MarketItem> out = new ArrayList<>();
+        for (MarketItem item : marketItems) {
+            boolean dup = false;
+            if (item.direct) {
+                for (MarketItem e : latest) if (marketSameSource(item, e)) { dup = true; break; }
+            }
+            if (!dup) out.add(item);
+        }
+        return out;
+    }
+
+    /** 合并直通车条目进目录（按 url/实际脚本名防重），仓库目录在前、直通车在后。 */
+    private static List<MarketItem> mergeDirectItems(List<MarketItem> base) {
+        List<MarketItem> out = new ArrayList<>();
+        if (base != null) out.addAll(base);
+        for (MarketItem d : directMarketItems()) {
+            boolean dup = false;
+            for (MarketItem e : out) {
+                if (d.url.equals(e.url) || d.installedKey().equals(e.installedKey())
+                        || d.name.equals(e.name)) { dup = true; break; }
+            }
+            if (!dup) out.add(d);
+        }
+        return out;
+    }
+
+    private void showSourceMarket() {
+        if (engine == null) {
+            withEngine(this::showSourceMarket);
+            return;
+        }
+        if (marketDialog != null && marketDialog.isShowing()) return;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(4), dp(20), dp(8));
+        root.addView(smallText("顶部为直通车站最新发布（按日期，只跟最新一组，手动检查才刷新）；下方为仓库目录 + 金牌固定源。与最新区同源的金牌条目自动隐藏，不重复。"
+                + "音源为社区脚本，非官方认证，安装前请确认来源。"));
+        marketStatusText = smallText("");
+        root.addView(marketStatusText);
+        marketCheckBtn = primaryButton("检查更新");
+        marketCheckBtn.setOnClickListener(v -> refreshMarketCatalog(true));
+        root.addView(buttonRow(marketCheckBtn));
+        marketListBox = new LinearLayout(this);
+        marketListBox.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.addView(marketListBox, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
+        marketDialog = new RoundedDialogBuilder()
+                .setTitle("音源市场")
+                .setView(root)
+                .setNegativeButton("关闭", null)
+                .create();
+        marketDialog.setOnDismissListener(d -> marketDialog = null);
+        marketDialog.show();
+        loadMarketCache();
+        loadMarketLatestCache();
+        if (marketItems.isEmpty()) marketItems.addAll(directMarketItems());
+        renderMarketList();
+        if (marketItems.isEmpty()) {
+            setMarketStatus("正在拉取音源目录…");
+        } else {
+            setMarketStatus("上次目录 " + marketTimeText(marketCatalogAt)
+                    + " · 共 " + marketItems.size() + " 个，正在刷新…");
+        }
+        refreshMarketCatalog(false);
+    }
+
+    private void setMarketStatus(String text) {
+        if (marketStatusText != null) marketStatusText.setText(text);
+    }
+
+    private void loadMarketCache() {
+        if (!marketItems.isEmpty() || store == null) return;
+        try {
+            String cached = store.read(MARKET_CACHE_FILE, "");
+            if (cached == null || cached.trim().isEmpty()) return;
+            JsonObject wrap = JsonParser.parseString(cached).getAsJsonObject();
+            List<MarketItem> items = parseMarketCatalog(
+                    wrap.has("catalog") ? wrap.get("catalog").toString() : "");
+            if (items == null || items.isEmpty()) return;
+            marketItems.clear();
+            marketItems.addAll(mergeDirectItems(items));
+            marketCatalogAt = wrap.has("fetchedAt") ? wrap.get("fetchedAt").getAsLong() : 0;
+        } catch (Exception ignored) {
+            // 缓存损坏当无缓存，刷新成功后覆盖
+        }
+    }
+
+    /** 解析 lx-list.json：{name, plugins:[{name,author,version,description,url}]}；无效返回 null。 */
+    private static List<MarketItem> parseMarketCatalog(String json) {
+        try {
+            JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+            if (!root.has("plugins") || !root.get("plugins").isJsonArray()) return null;
+            JsonArray plugins = root.getAsJsonArray("plugins");
+            List<MarketItem> items = new ArrayList<>();
+            for (int i = 0; i < plugins.size() && items.size() < 200; i++) {
+                if (!plugins.get(i).isJsonObject()) continue;
+                JsonObject obj = plugins.get(i).getAsJsonObject();
+                MarketItem item = new MarketItem();
+                item.name = truncateText(jsonStr(obj, "name").trim(), 80);
+                item.author = truncateText(jsonStr(obj, "author").trim(), 80);
+                item.version = truncateText(jsonStr(obj, "version").trim(), 40);
+                item.description = truncateText(jsonStr(obj, "description").trim(), 300);
+                item.url = jsonStr(obj, "url").trim();
+                if (item.name.isEmpty() || !item.url.startsWith("https://")) continue;
+                items.add(item);
+            }
+            return items.isEmpty() ? null : items;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+
+    /** 最新发布缓存：无缓存用内置快照（标日期），手动检查成功后覆盖。 */
+    private void loadMarketLatestCache() {
+        if (!marketLatestItems.isEmpty()) return;
+        try {
+            if (store != null) {
+                String cached = store.read(MARKET_LATEST_CACHE_FILE, "");
+                if (cached != null && !cached.trim().isEmpty()) {
+                    JsonObject wrap = JsonParser.parseString(cached).getAsJsonObject();
+                    JsonArray arr = wrap.has("items") && wrap.get("items").isJsonArray()
+                            ? wrap.getAsJsonArray("items") : null;
+                    if (arr != null) {
+                        List<MarketItem> items = new ArrayList<>();
+                        for (int i = 0; i < arr.size() && items.size() < 30; i++) {
+                            if (!arr.get(i).isJsonObject()) continue;
+                            JsonObject o = arr.get(i).getAsJsonObject();
+                            MarketItem item = new MarketItem();
+                            item.name = jsonStr(o, "name"); item.author = jsonStr(o, "author");
+                            item.version = jsonStr(o, "version");
+                            item.description = jsonStr(o, "description");
+                            item.url = jsonStr(o, "url"); item.rawUrl = jsonStr(o, "rawUrl");
+                            item.date = jsonStr(o, "date"); item.fileName = jsonStr(o, "fileName");
+                            item.scriptName = jsonStr(o, "scriptName");
+                            item.group = "最新发布"; item.latest = true;
+                            if (!item.name.isEmpty() && item.url.startsWith("https://")) items.add(item);
+                        }
+                        if (!items.isEmpty()) {
+                            marketLatestItems.addAll(items);
+                            marketLatestAt = wrap.has("fetchedAt") ? wrap.get("fetchedAt").getAsLong() : 0;
+                            marketLatestLabel = jsonStr(wrap, "label");
+                            return;
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        marketLatestItems.addAll(builtinLatestItems());
+        marketLatestLabel = "2026-12-11 · V120609-安卓6兼容";
+    }
+
+    private void saveMarketLatestCache(List<MarketItem> items, String label, long fetchedAt) {
+        if (store == null) return;
+        try {
+            JsonObject wrap = new JsonObject();
+            wrap.addProperty("fetchedAt", fetchedAt);
+            wrap.addProperty("label", label);
+            JsonArray arr = new JsonArray();
+            for (MarketItem item : items) {
+                JsonObject o = new JsonObject();
+                o.addProperty("name", item.name); o.addProperty("author", item.author);
+                o.addProperty("version", item.version); o.addProperty("description", item.description);
+                o.addProperty("url", item.url); o.addProperty("rawUrl", item.rawUrl);
+                o.addProperty("date", item.date); o.addProperty("fileName", item.fileName);
+                o.addProperty("scriptName", item.scriptName);
+                arr.add(o);
+            }
+            wrap.add("items", arr);
+            store.write(MARKET_LATEST_CACHE_FILE, wrap.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 抓直通车页面解析内嵌 allFiles（无结构化接口）：按 time 分组取最新 version，
+     *  组内优先优质/推荐/第一批次。失败抛异常，调用方保留缓存。后台线程调用。 */
+    private List<MarketItem> fetchMarketLatest(String[] labelOut) throws Exception {
+        String html = marketHttpGet(MARKET_LATEST_PAGE, 2 * 1024 * 1024);
+        int at = html.indexOf("allFiles");
+        if (at < 0) throw new Exception("最新列表格式不对");
+        int start = html.indexOf('[', at);
+        if (start < 0) throw new Exception("最新列表格式不对");
+        int depth = 0; boolean inStr = false; boolean esc = false; int end = -1;
+        for (int i = start; i < html.length(); i++) {
+            char c = html.charAt(i);
+            if (inStr) {
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') inStr = false;
+            } else if (c == '"') inStr = true;
+            else if (c == '[') depth++;
+            else if (c == ']' && --depth == 0) { end = i; break; }
+        }
+        if (end < 0) throw new Exception("最新列表格式不对");
+        JsonArray files = JsonParser.parseString(html.substring(start, end + 1)).getAsJsonArray();
+        // 按 version 分组，组时间取条目 time 最大值（前 19 位 yyyy-MM-dd HH:mm:ss 可比）
+        Map<String, List<JsonObject>> groups = new java.util.LinkedHashMap<>();
+        Map<String, String> groupTime = new HashMap<>();
+        for (int i = 0; i < files.size(); i++) {
+            if (!files.get(i).isJsonObject()) continue;
+            JsonObject o = files.get(i).getAsJsonObject();
+            String version = jsonStr(o, "version").trim();
+            String name = jsonStr(o, "name").trim();
+            if (version.isEmpty() || !name.toLowerCase(Locale.ROOT).endsWith(".js")) continue;
+            groups.computeIfAbsent(version, k -> new ArrayList<>()).add(o);
+            String time = jsonStr(o, "time").trim();
+            if (time.length() > 19) time = time.substring(0, 19);
+            if (time.compareTo(groupTime.getOrDefault(version, "")) > 0) groupTime.put(version, time);
+        }
+        String bestVersion = ""; String bestTime = "";
+        for (Map.Entry<String, String> e : groupTime.entrySet()) {
+            if (e.getValue().compareTo(bestTime) > 0) { bestTime = e.getValue(); bestVersion = e.getKey(); }
+        }
+        if (bestVersion.isEmpty()) throw new Exception("最新列表为空");
+        List<JsonObject> group = groups.get(bestVersion);
+        List<JsonObject> picked = new ArrayList<>();
+        for (String cat : new String[]{"优质", "推荐", "第一批次"}) {
+            for (JsonObject o : group) {
+                if (jsonStr(o, "category").trim().startsWith(cat)) picked.add(o);
+            }
+            if (!picked.isEmpty()) break;
+        }
+        if (picked.isEmpty()) picked = group;
+        // 已知脚本名映射（内置快照同文件名）
+        Map<String, String[]> known = new HashMap<>();
+        for (MarketItem b : builtinLatestItems()) known.put(b.fileName, new String[]{b.scriptName, b.version});
+        String date = bestTime.length() >= 10 ? bestTime.substring(0, 10) : "";
+        List<MarketItem> items = new ArrayList<>();
+        for (JsonObject o : picked) {
+            if (items.size() >= 30) break;
+            String fileName = jsonStr(o, "name").trim();
+            String path = jsonStr(o, "path").trim();
+            if (path.isEmpty()) path = bestVersion + "/" + jsonStr(o, "category").trim() + "/" + fileName;
+            MarketItem item = new MarketItem();
+            item.fileName = truncateText(fileName, 120);
+            item.name = truncateText(fileName.endsWith(".js")
+                    ? fileName.substring(0, fileName.length() - 3) : fileName, 80);
+            String[] k = known.get(fileName);
+            if (k != null) { item.scriptName = k[0]; item.version = k[1]; }
+            item.date = date; item.group = "最新发布"; item.latest = true;
+            item.description = truncateText(bestVersion + " / "
+                    + jsonStr(o, "category").trim() + " · " + fileName, 300);
+            item.url = MARKET_LATEST_PAGE + "?file=" + urlEncode(path);
+            String raw = jsonStr(o, "url").trim();
+            item.rawUrl = raw.startsWith("https://") ? raw
+                    : "https://raw.githubusercontent.com/sowahsun/lxmusic-/main/" + urlEncodePath(path);
+            items.add(item);
+        }
+        if (items.isEmpty()) throw new Exception("最新列表为空");
+        labelOut[0] = date + " · " + bestVersion;
+        return items;
+    }
+
+    private void refreshMarketCatalog(boolean manual) {
+        if (marketRefreshing) {
+            if (manual) toast("正在刷新音源目录…");
+            return;
+        }
+        marketRefreshing = true;
+        if (marketCheckBtn != null) {
+            marketCheckBtn.setText("刷新中…");
+            marketCheckBtn.setEnabled(false);
+            marketCheckBtn.setAlpha(0.6f);
+        }
+        new Thread(() -> {
+            List<MarketItem> fetched = null;
+            String fetchedJson = "";
+            Exception catalogError = null;
+            for (String url : MARKET_CATALOG_URLS) {
+                try {
+                    String json = marketHttpGet(url, 1024 * 1024);
+                    List<MarketItem> items = parseMarketCatalog(json);
+                    if (items == null) throw new Exception("目录格式不对");
+                    fetched = items;
+                    fetchedJson = json;
+                    break;
+                } catch (Exception e) {
+                    catalogError = e;
+                }
+            }
+            // 最新发布只在手动检查时拉，打开市场不拉、不后台自动
+            List<MarketItem> latestFetched = null;
+            String[] latestLabel = {""};
+            Exception latestError = null;
+            if (manual) {
+                try {
+                    latestFetched = fetchMarketLatest(latestLabel);
+                } catch (Exception e) {
+                    latestError = e;
+                }
+            }
+            final List<MarketItem> result = fetched == null ? null : mergeDirectItems(fetched);
+            final List<MarketItem> latestResult = latestFetched;
+            final String latestLabelText = latestLabel[0];
+            final Exception cError = catalogError;
+            final Exception lError = latestError;
+            final long fetchedAt = System.currentTimeMillis();
+            if (result != null && store != null) {
+                try {
+                    JsonObject wrap = new JsonObject();
+                    wrap.addProperty("fetchedAt", fetchedAt);
+                    wrap.add("catalog", JsonParser.parseString(fetchedJson));
+                    store.write(MARKET_CACHE_FILE, wrap.toString());
+                } catch (Exception ignored) {
+                }
+            }
+            if (latestResult != null) saveMarketLatestCache(latestResult, latestLabelText, fetchedAt);
+            // 先合并/替换再查已安装更新，避免 latest 字段随旧对象被丢弃
+            ui(() -> {
+                if (result != null) {
+                    marketItems.clear();
+                    marketItems.addAll(result);
+                    marketCatalogAt = fetchedAt;
+                }
+                if (latestResult != null) {
+                    marketLatestItems.clear();
+                    marketLatestItems.addAll(latestResult);
+                    marketLatestAt = fetchedAt;
+                    marketLatestLabel = latestLabelText;
+                }
+                renderMarketList();
+            });
+            if (manual) checkInstalledMarketUpdates();
+            ui(() -> {
+                marketRefreshing = false;
+                if (marketCheckBtn != null) {
+                    marketCheckBtn.setText("检查更新");
+                    marketCheckBtn.setEnabled(true);
+                    marketCheckBtn.setAlpha(1f);
+                }
+                StringBuilder status = new StringBuilder();
+                if (result != null) {
+                    status.append("目录已更新 ").append(marketTimeText(marketCatalogAt));
+                } else {
+                    status.append("目录刷新失败，已保留上次目录（")
+                            .append(marketTimeText(marketCatalogAt)).append("）");
+                    if (cError != null) status.append("（").append(truncateText(msg(cError), 40)).append("）");
+                }
+                status.append(" · 最新发布 ").append(marketLatestLabel.isEmpty() ? "未知" : marketLatestLabel);
+                if (manual && latestResult == null) {
+                    status.append("（刷新失败，已保留上次列表）");
+                    if (lError != null) status.append("（").append(truncateText(msg(lError), 40)).append("）");
+                }
+                status.append(" · 共 ").append(visibleLatestItems().size() + visibleMarketItems().size()).append(" 个");
+                setMarketStatus(status.toString());
+                renderMarketList();
+                if (manual) {
+                    int updates = countMarketUpdates();
+                    toast(updates > 0 ? "发现 " + updates + " 个音源可更新"
+                            : (result == null && latestResult == null)
+                            ? "刷新失败，已保留上次列表" : "已是最新，暂无可更新音源");
+                }
+            });
+        }).start();
+    }
+
+    private static boolean isMarketInstalled(MarketItem item, Map<String, String> installed) {
+        return installed.containsKey(item.installedKey()) || installed.containsKey(item.name);
+    }
+
+    /** 安装记录查找：先按 url（新键），再回退旧展示名键兼容存量。 */
+    private static JsonObject recordFor(MarketItem item, JsonObject records) {
+        try {
+            if (records.has(item.url) && records.get(item.url).isJsonObject()) {
+                return records.getAsJsonObject(item.url);
+            }
+            if (records.has(item.name) && records.get(item.name).isJsonObject()) {
+                return records.getAsJsonObject(item.name);
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static boolean marketHasUpdate(MarketItem item, Map<String, String> installed,
+                                           JsonObject records) {
+        if (!isMarketInstalled(item, installed)) return false;
+        String version = installedVersionOf(item, installed, records);
+        if ((item.direct || item.latest) && !item.latestVersion.isEmpty()) {
+            if (compareVersion(item.latestVersion, version) > 0) return true;
+            // 版本号比不出（如日期型版本）时看内容哈希与安装记录是否不同
+            String recordHash = "";
+            try {
+                JsonObject rec = recordFor(item, records);
+                if (rec != null) recordHash = jsonStr(rec, "hash").trim();
+            } catch (Exception ignored) {
+            }
+            return !recordHash.isEmpty() && !item.latestHash.isEmpty()
+                    && !recordHash.equals(item.latestHash)
+                    && compareVersion(item.latestVersion, version) == 0;
+        }
+        return compareVersion(item.version, version) > 0;
+    }
+
+    /** 手动检查更新时才重新拉已安装的直通车/最新条目比对（绝不自动更新）；
+     *  失败保留旧信息。后台线程调用，只拉已安装条目，低频。 */
+    private void checkInstalledMarketUpdates() {
+        if (engine == null) return;
+        Map<String, String> installed = engine.scriptVersions();
+        List<MarketItem> all = new ArrayList<>();
+        all.addAll(visibleLatestItems());
+        all.addAll(visibleMarketItems());
+        for (MarketItem item : all) {
+            if ((!item.direct && !item.latest) || !isMarketInstalled(item, installed)) continue;
+            String script = null;
+            for (String url : marketPluginUrls(item)) {
+                try {
+                    String downloaded = marketHttpGet(url, 8 * 1024 * 1024);
+                    validateMarketScript(downloaded);
+                    script = downloaded;
+                    break;
+                } catch (Exception ignored) {
+                }
+            }
+            if (script == null) continue;
+            String v = parseScriptHeader(script, "version");
+            if (!v.isEmpty()) item.latestVersion = v;
+            item.latestHash = sha256Hex(script);
+            String n = parseScriptHeader(script, "name");
+            if (!n.isEmpty()) item.scriptName = n;
+        }
+    }
+
+    private static String parseScriptHeader(String script, String key) {
+        if (script == null) return "";
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("@" + key + "\\s+([^\\n\\r*]+)").matcher(script);
+        return m.find() ? m.group(1).trim() : "";
+    }
+
+    private static String sha256Hex(String text) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) sb.append(String.format("%02x", b));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private int countMarketUpdates() {
+        if (engine == null) return 0;
+        Map<String, String> installed = engine.scriptVersions();
+        JsonObject records = marketInstalledRecords();
+        int count = 0;
+        List<MarketItem> all = new ArrayList<>();
+        all.addAll(visibleLatestItems());
+        all.addAll(visibleMarketItems());
+        for (MarketItem item : all) {
+            if (!isMarketInstalled(item, installed)) continue;
+            if (marketHasUpdate(item, installed, records)) count++;
+        }
+        return count;
+    }
+
+    private void renderMarketList() {
+        if (marketListBox == null) return;
+        marketListBox.removeAllViews();
+        if (marketItems.isEmpty()) {
+            marketListBox.addView(smallText(marketRefreshing
+                    ? "正在拉取音源目录…" : "暂无音源目录，点「检查更新」拉取"));
+            return;
+        }
+        Map<String, String> installed = engine == null
+                ? new HashMap<>() : engine.scriptVersions();
+        JsonObject records = marketInstalledRecords();
+        // 回填已安装实际名（最新条目列表未必给 @name，靠安装记录对齐）
+        List<MarketItem> latestVisible = visibleLatestItems();
+        List<MarketItem> restVisible = visibleMarketItems();
+        for (MarketItem item : latestVisible) {
+            if (item.scriptName.isEmpty()) {
+                JsonObject rec = recordFor(item, records);
+                if (rec != null) item.scriptName = jsonStr(rec, "scriptName").trim();
+            }
+        }
+        List<MarketItem> ordered = new ArrayList<>();
+        ordered.addAll(latestVisible);
+        ordered.addAll(restVisible);
+        boolean latestHeaderDone = false;
+        boolean restHeaderDone = false;
+        for (MarketItem item : ordered) {
+            if (item.latest && !latestHeaderDone) {
+                latestHeaderDone = true;
+                TextView header = new TextView(this);
+                header.setText("最新发布" + (marketLatestLabel.isEmpty() ? "" : " · " + marketLatestLabel)
+                        + "（" + latestVisible.size() + " 个）");
+                header.setTextSize(sp(15));
+                header.setTypeface(Typeface.DEFAULT_BOLD);
+                header.setTextColor(primary());
+                header.setSingleLine(true);
+                header.setEllipsize(TextUtils.TruncateAt.END);
+                header.setPadding(0, dp(10), 0, 0);
+                marketListBox.addView(header);
+            }
+            if (!item.latest && !restHeaderDone) {
+                restHeaderDone = true;
+                TextView header = new TextView(this);
+                header.setText("仓库目录 / 金牌固定源（" + restVisible.size() + " 个）");
+                header.setTextSize(sp(15));
+                header.setTypeface(Typeface.DEFAULT_BOLD);
+                header.setTextColor(primary());
+                header.setSingleLine(true);
+                header.setEllipsize(TextUtils.TruncateAt.END);
+                header.setPadding(0, dp(12), 0, 0);
+                marketListBox.addView(header);
+            }
+            boolean isInstalled = isMarketInstalled(item, installed);
+            String installedVersion = isInstalled
+                    ? installedVersionOf(item, installed, records) : "";
+            boolean hasUpdate = marketHasUpdate(item, installed, records);
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable cardBg = rounded(cardBgPressed(), dp(12));
+            cardBg.setStroke(1, DIVIDER);
+            card.setBackground(cardBg);
+            clipRounded(card, 12);
+            card.setPadding(dp(12), dp(10), dp(12), dp(10));
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cardLp.topMargin = dp(8);
+            LinearLayout titleRow = new LinearLayout(this);
+            titleRow.setOrientation(LinearLayout.HORIZONTAL);
+            titleRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = new TextView(this);
+            name.setText(item.name);
+            name.setTextSize(sp(15));
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            name.setTextColor(TEXT_MAIN);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setIncludeFontPadding(false);
+            titleRow.addView(name, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (!item.version.isEmpty()) {
+                TextView version = new TextView(this);
+                version.setText("v" + item.version);
+                version.setTextSize(sp(12));
+                version.setTextColor(primary());
+                version.setSingleLine(true);
+                version.setIncludeFontPadding(false);
+                version.setPadding(dp(8), 0, 0, 0);
+                titleRow.addView(version);
+            }
+            card.addView(titleRow);
+            TextView meta = smallText("[" + item.group + "] "
+                    + (item.date.isEmpty() ? "" : item.date + " · ")
+                    + (item.author.isEmpty() ? "作者未知" : "作者：" + item.author));
+            meta.setSingleLine(true);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            card.addView(meta);
+            if (!item.description.isEmpty()) {
+                TextView desc = smallText(item.description);
+                desc.setMaxLines(3);
+                desc.setEllipsize(TextUtils.TruncateAt.END);
+                card.addView(desc);
+            }
+            LinearLayout actionRow = new LinearLayout(this);
+            actionRow.setOrientation(LinearLayout.HORIZONTAL);
+            actionRow.setGravity(Gravity.CENTER_VERTICAL);
+            actionRow.setPadding(0, dp(6), 0, 0);
+            TextView status = new TextView(this);
+            status.setTextSize(sp(13));
+            status.setSingleLine(true);
+            status.setEllipsize(TextUtils.TruncateAt.END);
+            status.setIncludeFontPadding(false);
+            if (hasUpdate) {
+                String target = (item.direct || item.latest) && !item.latestVersion.isEmpty()
+                        ? item.latestVersion : item.version;
+                status.setText("可更新 v" + installedVersion + " → v" + target);
+                status.setTextColor(primary());
+                status.setTypeface(Typeface.DEFAULT_BOLD);
+            } else if (isInstalled) {
+                status.setText("已安装" + (installedVersion.isEmpty()
+                        ? "" : " v" + installedVersion));
+                status.setTextColor(primary());
+            } else {
+                status.setText("未安装");
+                status.setTextColor(TEXT_SUB);
+            }
+            actionRow.addView(status, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            boolean installingThis = marketInstalling && item.url.equals(marketInstallingUrl);
+            Button action = primaryButton(installingThis ? "安装中…"
+                    : hasUpdate ? "更新" : isInstalled ? "已安装" : "安装");
+            action.setPadding(dp(10), 0, dp(10), 0);
+            action.setEnabled(!marketInstalling);
+            action.setAlpha(marketInstalling ? 0.6f : 1f);
+            action.setOnClickListener(v ->
+                    confirmMarketInstall(item, isInstalled, installedVersion, hasUpdate));
+            LinearLayout.LayoutParams actionLp = new LinearLayout.LayoutParams(dp(92), dp(40));
+            actionLp.leftMargin = dp(10);
+            actionRow.addView(action, actionLp);
+            card.addView(actionRow);
+            marketListBox.addView(card, cardLp);
+        }
+    }
+
+    /** 安装前来源确认：可执行脚本 + 社区仓库来源 + 非官方认证；已存在时一并提示覆盖更新。 */
+    private void confirmMarketInstall(MarketItem item, boolean isInstalled,
+                                      String installedVersion, boolean hasUpdate) {
+        if (marketInstalling) return;
+        if (engine == null) {
+            withEngine(() -> confirmMarketInstall(item, isInstalled, installedVersion, hasUpdate));
+            return;
+        }
+        if (!isInstalled && engine.scriptNames().size() > 20) {
+            toast("自定义源数量已达上限，请先删除不再使用的源");
+            return;
+        }
+        StringBuilder message = new StringBuilder();
+        message.append(item.name);
+        if (!item.version.isEmpty()) message.append(" v").append(item.version);
+        if (!item.author.isEmpty()) message.append("\n作者：").append(item.author);
+        if (isInstalled) {
+            message.append("\n已安装版本：")
+                    .append(installedVersion.isEmpty() ? "未知" : "v" + installedVersion);
+            message.append(hasUpdate
+                    ? "\n本次将下载新版并覆盖更新，下载或校验失败不会覆盖旧版。"
+                    : "\n该音源已存在，本次将重新下载并覆盖更新，下载或校验失败不会覆盖旧版。");
+        }
+        if (item.latest) {
+            message.append("\n\n来源：第三方站 77f77.48364836.xyz 最新发布")
+                    .append(item.date.isEmpty() ? "" : "（" + item.date + "）")
+                    .append("，脚本由该站定期发布。");
+        } else if (item.direct) {
+            message.append("\n\n来源：第三方服务器 77f77.48364836.xyz 的直通车短链接，")
+                    .append("脚本内容由该服务器动态下发、定期更新为最新版。");
+        } else {
+            message.append("\n\n来源：GitHub 仓库 hebijunge/musicfree-plugins 的 LX 音源目录（lx-list.json）。");
+        }
+        message.append("\n音源是可执行脚本，安装后会在应用内运行并访问网络获取播放链接。")
+                .append("该音源来自社区，非官方认证，请确认信任来源后再安装。不会自动更新，更新需手动检查并确认。");
+        new RoundedDialogBuilder()
+                .setTitle(hasUpdate ? "更新音源" : isInstalled ? "音源已存在" : "安装音源")
+                .setMessage(message.toString())
+                .setPositiveButton(hasUpdate ? "确认更新" : isInstalled ? "覆盖更新" : "确认安装",
+                        (d, which) -> installMarketItem(item, isInstalled))
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void installMarketItem(MarketItem item, boolean wasInstalled) {
+        if (marketInstalling) return;
+        marketInstalling = true;
+        marketInstallingUrl = item.url;
+        renderMarketList();
+        setLoading(true);
+        toast("正在下载「" + item.name + "」…");
+        new Thread(() -> {
+            String script = null;
+            Exception lastError = null;
+            for (String url : marketPluginUrls(item)) {
+                try {
+                    String downloaded = marketHttpGet(url, 8 * 1024 * 1024);
+                    validateMarketScript(downloaded);
+                    script = downloaded;
+                    break;
+                } catch (Exception e) {
+                    lastError = e;
+                }
+            }
+            final String result = script;
+            final Exception error = lastError;
+            ui(() -> {
+                marketInstalling = false;
+                marketInstallingUrl = "";
+                setLoading(false);
+                if (result == null) {
+                    // 下载/校验全失败：不调用导入，旧版原样保留
+                    String detail = error == null ? "" : "：" + truncateText(msg(error), 80);
+                    LxSettingsUi.logUserApi("音源市场下载「" + item.name + "」失败" + detail);
+                    toast((wasInstalled ? "下载失败，旧版未改动" : "下载失败") + detail);
+                    renderMarketList();
+                    return;
+                }
+                String actualName = parseScriptHeader(result, "name");
+                if (actualName.isEmpty()) actualName = item.installedKey();
+                String actualVersion = parseScriptHeader(result, "version");
+                if (!actualVersion.isEmpty()) item.version = actualVersion;
+                item.scriptName = actualName;
+                boolean ok = false;
+                try {
+                    // 与现有 LX 导入同路：按脚本实际 @name 落盘 sources.json 并启用
+                    ok = engine != null && engine.importScript(actualName, result);
+                    if (ok) {
+                        try {
+                            engine.setEnabled(actualName, true);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                } catch (Exception e) {
+                    LxSettingsUi.logUserApi("音源市场安装「" + item.name + "」失败：" + msg(e));
+                }
+                if (ok) {
+                    saveMarketInstalledRecord(item, sha256Hex(result));
+                    if (store.getSettingString("common.apiSource", "").isEmpty()) {
+                        store.putSetting("common.apiSource", actualName);
+                    }
+                    scriptCount = engine.scriptNames().size();
+                    applyScriptCountStatus();
+                    LxSettingsUi.logUserApi("音源市场" + (wasInstalled ? "更新" : "安装")
+                            + "「" + item.name + "」v" + item.version + " 成功");
+                    toast((wasInstalled ? "更新成功" : "安装成功") + "「" + item.name + "」"
+                            + (item.version.isEmpty() ? "" : " v" + item.version) + "，已启用");
+                    refreshMyPage();
+                } else {
+                    toast(wasInstalled ? "安装失败，旧版未改动" : "安装失败");
+                }
+                renderMarketList();
+            });
+        }).start();
+    }
+
+    /** 插件下载多线路：原地址 -> raw -> Pages -> jsDelivr（按仓库内路径推导，去重）。 */
+    private static List<String> marketPluginUrls(MarketItem item) {
+        String url = item.url;
+        List<String> urls = new ArrayList<>();
+        addMarketUrl(urls, url);
+        if (item.latest && !item.rawUrl.isEmpty()) {
+            // 最新条目回退：站方代理套 raw -> raw 直链
+            addMarketUrl(urls, "https://v6.gh-proxy.org/" + item.rawUrl);
+            addMarketUrl(urls, item.rawUrl);
+            addMarketUrl(urls, "https://gh-proxy.org/" + item.rawUrl);
+        }
+        String stripped = url == null ? "" : url.trim();
+        if (stripped.startsWith("https://gh-proxy.org/")) {
+            stripped = stripped.substring("https://gh-proxy.org/".length());
+        }
+        addMarketUrl(urls, stripped);
+        String path = marketRepoPath(stripped);
+        if (!path.isEmpty()) {
+            String raw = "https://raw.githubusercontent.com/hebijunge/musicfree-plugins/master/" + path;
+            addMarketUrl(urls, raw);
+            addMarketUrl(urls, "https://hebijunge.github.io/musicfree-plugins/" + path);
+            addMarketUrl(urls, "https://cdn.jsdelivr.net/gh/hebijunge/musicfree-plugins@master/" + path);
+            addMarketUrl(urls, "https://gh-proxy.org/" + raw);
+        }
+        return urls;
+    }
+
+    private static void addMarketUrl(List<String> urls, String url) {
+        if (url != null && url.startsWith("https://") && !urls.contains(url)) urls.add(url);
+    }
+
+    private static String marketRepoPath(String url) {
+        String[] markers = {
+                "raw.githubusercontent.com/hebijunge/musicfree-plugins/master/",
+                "hebijunge.github.io/musicfree-plugins/",
+                "cdn.jsdelivr.net/gh/hebijunge/musicfree-plugins@master/",
+        };
+        for (String marker : markers) {
+            int index = url.indexOf(marker);
+            if (index >= 0) {
+                String path = url.substring(index + marker.length());
+                int cut = path.length();
+                int q = path.indexOf('?');
+                if (q >= 0) cut = Math.min(cut, q);
+                int hash = path.indexOf('#');
+                if (hash >= 0) cut = Math.min(cut, hash);
+                return path.substring(0, cut);
+            }
+        }
+        return "";
+    }
+
+    /** 下载内容校验：拒网页冒充/空文件/非 LX 脚本，校验不过不导入、旧版不动。 */
+    private static void validateMarketScript(String script) throws Exception {
+        if (script == null || script.trim().length() < 50) throw new Exception("脚本内容为空");
+        String trimmed = script.trim();
+        if (trimmed.startsWith("<")) throw new Exception("下载到的是网页，不是音源脚本");
+        boolean lx = trimmed.contains("@name") || trimmed.contains("lx.on")
+                || trimmed.contains("lx.send") || trimmed.contains("EVENT_NAMES")
+                || trimmed.contains("globalThis.lx") || trimmed.contains("globalThis['lx']")
+                || trimmed.contains("globalThis[\"lx\"]");
+        if (!lx) throw new Exception("不是 LX 音源脚本");
+    }
+
+    private static String marketHttpGet(String url, int maxBytes) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(20000);
+        conn.setInstanceFollowRedirects(true);
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36");
+        conn.setRequestProperty("Accept", "*/*");
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) {
+            conn.disconnect();
+            throw new Exception("HTTP " + code);
+        }
+        try (InputStream in = conn.getInputStream()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > maxBytes) throw new Exception("文件过大");
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private JsonObject marketInstalledRecords() {
+        try {
+            if (store == null) return new JsonObject();
+            JsonElement el = JsonParser.parseString(
+                    store.getSettingString(MARKET_INSTALLED_KEY, "{}"));
+            return el.isJsonObject() ? el.getAsJsonObject() : new JsonObject();
+        } catch (Exception e) {
+            return new JsonObject();
+        }
+    }
+
+    private void saveMarketInstalledRecord(MarketItem item, String hash) {
+        try {
+            JsonObject records = marketInstalledRecords();
+            JsonObject record = new JsonObject();
+            record.addProperty("version", item.version);
+            record.addProperty("scriptName", item.scriptName);
+            record.addProperty("hash", hash == null ? "" : hash);
+            record.addProperty("url", item.url);
+            record.addProperty("installedAt", System.currentTimeMillis());
+            records.add(item.url, record);
+            store.putSetting(MARKET_INSTALLED_KEY, records.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 已装版本优先取脚本头 @version，取不到回退市场安装记录。 */
+    private static String installedVersionOf(MarketItem item,
+                                             Map<String, String> installed,
+                                             JsonObject records) {
+        String version = installed.get(item.installedKey());
+        if (version == null || version.trim().isEmpty()) version = installed.get(item.name);
+        if (version != null && !version.trim().isEmpty()) return version.trim();
+        try {
+            JsonObject rec = recordFor(item, records);
+            if (rec != null) return jsonStr(rec, "version").trim();
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    /** 版本号比较：按数字段逐段比（1.7.0 > 1.6.9），任一为空返回 0（不提示更新）。 */
+    private static int compareVersion(String a, String b) {
+        if (a == null || b == null || a.trim().isEmpty() || b.trim().isEmpty()) return 0;
+        String[] pa = a.trim().replaceFirst("^[vV]", "").split("[^0-9]+");
+        String[] pb = b.trim().replaceFirst("^[vV]", "").split("[^0-9]+");
+        int len = Math.max(pa.length, pb.length);
+        for (int i = 0; i < len; i++) {
+            int va = i < pa.length ? parseVersionPart(pa[i]) : 0;
+            int vb = i < pb.length ? parseVersionPart(pb[i]) : 0;
+            if (va != vb) return va > vb ? 1 : -1;
+        }
+        return 0;
+    }
+
+    private static int parseVersionPart(String part) {
+        try {
+            return part == null || part.isEmpty() ? 0 : Integer.parseInt(part);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private static String truncateText(String text, int max) {
+        if (text == null) return "";
+        return text.length() > max ? text.substring(0, max) : text;
+    }
+
+    private static String marketTimeText(long millis) {
+        if (millis <= 0) return "未知时间";
+        return new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(new Date(millis));
+    }
+
     // ---------- 缓存大小 ----------
 
     // ---------- 字号（changes25：字体大小设置已删，恒标准倍率） ----------
@@ -4801,7 +5859,10 @@ public class LxActivity extends AppCompatActivity {
     private boolean tryImportScript(String name, String script) {
         if (engine == null) return false;
         try {
-            engine.importScript(name, script);
+            if (!engine.importScript(name, script)) {
+                LxSettingsUi.logUserApi("自定义源导入失败：落盘失败");
+                return false;
+            }
             try {
                 engine.setEnabled(name, true);
             } catch (Exception ignored) {

@@ -244,6 +244,21 @@ public class LxScriptEngine {
         return store.saveSources(next);
     }
 
+    /** 已导入音源名 -> 脚本头 @version（无版本号为空串），一次读 sources.json，供音源市场标记已安装/可更新。 */
+    public Map<String, String> scriptVersions() {
+        Map<String, String> result = new java.util.LinkedHashMap<>();
+        for (JsonElement el : store.loadSources()) {
+            if (!el.isJsonObject()) continue;
+            JsonObject item = el.getAsJsonObject();
+            String name = str(item, "name");
+            if (name.isEmpty()) continue;
+            String script = str(item, "script");
+            String head = script.length() > 4000 ? script.substring(0, 4000) : script;
+            result.put(name, scriptMeta(head, "version"));
+        }
+        return result;
+    }
+
     public boolean isEnabled(String name) {
         for (JsonElement el : store.loadSources()) {
             if (!el.isJsonObject()) continue;
