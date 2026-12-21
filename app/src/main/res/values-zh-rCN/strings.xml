@@ -1778,6 +1778,9 @@
     <string name="search_scope_current">当前站</string>
     <string name="search_scope_current_hint">当前站：%1$s</string>
     <string name="search_scope_group_hint">分组：%1$s</string>
+    <string name="search_scope_local">本地源</string>
+    <string name="search_scope_local_hint">本地源：全部已导入源</string>
+    <string name="search_result_local">本地源搜索：%1$s</string>
     <string name="search_result_all">%1$s 的搜索结果</string>
     <string name="search_result_current">当前站搜索：%1$s</string>
     <string name="search_result_group">%1$s 搜索：%2$s</string>

@@ -70,6 +70,7 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
 
     private static final int MENU_SCOPE_ALL = 1;
     private static final int MENU_SCOPE_CURRENT = 2;
+    private static final int MENU_SCOPE_LOCAL = 3;
     private static final int MENU_SCOPE_GROUP_OFFSET = 100;
     private static final int SCOPE_POPUP_ITEM_HEIGHT = 44;
     private static final int SCOPE_POPUP_MAX_ITEMS = 8;
@@ -81,6 +82,7 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
     private PopupWindow scopePopup;
     private String mGroup = "";
     private boolean mCurrentSite;
+    private boolean mLocal;
     private HotWordAdapter mHotTvAdapter;
     private HotWordAdapter mHotMovieAdapter;
     private HotWordAdapter mHotVarietyAdapter;
@@ -151,6 +153,8 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
     protected void initView() {
         mCurrentSite = !TextUtils.isEmpty(getSiteKey());
         mGroup = "";
+        mLocal = false;
+        if (!mCurrentSite) restoreScope();
         setRecyclerView();
         checkKeyword();
         search();
@@ -233,7 +237,22 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
     }
 
     private String getSearchGroup() {
-        return mCurrentSite ? "" : mGroup;
+        if (mCurrentSite) return "";
+        return mLocal ? CollectFragment.LOCAL_GROUP : mGroup;
+    }
+
+    /** 范围选择记住上次（全部/当前站/本地源/分组）；分组已不存在时回全部。 */
+    private void restoreScope() {
+        String scope = Setting.getSearchScope();
+        if ("current".equals(scope)) {
+            Site site = getHome();
+            if (!site.isEmpty() && site.isSearchable()) mCurrentSite = true;
+        } else if ("local".equals(scope)) {
+            mLocal = true;
+        } else if (scope.startsWith("group:")) {
+            String group = scope.substring(6);
+            if (Site.getGroups(VodConfig.get().getSites()).contains(group)) mGroup = group;
+        }
     }
 
     private void getWord(String text) {
@@ -327,7 +346,7 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
         if (anchor == null) return;
         List<String> groups = SiteGroupOrderStore.sort(Site.getGroups(VodConfig.get().getSites()));
         int width = getScopePopupWidth(groups);
-        int height = getScopePopupHeight(groups.size() + 2);
+        int height = getScopePopupHeight(groups.size() + 3);
         ScrollView scroll = new ScrollView(requireContext());
         scroll.setBackground(getScopePopupBackground());
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -337,6 +356,7 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
         scroll.addView(content, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         addScopePopupItem(content, getString(R.string.search_scope_all), MENU_SCOPE_ALL, groups);
         addScopePopupItem(content, getString(R.string.search_scope_current), MENU_SCOPE_CURRENT, groups);
+        addScopePopupItem(content, getString(R.string.search_scope_local), MENU_SCOPE_LOCAL, groups);
         for (int i = 0; i < groups.size(); i++) addScopePopupItem(content, groups.get(i), MENU_SCOPE_GROUP_OFFSET + i, groups);
         scopePopup = new PopupWindow(scroll, width, height, true);
         scopePopup.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -357,7 +377,7 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
     }
 
     private int getScopePopupWidth(List<String> groups) {
-        int width = Math.max(ResUtil.getTextWidth(getString(R.string.search_scope_all), 16), ResUtil.getTextWidth(getString(R.string.search_scope_current), 16));
+        int width = Math.max(ResUtil.getTextWidth(getString(R.string.search_scope_local), 16), Math.max(ResUtil.getTextWidth(getString(R.string.search_scope_all), 16), ResUtil.getTextWidth(getString(R.string.search_scope_current), 16)));
         for (String group : groups) width = Math.max(width, ResUtil.getTextWidth(group, 16));
         int contentWidth = width + ResUtil.dp2px(36);
         int maxWidth = ResUtil.getScreenWidth(requireContext()) - ResUtil.dp2px(32);
@@ -398,7 +418,15 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
     private boolean onScopeSelected(int itemId, List<String> groups) {
         if (itemId == MENU_SCOPE_ALL) {
             mCurrentSite = false;
+            mLocal = false;
             mGroup = "";
+            Setting.putSearchScope("all");
+        } else if (itemId == MENU_SCOPE_LOCAL) {
+            mCurrentSite = false;
+            mLocal = true;
+            mGroup = "";
+            Setting.putSearchScope("local");
+            Notify.show(R.string.search_scope_local_hint);
         } else if (itemId == MENU_SCOPE_CURRENT) {
             Site site = getHome();
             if (site.isEmpty() || !site.isSearchable()) {
@@ -406,13 +434,17 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
                 return true;
             }
             mCurrentSite = true;
+            mLocal = false;
             mGroup = "";
+            Setting.putSearchScope("current");
             Notify.show(getString(R.string.search_scope_current_hint, site.getDisplayName()));
         } else if (itemId >= MENU_SCOPE_GROUP_OFFSET) {
             int index = itemId - MENU_SCOPE_GROUP_OFFSET;
             if (index < 0 || index >= groups.size()) return true;
             mCurrentSite = false;
+            mLocal = false;
             mGroup = groups.get(index);
+            Setting.putSearchScope("group:" + mGroup);
             Notify.show(getString(R.string.search_scope_group_hint, mGroup));
         }
         requireActivity().invalidateOptionsMenu();
@@ -445,7 +477,7 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
     @Override
     public void onPrepareMenu(@NonNull Menu menu) {
         menu.findItem(R.id.action_reset).setVisible(!empty());
-        menu.findItem(R.id.action_scope).setTitle(mCurrentSite ? getString(R.string.search_scope_current) : TextUtils.isEmpty(mGroup) ? getString(R.string.search_scope_all) : mGroup);
+        menu.findItem(R.id.action_scope).setTitle(mCurrentSite ? getString(R.string.search_scope_current) : mLocal ? getString(R.string.search_scope_local) : TextUtils.isEmpty(mGroup) ? getString(R.string.search_scope_all) : mGroup);
     }
 
     @Override

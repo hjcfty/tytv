@@ -48,6 +48,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -79,6 +80,8 @@ public class VodConfig extends BaseConfig {
     private volatile AlertDialog failoverDialog;
     /** 天扬应用抽源的来源顶层环境（按命名空间作用域，当前 home 是该本地源时才生效）。 */
     private volatile LocalEnv localEnv;
+    /** 本地源聚合搜索的临时站（按 key 找回供详情/播放，不进接口站源表）。 */
+    private volatile Map<String, Site> localSearchSites = Collections.emptyMap();
     /** headers/proxy/hosts 走 OkHttp 全局累加，按来源环境哈希去重只加一次。 */
     private final Set<String> appliedLocalEnvHashes = Collections.synchronizedSet(new HashSet<>());
 
@@ -925,10 +928,23 @@ public class VodConfig extends BaseConfig {
         return getParses().stream().filter(item -> item.getName().equals(name)).findFirst().orElse(new Parse());
     }
 
+    /** 注册本地聚合搜索临时站；传空表清除（切回接口范围时防同 key 串站）。 */
+    public void setLocalSearchSites(List<Site> sites) {
+        if (sites == null || sites.isEmpty()) {
+            localSearchSites = Collections.emptyMap();
+            return;
+        }
+        Map<String, Site> map = new HashMap<>();
+        for (Site site : sites) map.put(site.getKey(), site);
+        localSearchSites = map;
+    }
+
     public Site getSite(String key) {
         // 当前 home 是带命名空间的本地抽源时优先返回它：内部 key 即使与接口站同名，
         // 分类/详情/搜索/历史也不能串到接口站。站源列表仍不出现本地源。
         if (home != null && !home.getNamespace().isEmpty() && home.getKey().equals(key)) return home;
+        Site local = localSearchSites.get(key);
+        if (local != null) return local;
         Site exact = getSites().stream().filter(item -> item.getKey().equals(key)).findFirst().orElse(null);
         if (exact != null) return exact;
         if (home != null && home.getKey().equals(key)) return home;

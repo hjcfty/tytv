@@ -1082,6 +1082,7 @@ public class TyAppActivity extends Activity {
                         + "接口抽源：网络导入粘贴 json 或域名型接口地址（无后缀、跳转、伪装图片后缀都按内容识别），抽出其中 py/js/html、采集站、csp_cfty 网页站（ext 网址抽成 html 源）勾选导入，csp_ jar 站跳过不抽，混合接口一个清单带类型筛选。在线 js 只认 cat，带 dependence 外挂库或 api/ext 含 drpy 的 drpy js 跳过，本地 js 不筛。本地 json 文件也可导入抽源，但相对路径拼不出服务器地址的源不可选，写直链的才可选。\n"
                         + "在线引用与下载导入：勾选后二选一。在线引用只记地址与原站配置快照，点开直接用快照秒开，不自动检查更新；源不能用了点「已导入源」行「刷新」手动检查（按接口分组每份配置只拉一次，全字段比对更新）。下载导入把 py/js/html 文件单线程逐个下到本地（采集记配置），断网能用，手动刷新发现上游变了列表标「有更新」，重新下载覆盖。下载中途退出/取消/被杀，进应用页可继续下载只补未完成。\n"
                         + "限流：下载间隔 2-3 秒随机、装正常拉取，碰到接口限流（429/403）自动暂停并放慢到 5 秒续下，再碰就停下报数，不硬撞封接口。下载在后台跑有进度条，可取消，已下的正常进列表。\n"
+                        + "搜索：当前站是本地源时可直接搜当前源；搜索页右上范围选「本地源」，可聚合搜全部已导入本地源（html 网页源与 jar 源不参与）。\n\n"
                         + "自动备份：源清单每次改动自动备份三份轮换，清单损坏自动恢复；点「已导入源」旁倒三角或长按标题，可手动退回上一步/更早一份。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
@@ -1120,7 +1121,8 @@ public class TyAppActivity extends Activity {
             showRestoreMenu();
             return true;
         });
-        headRow.addView(countText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 标题占剩余宽度可省略，按钮固定宽不被挤出右边缘（源数四位数/大字体也不越界）。
+        headRow.addView(countText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         // 小倒三角：展开恢复备份菜单（点它或长按标题），低频功能不占按钮行。
         TextView triangle = text("▾", 14, FG2, true);
         triangle.setGravity(Gravity.CENTER);
@@ -1131,12 +1133,11 @@ public class TyAppActivity extends Activity {
         triangleLp.leftMargin = dp(6);
         triangleLp.rightMargin = dp(6);
         headRow.addView(triangle, triangleLp);
-        headRow.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
         // 刷新放查重复左边：手动检查更新，按接口分组每份配置只拉一次。
         TextView refresh = text("刷新", 12, FG, false);
         refresh.setGravity(Gravity.CENTER);
         refresh.setSingleLine(true);
-        refresh.setPadding(dp(14), 0, dp(14), 0);
+        refresh.setPadding(dp(10), 0, dp(10), 0);
         refresh.setBackground(rounded(CHIP_BG, 12));
         applyRoundedOutline(refresh, 12);
         refresh.setOnClickListener(v -> refreshAllJar());
@@ -1148,7 +1149,7 @@ public class TyAppActivity extends Activity {
         TextView dedup = text("查重复", 12, FG, false);
         dedup.setGravity(Gravity.CENTER);
         dedup.setSingleLine(true);
-        dedup.setPadding(dp(14), 0, dp(14), 0);
+        dedup.setPadding(dp(10), 0, dp(10), 0);
         dedup.setBackground(rounded(CHIP_BG, 12));
         applyRoundedOutline(dedup, 12);
         dedup.setOnClickListener(v -> checkDuplicates());
@@ -1156,9 +1157,11 @@ public class TyAppActivity extends Activity {
         dedupLp.rightMargin = dp(4);
         headRow.addView(dedup, dedupLp);
         TextView clear = text("清空", 14, RED, true);
-        clear.setPadding(dp(10), dp(6), dp(2), dp(6));
+        clear.setGravity(Gravity.CENTER);
+        clear.setSingleLine(true);
+        clear.setPadding(dp(8), dp(6), dp(4), dp(6));
         clear.setOnClickListener(v -> confirmClearAll());
-        headRow.addView(clear);
+        headRow.addView(clear, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)));
         localPage.addView(headRow, headLp);
 
         searchInput = input("搜索本地源");

@@ -16,6 +16,12 @@ import org.json.JSONObject;
 
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
@@ -89,8 +95,15 @@ public final class LocalSiteFactory {
         }
     }
 
+    /** 聚合搜索的本地站 registry 原始对象（点开结果时按 key 应用来源环境）。 */
+    private static final Map<String, JSONObject> SEARCH_OBJECTS = new HashMap<>();
+
     /** 只构造 Site 并应用来源环境，不预加载 jar（重开恢复在配置加载线程里用）。 */
     public static Site build(JSONObject obj) {
+        return build(obj, true);
+    }
+
+    private static Site build(JSONObject obj, boolean applyEnv) {
         String type = obj.optString("type", "");
         String key = obj.optString("key", "");
         String name = obj.optString("name", "");
@@ -159,7 +172,7 @@ public final class LocalSiteFactory {
         String spiderKey = obj.optString("siteKey", "");
         if (TextUtils.isEmpty(spiderKey) && siteConfig != null) spiderKey = siteConfig.optString("key", "");
         site.setSpiderKey(TextUtils.isEmpty(spiderKey) ? key : spiderKey);
-        applyEnvironment(obj, site);
+        if (applyEnv) applyEnvironment(obj, site);
         return site;
     }
 
@@ -174,6 +187,58 @@ public final class LocalSiteFactory {
             }
         }
         VodConfig.get().setLocalEnvironment(site.getNamespace(), env);
+    }
+
+    /**
+     * 搜索范围「本地源」：读 registry 构造全部可搜本地临时站。
+     * py/js/采集参与；html 是 csp_Builtin 网页站无搜索实现、jar 已不再加载，一并排除；
+     * 抽源原站 searchable=0 尊重原配置不搜。构造时不逐个应用来源环境
+     * （环境只对当前 home 生效，逐个应用会互相顶掉），点开某条结果时再按 key 应用。
+     * 调用方须在后台线程（读清单文件）。
+     */
+    public static List<Site> searchableSites() {
+        List<Site> out = new ArrayList<>();
+        Map<String, JSONObject> objects = new HashMap<>();
+        Set<String> seen = new HashSet<>();
+        try {
+            String text = Path.read(new File(localDir(), "registry.json"));
+            if (TextUtils.isEmpty(text)) return out;
+            JSONArray array = new JSONArray(text);
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject obj = array.optJSONObject(i);
+                if (obj == null) continue;
+                String key = obj.optString("key", "");
+                String type = obj.optString("type", "");
+                if (TextUtils.isEmpty(key) || !seen.add(key)) continue;
+                if ("html".equals(type) || "jar".equals(type)) continue;
+                String file = obj.optString("file", "");
+                String url = obj.optString("url", "");
+                String api = obj.optString("api", "");
+                if (TextUtils.isEmpty(file) && TextUtils.isEmpty(url) && TextUtils.isEmpty(api)) continue;
+                if (!"caiji".equals(type) && TextUtils.isEmpty(url)
+                        && !new File(new File(localDir(), key), file).isFile()) continue;
+                Site site = build(obj, false);
+                if (!site.isSearchable() || site.isEmpty()) continue;
+                out.add(site);
+                objects.put(key, obj);
+            }
+        } catch (Exception ignored) {
+        }
+        synchronized (SEARCH_OBJECTS) {
+            SEARCH_OBJECTS.clear();
+            SEARCH_OBJECTS.putAll(objects);
+        }
+        return out;
+    }
+
+    /** 点开本地聚合搜索结果前应用该源来源环境（与应用页点开同一条路）。 */
+    public static void applySearchSiteEnvironment(Site site) {
+        if (site == null) return;
+        JSONObject obj;
+        synchronized (SEARCH_OBJECTS) {
+            obj = SEARCH_OBJECTS.get(site.getKey());
+        }
+        if (obj != null) applyEnvironment(obj, site);
     }
 
     /**

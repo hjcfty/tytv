@@ -1581,6 +1581,16 @@ public class Setting {
         Prefers.put("search_result_sort", sort == 0 ? 0 : 1);
     }
 
+    /** 搜索范围记忆：all/current/local/group:<分组名>，与搜索页范围菜单一致。 */
+    public static String getSearchScope() {
+        String scope = Prefers.getString("search_scope");
+        return scope == null ? "" : scope;
+    }
+
+    public static void putSearchScope(String scope) {
+        Prefers.put("search_scope", scope == null ? "" : scope);
+    }
+
     public static int getSearchSimilarity() {
         return Prefers.getInt("search_similarity", 30);
     }

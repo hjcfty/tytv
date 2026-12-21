@@ -31,6 +31,7 @@ import androidx.viewbinding.ViewBinding;
 
 import com.google.android.material.textview.MaterialTextView;
 
+import com.cfty.tv.app.LocalSiteFactory;
 import com.fongmi.android.tv.Product;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.config.VodConfig;
@@ -66,6 +67,8 @@ import java.util.Map;
 
 public class CollectFragment extends BaseFragment implements MenuProvider, CollectAdapter.OnClickListener, SearchAdapter.OnClickListener, CustomScroller.Callback {
 
+    /** 搜索范围「本地源」标记（借 group 参数传递，不与接口分组名冲突）。 */
+    public static final String LOCAL_GROUP = "__ty_local__";
     private static final int MENU_GROUP_ALL = 1;
     private static final int MENU_GROUP_OFFSET = 100;
     private static final int GROUP_POPUP_ITEM_HEIGHT = 44;
@@ -165,7 +168,11 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     }
 
     private boolean isGroupSearch() {
-        return !TextUtils.isEmpty(getSearchGroup());
+        return !TextUtils.isEmpty(getSearchGroup()) && !isLocalSearch();
+    }
+
+    private boolean isLocalSearch() {
+        return LOCAL_GROUP.equals(getSearchGroup());
     }
 
     private String getPic() {
@@ -192,6 +199,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     }
 
     private String getTitleText() {
+        if (isLocalSearch()) return getString(com.fongmi.android.tv.R.string.search_result_local, getKeyword());
         if (isSiteSearch()) return getString(com.fongmi.android.tv.R.string.search_result_current, getKeyword());
         if (isGroupSearch()) return getString(com.fongmi.android.tv.R.string.search_result_group, getSearchGroup(), getKeyword());
         return getString(com.fongmi.android.tv.R.string.search_result_all, getKeyword());
@@ -240,17 +248,37 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         String siteKey = getSiteKey();
         String group = getSearchGroup();
         mSites = new ArrayList<>();
-        for (Site site : VodConfig.get().getSites()) {
-            if (!site.isSearchable()) continue;
-            if (!TextUtils.isEmpty(siteKey) && !site.getKey().equals(siteKey)) continue;
-            if (!TextUtils.isEmpty(group) && !site.inGroup(group)) continue;
-            mSites.add(site);
+        if (isLocalSearch()) {
+            // 本地源聚合：读 registry 构造全部可搜本地临时站（html/jar 排除、
+            // searchable=0 尊重原配置），并发/超时沿用 SiteViewModel 聚合机制渐进出结果；
+            // 注册临时站供结果点开按 key 找回详情，不进接口站源表。
+            mSites.addAll(LocalSiteFactory.searchableSites());
+            VodConfig.get().setLocalSearchSites(mSites);
+        } else {
+            VodConfig.get().setLocalSearchSites(null);
+            // 当前站是本地临时站（不在接口站源表）时补入搜索名单：
+            // 当前站单搜与「全部」聚合都带它一个；html 网页站无搜索实现排除。
+            Site home = VodConfig.get().getHome();
+            boolean homeLocal = !home.isEmpty() && home.isSearchable()
+                    && !"csp_Builtin".equals(home.getApi())
+                    && VodConfig.get().getSites().stream().noneMatch(site -> site == home)
+                    && (TextUtils.isEmpty(siteKey) || home.getKey().equals(siteKey))
+                    && (TextUtils.isEmpty(group) || home.inGroup(group));
+            for (Site site : VodConfig.get().getSites()) {
+                if (!site.isSearchable()) continue;
+                if (!TextUtils.isEmpty(siteKey) && !site.getKey().equals(siteKey)) continue;
+                if (!TextUtils.isEmpty(group) && !site.inGroup(group)) continue;
+                // 与当前本地源同 key 时以本地源为准，避免同 key 两站结果串台。
+                if (homeLocal && site.getKey().equals(home.getKey())) continue;
+                mSites.add(site);
+            }
+            if (homeLocal) mSites.add(home);
         }
         // 固定模式严格按配置顺序,跳过健康度排序
         if (Setting.getSearchResultSort() != 1) SiteHealthStore.sortSites(mSites);
         mSiteOrder.clear();
         for (int i = 0; i < mSites.size(); i++) mSiteOrder.put(mSites.get(i).getKey(), i);
-        mGroups = isSiteSearch() || isGroupSearch() ? new ArrayList<>() : SiteGroupOrderStore.sort(Site.getGroups(mSites));
+        mGroups = isSiteSearch() || isGroupSearch() || isLocalSearch() ? new ArrayList<>() : SiteGroupOrderStore.sort(Site.getGroups(mSites));
     }
 
     private void setWidth() {
@@ -470,6 +498,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
 
     @Override
     public void onItemClick(Vod item) {
+        prepareLocalSiteForOpen(item.getSiteKey());
         if (item.isFolder()) {
             if (isHistoryResume()) FolderActivity.start(requireActivity(), item.getSiteKey(), Result.folder(item), getHistoryResumeCid(), getHistoryResumeKey(), getHistoryResumeTargetCid());
             else FolderActivity.start(requireActivity(), item.getSiteKey(), Result.folder(item));
@@ -478,6 +507,19 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         String pic = item.getPic().isEmpty() ? getPic() : item.getPic();
         if (isHistoryResume()) HistoryResumeCoordinator.openSelected(requireActivity(), getHistoryResumeCid(), getHistoryResumeKey(), getHistoryResumeTargetCid(), item);
         else VideoActivity.collect(requireActivity(), item.getSiteKey(), item.getId(), item.getName(), pic, getWallPic(), getKeyword());
+    }
+
+    /** 点开本地聚合结果：切当前站到该本地源并应用来源环境，详情/播放与应用页点开一致。 */
+    private void prepareLocalSiteForOpen(String siteKey) {
+        if (!isLocalSearch() || TextUtils.isEmpty(siteKey)) return;
+        Site home = VodConfig.get().getHome();
+        if (home.getKey().equals(siteKey) && !home.getNamespace().isEmpty()) return;
+        for (Site site : mSites) {
+            if (!site.getKey().equals(siteKey)) continue;
+            new Thread(() -> LocalSiteFactory.applySearchSiteEnvironment(site)).start();
+            VodConfig.get().setHome(site);
+            return;
+        }
     }
 
     @Override

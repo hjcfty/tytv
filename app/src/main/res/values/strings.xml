@@ -1825,6 +1825,9 @@
     <string name="search_scope_current">Current site</string>
     <string name="search_scope_current_hint">Current site: %1$s</string>
     <string name="search_scope_group_hint">Group: %1$s</string>
+    <string name="search_scope_local">Local sources</string>
+    <string name="search_scope_local_hint">Local sources: all imported</string>
+    <string name="search_result_local">Local source search: %1$s</string>
     <string name="search_result_all">Search results for %1$s</string>
     <string name="search_result_current">Current site search: %1$s</string>
     <string name="search_result_group">%1$s search: %2$s</string>
