@@ -70,7 +70,8 @@ public class Nano extends NanoHTTPD {
     }
 
     public static Response ok(String text) {
-        return newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, text);
+        return newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT,
+                text == null ? "" : text);
     }
 
     public static Response error(String text) {
@@ -78,11 +79,38 @@ public class Nano extends NanoHTTPD {
     }
 
     public static Response error(Response.Status status, String text) {
-        return newFixedLengthResponse(status, MIME_PLAINTEXT, text);
+        return newFixedLengthResponse(status == null
+                ? Response.Status.INTERNAL_ERROR : status, MIME_PLAINTEXT,
+                text == null ? "" : text);
+    }
+
+    /** 出口统一兜底：jar 源经 Proxy 原样返回的 NanoHTTPD Response 可能
+     *  status 为空，NanoHTTPD 发送时直接抛 "Status can't be null" 崩连接；
+     *  这里判空换 500。返回 null 或判空本身异常同样换 500，不崩壳。 */
+    static Response ensureStatus(Response response) {
+        if (response == null) return error("Invalid response");
+        try {
+            if (response.getStatus() == null) {
+                response.setStatus(Response.Status.INTERNAL_ERROR);
+            }
+            return response;
+        } catch (Throwable e) {
+            SpiderDebug.log("server", e);
+            return error("Invalid response");
+        }
     }
 
     @Override
     public Response serve(IHTTPSession session) {
+        try {
+            return ensureStatus(serveInternal(session));
+        } catch (Throwable e) {
+            SpiderDebug.log("server", e);
+            return error(e.getMessage() == null ? e.toString() : e.getMessage());
+        }
+    }
+
+    private Response serveInternal(IHTTPSession session) {
         String url = session.getUri().trim();
         Map<String, String> files = new HashMap<>();
         if (session.getMethod() == Method.POST && shouldParseBody(url)) parse(session, files);
