@@ -69,9 +69,6 @@ public class Flag implements Parcelable, Diffable<Flag> {
 
     public static Flag create(String flag, String url) {
         Flag item = create(flag);
-        // urls 必须与 episodes 一起保存：合成详情（如 WebHome vodInline）序列化往返后
-        // Vod.setFlags() 靠 urls 重建选集，urls 为空会重建出空集、线路选集不显示。
-        item.urls = url;
         item.setEpisodes(url);
         return item;
     }
@@ -101,13 +98,7 @@ public class Flag implements Parcelable, Diffable<Flag> {
         return episodes;
     }
 
-    /** 结构化选集直设（WebHome vodInline 整包 episodes），不走拼串拆分。 */
-    public void setEpisodeList(List<Episode> items) {
-        this.episodes = items == null ? new ArrayList<>() : new ArrayList<>(items);
-    }
-
     public void setEpisodes(String url) {
-        if (TextUtils.isEmpty(url)) return;
         String[] urls = splitEpisodes(url);
         for (int i = 0; i < urls.length; i++) {
             String[] split = urls[i].split("\\$", 2);
