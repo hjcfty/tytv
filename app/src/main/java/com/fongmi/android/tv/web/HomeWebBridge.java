@@ -47,7 +47,7 @@ public class HomeWebBridge {
 
     private static final int INLINE_LIMIT = 12000;
     private static final int CHUNK_SIZE = 60000;
-    private static final long INLINE_RESOLVE_TIMEOUT_SECONDS = 45;
+    private static final long INLINE_RESOLVE_TIMEOUT_SECONDS = 20;
 
     private final HomeWebController controller;
     private final Activity activity;
@@ -257,20 +257,6 @@ public class HomeWebBridge {
         String pic = Json.safeString(payload, "pic");
         String wall = wallPic(payload);
         String content = content(payload);
-        String format = Json.safeString(payload, "format");
-        // data MPD / 带 format 的直链不能走推送站：推送 spider 会把片名变 url、
-        // 线路变直连/嗅探/解析、format 丢失转圈（84 刀审计，80 刀即有此路由）。
-        if (url.startsWith("data:") || !TextUtils.isEmpty(format)
-                || url.startsWith(WebHomeInlineVodStore.KEY + ":") || url.startsWith("webhome-inline://")) {
-            String vodId = url.startsWith(WebHomeInlineVodStore.KEY + ":")
-                    ? WebHomeInlineVodStore.normalizeId(url)
-                    : WebHomeInlineVodStore.putDirect(url, title, format, pic);
-            String playTitle = TextUtils.isEmpty(title) || title.startsWith("data:")
-                    ? WebHomeInlineVodStore.peekName(vodId) : title;
-            SpiderDebug.log("webhome", "player.playUrl inline title=%s id=%s format=%s", playTitle, vodId, format);
-            App.post(() -> controller.prepareNativePlayback(() -> VideoActivity.start(activity, WebHomeInlineVodStore.KEY, vodId, playTitle, pic, null, wall, content)));
-            return "{}";
-        }
         if (payload.has("headers") || "include".equals(Json.safeString(payload, "credentials"))) url = resourceUrl(url, payload.toString());
         final String playUrl = url;
         final String playTitle = TextUtils.isEmpty(title) ? playUrl : title;
@@ -325,9 +311,6 @@ public class HomeWebBridge {
         String vodId = WebHomeInlineVodStore.put(payload, this::resolveInlineEpisode, originSite);
         String title = Json.safeString(payload, "title");
         if (TextUtils.isEmpty(title)) title = Json.safeString(payload, "vod_name");
-        if (TextUtils.isEmpty(title)) title = Json.safeString(payload, "vodName");
-        if (TextUtils.isEmpty(title)) title = Json.safeString(payload, "name");
-        if (TextUtils.isEmpty(title)) title = WebHomeInlineVodStore.peekName(vodId);
         String pic = Json.safeString(payload, "pic");
         if (TextUtils.isEmpty(pic)) pic = Json.safeString(payload, "vod_pic");
         String mark = Json.safeString(payload, "mark");
@@ -339,13 +322,7 @@ public class HomeWebBridge {
         final String playWall = wall;
         final String playContent = content;
         SpiderDebug.log("webhome", "player.playVodInline title=%s id=%s mark=%s", playTitle, vodId, playMark);
-        // 后台解析期间页面可能反复 vodInline 更新同一条目：显式 open=false/updateOnly
-        // 时只更新 store 不开播放页，避免更新竞态叠开多个播放页、条目被顶掉。
-        boolean silentUpdate = (payload.has("open") && !booleanValue(payload, "open", true))
-                || booleanValue(payload, "updateOnly", false);
-        if (!silentUpdate) {
-            App.post(() -> controller.prepareNativePlayback(() -> VideoActivity.start(activity, WebHomeInlineVodStore.KEY, vodId, playTitle, playPic, playMark, playWall, playContent)));
-        }
+        App.post(() -> controller.prepareNativePlayback(() -> VideoActivity.start(activity, WebHomeInlineVodStore.KEY, vodId, playTitle, playPic, playMark, playWall, playContent)));
         JsonObject result = new JsonObject();
         result.addProperty("siteKey", WebHomeInlineVodStore.KEY);
         result.addProperty("vodId", vodId);
