@@ -39,6 +39,7 @@ import com.fongmi.android.tv.bean.Collect;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.content.ActionCardHelper;
 import com.fongmi.android.tv.databinding.FragmentCollectBinding;
 import com.fongmi.android.tv.model.SearchProgress;
 import com.fongmi.android.tv.model.SiteViewModel;
@@ -499,6 +500,12 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     @Override
     public void onItemClick(Vod item) {
         prepareLocalSiteForOpen(item.getSiteKey());
+        if (item.isAction()) {
+            // 搜索结果里的动作卡（如小霸王游戏卡）与分类页一致：用该卡自己的 siteKey
+            // 走 ActionCardHelper 开浏览器，不进详情/播放流程。
+            ActionCardHelper.handleAction(requireActivity(), item.getSiteKey(), item.getAction());
+            return;
+        }
         if (item.isFolder()) {
             if (isHistoryResume()) FolderActivity.start(requireActivity(), item.getSiteKey(), Result.folder(item), getHistoryResumeCid(), getHistoryResumeKey(), getHistoryResumeTargetCid());
             else FolderActivity.start(requireActivity(), item.getSiteKey(), Result.folder(item));
@@ -516,7 +523,9 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         if (home.getKey().equals(siteKey) && !home.getNamespace().isEmpty()) return;
         for (Site site : mSites) {
             if (!site.getKey().equals(siteKey)) continue;
-            new Thread(() -> LocalSiteFactory.applySearchSiteEnvironment(site)).start();
+            // 同步应用完来源环境再切当前站、进详情：另开线程会与详情加载抢跑，
+            // 靠 headers/rules 环境才能用的源偶发详情空白。应用本身只是查表+写作用域，很轻。
+            LocalSiteFactory.applySearchSiteEnvironment(site);
             VodConfig.get().setHome(site);
             return;
         }

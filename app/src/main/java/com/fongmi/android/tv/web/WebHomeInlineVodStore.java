@@ -3,6 +3,7 @@ package com.fongmi.android.tv.web;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Vod;
@@ -15,7 +16,9 @@ import com.google.gson.JsonObject;
 import com.google.common.net.HttpHeaders;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -51,7 +54,13 @@ public class WebHomeInlineVodStore {
         if (vod.getName().isEmpty()) vod.setName(first(Json.safeString(payload, "vodName"), Json.safeString(payload, "title"), id));
         if (vod.getPic().isEmpty()) vod.setPic(first(Json.safeString(payload, "vodPic"), Json.safeString(payload, "pic")));
         if (vod.getPlayFrom().isEmpty()) vod.setPlayFrom(first(Json.safeString(payload, "vodPlayFrom"), Json.safeString(payload, "playFrom"), "WebHome"));
-        if (vod.getPlayUrl().isEmpty()) vod.setPlayUrl(playUrl);
+        // episodes 是整包选集的权威来源：有 episodes 就以它拼的 playUrl 为准，
+        // 不让 payload 里可能残留的 vod_play_url 顶掉多集列表。
+        if (!TextUtils.isEmpty(playUrl)) vod.setPlayUrl(playUrl);
+        // 显式合成线路选集（setVodFlags）：只写 vod_play_from/vod_play_url 时，
+        // 播放页拿到的详情 flags 可能为空，线路/选集不显示、多集点不开。
+        // 按 playFrom/playUrl 的 $$$ 分段逐条建 Flag，episodes 与 urls 一起落盘。
+        vod.setFlags(buildFlags(vod.getPlayFrom(), vod.getPlayUrl()));
         ITEMS.put(id, new Entry(App.gson().toJson(vod), headerSpec, resolver));
         rememberOriginSite(id, originSite);
         return id;
@@ -74,8 +83,29 @@ public class WebHomeInlineVodStore {
     public static Result detail(String id) {
         Entry entry = ITEMS.get(id);
         if (entry == null || TextUtils.isEmpty(entry.vod)) return Result.error("WebHome inline VOD not found");
-        SpiderDebug.log("webhome-inline", "detail id=%s found=%s", id, true);
-        return Result.vod(Vod.objectFrom(entry.vod));
+        Vod vod = Vod.objectFrom(entry.vod);
+        // 兜底重建：flags 为空或选集为空但 playUrl 有内容时，按 playFrom/playUrl 重新合成，
+        // 保证播放页线路选集一定显示、切集走 resolver 现解。
+        boolean hasEpisodes = vod.getFlags().stream().anyMatch(flag -> !flag.getEpisodes().isEmpty());
+        if (!hasEpisodes && !TextUtils.isEmpty(vod.getPlayUrl())) {
+            vod.setFlags(buildFlags(vod.getPlayFrom(), vod.getPlayUrl()));
+        }
+        int episodes = vod.getFlags().stream().mapToInt(flag -> flag.getEpisodes().size()).sum();
+        SpiderDebug.log("webhome-inline", "detail id=%s found=%s flags=%s episodes=%s", id, true, vod.getFlags().size(), episodes);
+        return Result.vod(vod);
+    }
+
+    private static List<Flag> buildFlags(String playFrom, String playUrl) {
+        List<Flag> flags = new ArrayList<>();
+        if (TextUtils.isEmpty(playUrl)) return flags;
+        String[] urls = playUrl.split("\\$\\$\\$");
+        String[] froms = TextUtils.isEmpty(playFrom) ? new String[0] : playFrom.split("\\$\\$\\$");
+        for (int i = 0; i < urls.length; i++) {
+            if (TextUtils.isEmpty(urls[i])) continue;
+            String name = i < froms.length && !TextUtils.isEmpty(froms[i].trim()) ? froms[i].trim() : "WebHome";
+            flags.add(Flag.create(name, urls[i]));
+        }
+        return flags;
     }
 
     public static boolean shouldRefreshYoutubeEpisode(String key, String episodeUrl, int statusCode, boolean attempted) {
