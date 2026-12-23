@@ -257,6 +257,20 @@ public class HomeWebBridge {
         String pic = Json.safeString(payload, "pic");
         String wall = wallPic(payload);
         String content = content(payload);
+        String format = Json.safeString(payload, "format");
+        // data MPD / 带 format 的直链不能走推送站：推送 spider 会把片名变 url、
+        // 线路变直连/嗅探/解析、format 丢失转圈（84 刀审计，80 刀即有此路由）。
+        if (url.startsWith("data:") || !TextUtils.isEmpty(format)
+                || url.startsWith(WebHomeInlineVodStore.KEY + ":") || url.startsWith("webhome-inline://")) {
+            String vodId = url.startsWith(WebHomeInlineVodStore.KEY + ":")
+                    ? WebHomeInlineVodStore.normalizeId(url)
+                    : WebHomeInlineVodStore.putDirect(url, title, format, pic);
+            String playTitle = TextUtils.isEmpty(title) || title.startsWith("data:")
+                    ? WebHomeInlineVodStore.peekName(vodId) : title;
+            SpiderDebug.log("webhome", "player.playUrl inline title=%s id=%s format=%s", playTitle, vodId, format);
+            App.post(() -> controller.prepareNativePlayback(() -> VideoActivity.start(activity, WebHomeInlineVodStore.KEY, vodId, playTitle, pic, null, wall, content)));
+            return "{}";
+        }
         if (payload.has("headers") || "include".equals(Json.safeString(payload, "credentials"))) url = resourceUrl(url, payload.toString());
         final String playUrl = url;
         final String playTitle = TextUtils.isEmpty(title) ? playUrl : title;
