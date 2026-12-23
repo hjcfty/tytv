@@ -101,6 +101,11 @@ public class Flag implements Parcelable, Diffable<Flag> {
         return episodes;
     }
 
+    /** 结构化选集直设（WebHome vodInline 整包 episodes），不走拼串拆分。 */
+    public void setEpisodeList(List<Episode> items) {
+        this.episodes = items == null ? new ArrayList<>() : new ArrayList<>(items);
+    }
+
     public void setEpisodes(String url) {
         if (TextUtils.isEmpty(url)) return;
         String[] urls = splitEpisodes(url);
