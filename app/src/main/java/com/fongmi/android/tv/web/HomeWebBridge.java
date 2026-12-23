@@ -325,7 +325,13 @@ public class HomeWebBridge {
         final String playWall = wall;
         final String playContent = content;
         SpiderDebug.log("webhome", "player.playVodInline title=%s id=%s mark=%s", playTitle, vodId, playMark);
-        App.post(() -> controller.prepareNativePlayback(() -> VideoActivity.start(activity, WebHomeInlineVodStore.KEY, vodId, playTitle, playPic, playMark, playWall, playContent)));
+        // 后台解析期间页面可能反复 vodInline 更新同一条目：显式 open=false/updateOnly
+        // 时只更新 store 不开播放页，避免更新竞态叠开多个播放页、条目被顶掉。
+        boolean silentUpdate = (payload.has("open") && !booleanValue(payload, "open", true))
+                || booleanValue(payload, "updateOnly", false);
+        if (!silentUpdate) {
+            App.post(() -> controller.prepareNativePlayback(() -> VideoActivity.start(activity, WebHomeInlineVodStore.KEY, vodId, playTitle, playPic, playMark, playWall, playContent)));
+        }
         JsonObject result = new JsonObject();
         result.addProperty("siteKey", WebHomeInlineVodStore.KEY);
         result.addProperty("vodId", vodId);
