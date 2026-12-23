@@ -1308,6 +1308,14 @@ private int mAudioBackgroundRandomNonce;
         return VodConfig.get().getSite(getKey());
     }
 
+    private String getSiteDisplayName() {
+        if ("webhome_inline".equals(getKey())) {
+            String origin = com.fongmi.android.tv.web.WebHomeInlineVodStore.getOriginSite(getId()).getDisplayName();
+            return android.text.TextUtils.isEmpty(origin) ? "WebHome" : origin;
+        }
+        return getSite().getDisplayName();
+    }
+
     private Flag getFlag() {
         return mFlagAdapter == null || mFlagAdapter.isEmpty() ? null : mFlagAdapter.getActivated();
     }
@@ -2500,6 +2508,10 @@ private int mAudioBackgroundRandomNonce;
 
     private void checkId() {
         if (getId().startsWith("push://")) getIntent().putExtra("key", SiteApi.PUSH).putExtra("id", getId().substring(7));
+        // inline 条目被历史/推送路由带成 webhome_inline:<id> 时还原 inline 路由，
+        // 否则详情去推送站解析，片名/线路/选集全丢。
+        if (getId().startsWith("webhome_inline:"))
+            getIntent().putExtra("key", "webhome_inline").putExtra("id", getId().substring("webhome_inline:".length()));
         if (getId().isEmpty() || getId().startsWith("msearch:")) setEmpty(false);
         else if (!setCachedTmdbDetail()) getDetail();
     }
@@ -2713,7 +2725,7 @@ private int mAudioBackgroundRandomNonce;
             applyFusionNativeTextColors();
             return;
         }
-        setText(mBinding.site, R.string.detail_site, getSite().getDisplayName());
+        setText(mBinding.site, R.string.detail_site, getSiteDisplayName());
 
         // 非 TMDB 模式才填充原生字段
         // 基于 TMDB 开关和配置是否就绪
@@ -2802,7 +2814,7 @@ private int mAudioBackgroundRandomNonce;
         if (!shouldUseTmdbTabletWideLayout()) return;
         setPlainText(mBinding.name, item.getName());
         setPlainText(mBinding.remark, item.getRemarks());
-        setPlainText(mBinding.site, getString(R.string.detail_site, getSite().getDisplayName()));
+        setPlainText(mBinding.site, getString(R.string.detail_site, getSiteDisplayName()));
         setOther(mBinding.other, item);
         mBinding.director.setVisibility(View.GONE);
         mBinding.actor.setVisibility(View.GONE);
