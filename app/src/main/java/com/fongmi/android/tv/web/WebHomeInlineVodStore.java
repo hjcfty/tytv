@@ -62,9 +62,24 @@ public class WebHomeInlineVodStore {
         Map<String, String> headers = HeaderPolicy.withDefaultUa(HeaderPolicy.parse(payload.get("headers")));
         HeaderSpec headerSpec = new HeaderSpec(headers, "include".equals(Json.safeString(payload, "credentials")));
         List<EpisodeSpec> specs = parseEpisodes(payload.get("episodes"), headerSpec, resolver);
+        // 后台解析更新防护：同一 id 后续 payload 可能只带已解析子集（甚至单集），
+        // 直接覆盖会把整包选集缩成子集/01。已有更长选集时按集名合并更新、保留整包。
+        Entry existing = ITEMS.get(id);
+        if (existing != null && existing.episodes != null && existing.episodes.size() > specs.size() && !specs.isEmpty()) {
+            List<EpisodeSpec> merged = new ArrayList<>(existing.episodes);
+            for (EpisodeSpec spec : specs) {
+                int at = -1;
+                for (int i = 0; i < merged.size(); i++) if (merged.get(i).name.equals(spec.name)) { at = i; break; }
+                if (at >= 0) merged.set(at, spec); else merged.add(spec);
+            }
+            specs = merged;
+            SpiderDebug.log("webhome-inline", "put merge id=%s kept=%s", id, specs.size());
+        }
         String playUrl = playUrl(specs);
         vod.setId(id);
-        if (vod.getName().isEmpty()) vod.setName(first(Json.safeString(payload, "vodName"), Json.safeString(payload, "name"), Json.safeString(payload, "title"), id));
+        if (vod.getName().isEmpty() || vod.getName().startsWith("data:") || vod.getName().startsWith(KEY + ":"))
+            vod.setName(first(Json.safeString(payload, "vodName"), Json.safeString(payload, "name"), Json.safeString(payload, "title"),
+                    existing == null ? "" : Vod.objectFrom(existing.vod).getName(), id));
         if (vod.getPic().isEmpty()) vod.setPic(first(Json.safeString(payload, "vodPic"), Json.safeString(payload, "pic")));
         if (vod.getPlayFrom().isEmpty()) vod.setPlayFrom(first(Json.safeString(payload, "vodPlayFrom"), Json.safeString(payload, "playFrom"), "WebHome"));
         // episodes 是整包选集的权威来源：有 episodes 就以它拼的 playUrl 为准，
@@ -78,6 +93,28 @@ public class WebHomeInlineVodStore {
         ITEMS.put(id, new Entry(App.gson().toJson(vod), headerSpec, resolver, specs, vod.getPlayFrom()));
         rememberOriginSite(id, originSite);
         return id;
+    }
+
+    /** fm.play 直链（data MPD / 带 format）合成单集 inline，避免走推送站丢片名与 format。 */
+    public static String putDirect(String url, String title, String format, String pic) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("vod_id", "webhome-direct-" + Integer.toHexString(url.hashCode()));
+        payload.addProperty("vod_name", TextUtils.isEmpty(title) || title.startsWith("data:") ? "WebHome" : title);
+        payload.addProperty("vod_pic", pic == null ? "" : pic);
+        payload.addProperty("vod_play_from", "WebHome");
+        JsonObject episode = new JsonObject();
+        episode.addProperty("name", "01");
+        episode.addProperty("url", url);
+        episode.addProperty("mediaUrl", url);
+        episode.addProperty("format", inferFormat(url, format));
+        JsonArray episodes = new JsonArray();
+        episodes.add(episode);
+        payload.add("episodes", episodes);
+        return put(payload, null, null);
+    }
+
+    public static Result detailDirect(String url) {
+        return detail(putDirect(url, "", "", ""));
     }
 
     static void rememberOriginSite(String id, Site site) {
@@ -198,8 +235,8 @@ public class WebHomeInlineVodStore {
         result.setParse(0);
         result.setFlag(flag);
         result.setHeader(headers(url, headerSpec));
+        format = inferFormat(url, format);
         if (!TextUtils.isEmpty(format)) result.setFormat(format);
-        else if (isHls(url)) result.setFormat(HLS_FORMAT);
         SpiderDebug.log("webhome-inline", "player resolved cost=%sms id=%s url=%s format=%s headers=%s", System.currentTimeMillis() - start, id, url, result.getFormat(), result.getHeader().keySet());
         result.setUrl(Source.get().fetch(result));
         SpiderDebug.log("webhome-inline", "player fetch ok cost=%sms id=%s url=%s", System.currentTimeMillis() - start, id, result.getUrl().v());
@@ -236,7 +273,7 @@ public class WebHomeInlineVodStore {
             HeaderSpec episodeHeaders = episodeHeaders(object, defaultSpec);
             boolean resolve = child != null && child.isJsonObject()
                     && (bool(object, "resolve") || (!TextUtils.isEmpty(pageUrl) && TextUtils.isEmpty(mediaUrl)));
-            String format = first(Json.safeString(object, "format"), isHls(mediaUrl) ? HLS_FORMAT : "");
+            String format = inferFormat(url, Json.safeString(object, "format"));
             String name = first(Json.safeString(object, "name"), Json.safeString(object, "label"), Json.safeString(object, "title"), String.format("%02d", i + 1));
             String key = resolve && TextUtils.isEmpty(mediaUrl)
                     ? "webhome-inline://episode/" + token + "/" + i : url;
@@ -321,6 +358,15 @@ public class WebHomeInlineVodStore {
     private static String header(Map<String, String> headers, String name) {
         for (Map.Entry<String, String> entry : headers.entrySet()) if (name.equalsIgnoreCase(entry.getKey())) return entry.getValue();
         return "";
+    }
+
+    public static String inferFormat(String url, String format) {
+        if (!TextUtils.isEmpty(format)) return format;
+        if (url == null) return "";
+        String value = url.trim().toLowerCase(Locale.ROOT);
+        if (value.startsWith("data:application/dash+xml")) return "application/dash+xml";
+        if (value.startsWith("data:application/x-mpegurl") || value.startsWith("data:application/vnd.apple.mpegurl")) return HLS_FORMAT;
+        return isHls(url) ? HLS_FORMAT : "";
     }
 
     private static boolean isHls(String url) {
