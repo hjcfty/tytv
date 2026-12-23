@@ -153,6 +153,8 @@ public class SiteApi {
         // 不拦截就会去推送 spider 拿 id 当地址解析，片名变 id、线路变直连/嗅探/解析。
         if (id.startsWith(WebHomeInlineVodStore.KEY + ":"))
             return WebHomeInlineVodStore.detail(id.substring(WebHomeInlineVodStore.KEY.length() + 1));
+        // 历史/推送旧记录 id 已变成 data 直链本身：合成 inline 单集，format 按 data mime 推断。
+        if (id.startsWith("data:")) return WebHomeInlineVodStore.detailDirect(id);
         Site site = VodConfig.get().getSite(key);
         PushParser.Parsed push = PUSH.equals(key) ? PushParser.fromId(id) : null;
         String requestId = push == null ? id : push.getUrl();
@@ -297,7 +299,7 @@ public class SiteApi {
         SpiderDebug.log("player", "key=%s,flag=%s,id=%s", key, flag, id);
         if (stopSource) source.stop();
         if (WebHomeInlineVodStore.KEY.equals(key)) return WebHomeInlineVodStore.player(flag, id);
-        if (id.startsWith(WebHomeInlineVodStore.KEY + ":") || id.startsWith("webhome-inline://"))
+        if (id.startsWith(WebHomeInlineVodStore.KEY + ":") || id.startsWith("webhome-inline://") || id.startsWith("data:"))
             return WebHomeInlineVodStore.player(flag, id);
         Site site = VodConfig.get().getSite(key);
         String requestId = PUSH.equals(key) ? resolvePushPlayerUrl(id) : id;
