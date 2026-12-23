@@ -36,6 +36,16 @@ public class WebHomeInlineVodStore {
     private static final Map<String, HeaderSpec> URL_HEADERS = new ConcurrentHashMap<>();
     private static final Map<String, EpisodeSpec> URL_EPISODES = new ConcurrentHashMap<>();
 
+    // 页面生成的 vod_id 可能自带 webhome_inline: 前缀（如 webhome_inline:<ts>）。
+    // put 若按全串存、详情路由又剥前缀按裸 id 查，必 not found（82 刀真机实证）。
+    // 全链统一归一化：存、查、返回都用裸 id。
+    public static String normalizeId(String id) {
+        if (id == null) return "";
+        String value = id.trim();
+        while (value.startsWith(KEY + ":")) value = value.substring(KEY.length() + 1).trim();
+        return value;
+    }
+
     public static String put(JsonObject payload) {
         return put(payload, null, null);
     }
@@ -47,7 +57,8 @@ public class WebHomeInlineVodStore {
     static String put(JsonObject payload, Resolver resolver, Site originSite) {
         Vod vod = App.gson().fromJson(payload, Vod.class);
         if (vod == null) vod = new Vod();
-        String id = first(vod.getId(), Json.safeString(payload, "vodId"), Json.safeString(payload, "id"), "webhome-" + UUID.randomUUID());
+        String id = normalizeId(first(vod.getId(), Json.safeString(payload, "vodId"), Json.safeString(payload, "id"), "webhome-" + UUID.randomUUID()));
+        if (id.isEmpty()) id = "webhome-" + UUID.randomUUID();
         Map<String, String> headers = HeaderPolicy.withDefaultUa(HeaderPolicy.parse(payload.get("headers")));
         HeaderSpec headerSpec = new HeaderSpec(headers, "include".equals(Json.safeString(payload, "credentials")));
         List<EpisodeSpec> specs = parseEpisodes(payload.get("episodes"), headerSpec, resolver);
@@ -70,6 +81,7 @@ public class WebHomeInlineVodStore {
     }
 
     static void rememberOriginSite(String id, Site site) {
+        id = normalizeId(id);
         if (TextUtils.isEmpty(id)) return;
         if (site == null || TextUtils.isEmpty(site.getKey())) {
             ORIGIN_SITES.remove(id);
@@ -79,23 +91,29 @@ public class WebHomeInlineVodStore {
     }
 
     public static Site getOriginSite(String id) {
-        Site site = ORIGIN_SITES.get(id);
+        Site site = ORIGIN_SITES.get(normalizeId(id));
         return site == null ? new Site() : Site.get(site.getKey(), site.getName());
     }
 
     public static boolean has(String id) {
-        return id != null && ITEMS.containsKey(id);
+        return id != null && ITEMS.containsKey(normalizeId(id));
     }
 
     public static String peekName(String id) {
-        Entry entry = ITEMS.get(id);
+        Entry entry = ITEMS.get(normalizeId(id));
         if (entry == null || TextUtils.isEmpty(entry.vod)) return "";
         return Vod.objectFrom(entry.vod).getName();
     }
 
     public static Result detail(String id) {
+        String rawId = id;
+        id = normalizeId(id);
         Entry entry = ITEMS.get(id);
-        if (entry == null || TextUtils.isEmpty(entry.vod)) return Result.error("WebHome inline VOD not found");
+        if (entry == null && rawId != null) entry = ITEMS.get(rawId.trim());
+        if (entry == null || TextUtils.isEmpty(entry.vod)) {
+            SpiderDebug.log("webhome-inline", "detail not found rawId=%s id=%s items=%s", rawId, id, ITEMS.size());
+            return Result.error("WebHome inline VOD not found");
+        }
         Vod vod = Vod.objectFrom(entry.vod);
         // 结构化选集为权威：整包 episodes 直接建 Flag，不走 name$url#name$url 拼串再拆。
         // 拼串拆分按括号深度找 #，集名截断留下未闭合《【时后面整串不再拆，
@@ -160,7 +178,7 @@ public class WebHomeInlineVodStore {
     }
 
     public static Result player(String flag, String id) throws Exception {
-        Entry entry = ITEMS.get(id);
+        Entry entry = ITEMS.get(normalizeId(id));
         HeaderSpec headerSpec = URL_HEADERS.get(id);
         EpisodeSpec episodeSpec = URL_EPISODES.get(id);
         String url = id;
