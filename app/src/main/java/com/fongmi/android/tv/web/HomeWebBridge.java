@@ -47,7 +47,7 @@ public class HomeWebBridge {
 
     private static final int INLINE_LIMIT = 12000;
     private static final int CHUNK_SIZE = 60000;
-    private static final long INLINE_RESOLVE_TIMEOUT_SECONDS = 20;
+    private static final long INLINE_RESOLVE_TIMEOUT_SECONDS = 45;
 
     private final HomeWebController controller;
     private final Activity activity;
@@ -311,6 +311,9 @@ public class HomeWebBridge {
         String vodId = WebHomeInlineVodStore.put(payload, this::resolveInlineEpisode, originSite);
         String title = Json.safeString(payload, "title");
         if (TextUtils.isEmpty(title)) title = Json.safeString(payload, "vod_name");
+        if (TextUtils.isEmpty(title)) title = Json.safeString(payload, "vodName");
+        if (TextUtils.isEmpty(title)) title = Json.safeString(payload, "name");
+        if (TextUtils.isEmpty(title)) title = WebHomeInlineVodStore.peekName(vodId);
         String pic = Json.safeString(payload, "pic");
         if (TextUtils.isEmpty(pic)) pic = Json.safeString(payload, "vod_pic");
         String mark = Json.safeString(payload, "mark");
