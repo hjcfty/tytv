@@ -2512,6 +2512,10 @@ private int mAudioBackgroundRandomNonce;
         // 否则详情去推送站解析，片名/线路/选集全丢。
         if (getId().startsWith("webhome_inline:"))
             getIntent().putExtra("key", "webhome_inline").putExtra("id", getId().substring("webhome_inline:".length()));
+        // 旧历史/推送记录 id 是 data 直链本身：还原 inline 单集，片名用 intent 名（非 data 时）。
+        if (getId().startsWith("data:"))
+            getIntent().putExtra("key", "webhome_inline").putExtra("id",
+                    com.fongmi.android.tv.web.WebHomeInlineVodStore.putDirect(getId(), getName(), "", getPic()));
         if (getId().isEmpty() || getId().startsWith("msearch:")) setEmpty(false);
         else if (!setCachedTmdbDetail()) getDetail();
     }
