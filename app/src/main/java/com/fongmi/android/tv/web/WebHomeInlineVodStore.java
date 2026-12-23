@@ -3,6 +3,7 @@ package com.fongmi.android.tv.web;
 import android.text.TextUtils;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.bean.Episode;
 import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
@@ -49,9 +50,10 @@ public class WebHomeInlineVodStore {
         String id = first(vod.getId(), Json.safeString(payload, "vodId"), Json.safeString(payload, "id"), "webhome-" + UUID.randomUUID());
         Map<String, String> headers = HeaderPolicy.withDefaultUa(HeaderPolicy.parse(payload.get("headers")));
         HeaderSpec headerSpec = new HeaderSpec(headers, "include".equals(Json.safeString(payload, "credentials")));
-        String playUrl = playUrl(payload.get("episodes"), headerSpec, resolver);
+        List<EpisodeSpec> specs = parseEpisodes(payload.get("episodes"), headerSpec, resolver);
+        String playUrl = playUrl(specs);
         vod.setId(id);
-        if (vod.getName().isEmpty()) vod.setName(first(Json.safeString(payload, "vodName"), Json.safeString(payload, "title"), id));
+        if (vod.getName().isEmpty()) vod.setName(first(Json.safeString(payload, "vodName"), Json.safeString(payload, "name"), Json.safeString(payload, "title"), id));
         if (vod.getPic().isEmpty()) vod.setPic(first(Json.safeString(payload, "vodPic"), Json.safeString(payload, "pic")));
         if (vod.getPlayFrom().isEmpty()) vod.setPlayFrom(first(Json.safeString(payload, "vodPlayFrom"), Json.safeString(payload, "playFrom"), "WebHome"));
         // episodes 是整包选集的权威来源：有 episodes 就以它拼的 playUrl 为准，
@@ -60,8 +62,9 @@ public class WebHomeInlineVodStore {
         // 显式合成线路选集（setVodFlags）：只写 vod_play_from/vod_play_url 时，
         // 播放页拿到的详情 flags 可能为空，线路/选集不显示、多集点不开。
         // 按 playFrom/playUrl 的 $$$ 分段逐条建 Flag，episodes 与 urls 一起落盘。
-        vod.setFlags(buildFlags(vod.getPlayFrom(), vod.getPlayUrl()));
-        ITEMS.put(id, new Entry(App.gson().toJson(vod), headerSpec, resolver));
+        vod.setFlags(specs.isEmpty() ? buildFlags(vod.getPlayFrom(), vod.getPlayUrl())
+                : structuredFlags(vod.getPlayFrom(), vod.getPlayUrl(), specs));
+        ITEMS.put(id, new Entry(App.gson().toJson(vod), headerSpec, resolver, specs, vod.getPlayFrom()));
         rememberOriginSite(id, originSite);
         return id;
     }
@@ -80,10 +83,26 @@ public class WebHomeInlineVodStore {
         return site == null ? new Site() : Site.get(site.getKey(), site.getName());
     }
 
+    public static boolean has(String id) {
+        return id != null && ITEMS.containsKey(id);
+    }
+
+    public static String peekName(String id) {
+        Entry entry = ITEMS.get(id);
+        if (entry == null || TextUtils.isEmpty(entry.vod)) return "";
+        return Vod.objectFrom(entry.vod).getName();
+    }
+
     public static Result detail(String id) {
         Entry entry = ITEMS.get(id);
         if (entry == null || TextUtils.isEmpty(entry.vod)) return Result.error("WebHome inline VOD not found");
         Vod vod = Vod.objectFrom(entry.vod);
+        // 结构化选集为权威：整包 episodes 直接建 Flag，不走 name$url#name$url 拼串再拆。
+        // 拼串拆分按括号深度找 #，集名截断留下未闭合《【时后面整串不再拆，
+        // 199 集会塌成 4 集（真机实证）；集名含 #/$/空格同理受损。
+        if (entry.episodes != null && !entry.episodes.isEmpty()) {
+            vod.setFlags(structuredFlags(entry.flagName, vod.getPlayUrl(), entry.episodes));
+        }
         // 兜底重建：flags 为空或选集为空但 playUrl 有内容时，按 playFrom/playUrl 重新合成，
         // 保证播放页线路选集一定显示、切集走 resolver 现解。
         boolean hasEpisodes = vod.getFlags().stream().anyMatch(flag -> !flag.getEpisodes().isEmpty());
@@ -93,6 +112,18 @@ public class WebHomeInlineVodStore {
         int episodes = vod.getFlags().stream().mapToInt(flag -> flag.getEpisodes().size()).sum();
         SpiderDebug.log("webhome-inline", "detail id=%s found=%s flags=%s episodes=%s", id, true, vod.getFlags().size(), episodes);
         return Result.vod(vod);
+    }
+
+    private static List<Flag> structuredFlags(String playFrom, String playUrl, List<EpisodeSpec> specs) {
+        String name = TextUtils.isEmpty(playFrom) ? "WebHome" : playFrom.split("\\$\\$\\$")[0].trim();
+        if (name.isEmpty()) name = "WebHome";
+        Flag flag = Flag.create(name, playUrl == null ? "" : playUrl);
+        List<Episode> episodes = new ArrayList<>();
+        for (EpisodeSpec spec : specs) episodes.add(Episode.create(spec.name, spec.key));
+        flag.setEpisodeList(episodes);
+        List<Flag> flags = new ArrayList<>();
+        flags.add(flag);
+        return flags;
     }
 
     private static List<Flag> buildFlags(String playFrom, String playUrl) {
@@ -123,7 +154,7 @@ public class WebHomeInlineVodStore {
         EpisodeSpec episodeSpec = URL_EPISODES.get(id);
         if (episodeSpec == null || episodeSpec.resolver == null || TextUtils.isEmpty(episodeSpec.mediaUrl)) return false;
         URL_HEADERS.remove(episodeSpec.mediaUrl);
-        URL_EPISODES.put(id, new EpisodeSpec(episodeSpec.payload.deepCopy(), episodeSpec.headerSpec, episodeSpec.resolver, true, "", episodeSpec.format));
+        URL_EPISODES.put(id, new EpisodeSpec(episodeSpec.payload.deepCopy(), episodeSpec.headerSpec, episodeSpec.resolver, true, "", episodeSpec.format, episodeSpec.name, episodeSpec.key));
         SpiderDebug.log("webhome-inline", "invalidate resolved episode id=%s", id);
         return true;
     }
@@ -168,10 +199,14 @@ public class WebHomeInlineVodStore {
         return result;
     }
 
-    private static String playUrl(JsonElement element, HeaderSpec defaultSpec, Resolver resolver) {
-        if (element == null || !element.isJsonArray()) return "";
-        StringBuilder builder = new StringBuilder();
+    private static List<EpisodeSpec> parseEpisodes(JsonElement element, HeaderSpec defaultSpec, Resolver resolver) {
+        List<EpisodeSpec> specs = new ArrayList<>();
+        if (element == null || !element.isJsonArray()) return specs;
         JsonArray array = element.getAsJsonArray();
+        // 每集一个合成键：分P各集共用同一 bvid 页面 url、合集 url 也可能重复，
+        // 按 url 索引 resolver 会互相覆盖；合成键保证点哪集现解哪集，
+        // 且播放页不会把页面 url 当直连/嗅探地址去拉。
+        String token = UUID.randomUUID().toString().replace("-", "");
         for (int i = 0; i < array.size(); i++) {
             JsonElement child = array.get(i);
             JsonObject object = child != null && child.isJsonObject() ? child.getAsJsonObject() : new JsonObject();
@@ -181,16 +216,28 @@ public class WebHomeInlineVodStore {
             String url = first(mediaUrl, pageUrl, rawUrl);
             if (TextUtils.isEmpty(url)) continue;
             HeaderSpec episodeHeaders = episodeHeaders(object, defaultSpec);
-            URL_HEADERS.put(url, episodeHeaders);
-            if (child != null && child.isJsonObject()) {
-                boolean resolve = bool(object, "resolve") || (!TextUtils.isEmpty(pageUrl) && TextUtils.isEmpty(mediaUrl));
-                String format = first(Json.safeString(object, "format"), isHls(mediaUrl) ? HLS_FORMAT : "");
-                URL_EPISODES.put(url, new EpisodeSpec(object.deepCopy(), episodeHeaders, resolver, resolve, mediaUrl, format));
-                if (!TextUtils.isEmpty(mediaUrl)) URL_HEADERS.put(mediaUrl, episodeHeaders);
-            }
+            boolean resolve = child != null && child.isJsonObject()
+                    && (bool(object, "resolve") || (!TextUtils.isEmpty(pageUrl) && TextUtils.isEmpty(mediaUrl)));
+            String format = first(Json.safeString(object, "format"), isHls(mediaUrl) ? HLS_FORMAT : "");
             String name = first(Json.safeString(object, "name"), Json.safeString(object, "label"), Json.safeString(object, "title"), String.format("%02d", i + 1));
+            String key = resolve && TextUtils.isEmpty(mediaUrl)
+                    ? "webhome-inline://episode/" + token + "/" + i : url;
+            EpisodeSpec spec = new EpisodeSpec(object.deepCopy(), episodeHeaders, resolver, resolve, mediaUrl, format, name, key);
+            specs.add(spec);
+            URL_HEADERS.put(key, episodeHeaders);
+            URL_EPISODES.put(key, spec);
+            if (!key.equals(url)) URL_EPISODES.put(url, spec);
+            URL_HEADERS.put(url, episodeHeaders);
+            if (!TextUtils.isEmpty(mediaUrl)) URL_HEADERS.put(mediaUrl, episodeHeaders);
+        }
+        return specs;
+    }
+
+    private static String playUrl(List<EpisodeSpec> specs) {
+        StringBuilder builder = new StringBuilder();
+        for (EpisodeSpec spec : specs) {
             if (builder.length() > 0) builder.append("#");
-            builder.append(name.replace("$", " ").replace("#", " ")).append("$").append(url);
+            builder.append(spec.name.replace("$", " ").replace("#", " ")).append("$").append(spec.key);
         }
         return builder.toString();
     }
@@ -223,7 +270,7 @@ public class WebHomeInlineVodStore {
         HeaderSpec headerSpec = resolvedHeaders(resolved, episodeSpec.headerSpec);
         String format = first(Json.safeString(resolved, "format"), isHls(url) ? HLS_FORMAT : episodeSpec.format);
         URL_HEADERS.put(url, headerSpec);
-        URL_EPISODES.put(id, new EpisodeSpec(episodeSpec.payload.deepCopy(), headerSpec, resolver, false, url, format));
+        URL_EPISODES.put(id, new EpisodeSpec(episodeSpec.payload.deepCopy(), headerSpec, resolver, false, url, format, episodeSpec.name, episodeSpec.key));
         SpiderDebug.log("webhome-inline", "resolve episode ok cost=%sms id=%s url=%s", System.currentTimeMillis() - start, id, url);
         return new ResolveResult(url, headerSpec, format);
     }
@@ -280,13 +327,13 @@ public class WebHomeInlineVodStore {
         JsonObject resolve(JsonObject payload) throws Exception;
     }
 
-    private record Entry(String vod, HeaderSpec headerSpec, Resolver resolver) {
+    private record Entry(String vod, HeaderSpec headerSpec, Resolver resolver, List<EpisodeSpec> episodes, String flagName) {
     }
 
     private record HeaderSpec(Map<String, String> headers, boolean includeCookies) {
     }
 
-    private record EpisodeSpec(JsonObject payload, HeaderSpec headerSpec, Resolver resolver, boolean resolve, String mediaUrl, String format) {
+    private record EpisodeSpec(JsonObject payload, HeaderSpec headerSpec, Resolver resolver, boolean resolve, String mediaUrl, String format, String name, String key) {
     }
 
     private record ResolveResult(String url, HeaderSpec headerSpec, String format) {
