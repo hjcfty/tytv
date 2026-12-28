@@ -337,6 +337,26 @@ public final class HkRuleStore {
         }
     }
 
+    /** 批量云口令：文本里多条口令逐条取数，拼成规则数组文本；单条失败跳过计数。 */
+    public static String fetchCloudAll(String text) throws Exception {
+        Matcher m = CLOUD.matcher(text == null ? "" : text);
+        List<String> passwords = new ArrayList<>();
+        while (m.find()) passwords.add(m.group(0));
+        if (passwords.isEmpty()) throw new Exception("没找到云口令");
+        if (passwords.size() == 1) return fetchCloud(passwords.get(0));
+        JSONArray array = new JSONArray();
+        int failed = 0;
+        for (String password : passwords) {
+            try {
+                for (Rule rule : parseRules(fetchCloud(password))) array.put(rule.raw);
+            } catch (Exception e) {
+                failed++;
+            }
+        }
+        if (array.length() == 0) throw new Exception("批量口令全部取数失败（" + failed + " 条）");
+        return array.toString();
+    }
+
     /** 订阅地址取数（阻塞）：返回文本交给 parseRules，兼容规则数组/合集包装/云口令行。 */
     public static String fetchSubscription(String url) throws Exception {
         String trimmed = url == null ? "" : url.trim();
