@@ -59,9 +59,13 @@ public class PlaySpec {
         this.drm = drm;
         this.subs = subs;
         this.format = format;
-        this.headers = headers;
+        this.headers = copyHeaders(headers);
         this.danmakus = danmakus;
         this.metadata = metadata;
+    }
+
+    private static Map<String, String> copyHeaders(Map<String, String> headers) {
+        return headers == null ? null : new HashMap<>(headers);
     }
 
     public String getKey() {
@@ -90,7 +94,7 @@ public class PlaySpec {
     }
 
     public void setHeaders(Map<String, String> headers) {
-        this.headers = headers;
+        this.headers = copyHeaders(headers);
     }
 
     public String getFormat() {

@@ -5,6 +5,8 @@
 # MPV JNI bridge
 -keep class is.xyz.mpv.MPVLib { *; }
 -keep class is.xyz.mpv.MPVLib$* { *; }
+-keep class is.xyz.mpv.VulkanCapabilities { *; }
+-keep class is.xyz.mpv.VulkanCapabilities$* { *; }
 
 # libplayer.so resolves this class and these methods by their literal JNI names.
 -keep class com.fongmi.android.tv.player.iso.IsoSessionManager {

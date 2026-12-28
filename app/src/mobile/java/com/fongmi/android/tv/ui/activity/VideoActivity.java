@@ -2408,7 +2408,14 @@ private int mAudioBackgroundRandomNonce;
     }
 
     private void setDecode() {
-        mBinding.control.action.decode.setText(player().getDecodeText());
+        var button = mBinding.control.action.decode;
+        String label = player().getDecodeText();
+        if (!TextUtils.equals(button.getText(), label)) button.setText(label);
+    }
+
+    private void refreshMpvDecodeText() {
+        var button = mBinding.control.action.decode;
+        if (service() != null && player().isMpv() && button.isShown() && button.isEnabled()) setDecode();
     }
 
     private void setDecodeSwitchPending(boolean pending) {
@@ -5865,6 +5872,7 @@ private int mAudioBackgroundRandomNonce;
             return;
         }
         setTrackVisible();
+        refreshMpvDecodeText();
         setOsdSuppressed(true);
         boolean shortDrama = isShortDramaSession();
         boolean showPiP = canShowPiP(shortDrama);
@@ -8261,6 +8269,7 @@ private int mAudioBackgroundRandomNonce;
         // 控制栏可见时每秒刷新一次电量与时间（与沉浸融合模式刷新内联时间的节奏一致）。
         if (isVisible(mBinding.control.getRoot())) updateBatteryInfo();
         if (!isOwner() || mHistory == null) return;
+        refreshMpvDecodeText();
         long position, duration;
         mHistory.setCreateTime(time);
         if (hasDiscNavigationTimeline()) {

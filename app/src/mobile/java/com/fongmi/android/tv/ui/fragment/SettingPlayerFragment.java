@@ -138,6 +138,10 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.backBuffer.setOnClickListener(this::onBackBuffer);
         mBinding.playCache.setOnClickListener(this::onPlayCache);
         mBinding.preload.setOnClickListener(this::setPreload);
+        mBinding.preloadDecoder.setOnClickListener(view -> {
+            PreloadSetting.putDecoderPrewarmingEnabled(!PreloadSetting.isDecoderPrewarmingEnabled());
+            setPreloadText();
+        });
         mBinding.preloadThread.setOnClickListener(this::onPreloadThread);
         mBinding.preloadSize.setOnClickListener(this::onPreloadSize);
         mBinding.preloadTime.setOnClickListener(this::onPreloadTime);
@@ -187,6 +191,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
             mBinding.kernelText.setText(kernel[which]);
             PlayerSetting.putPlayer(which);
             setMpvRows();
+            setPreloadText();
             setPerformanceText();
         });
     }
@@ -395,6 +400,8 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
     private void setPreloadText() {
         boolean preload = PreloadSetting.isPreload();
         mBinding.preloadText.setText(getSwitch(preload));
+        mBinding.preloadDecoder.setVisibility(preload && PlayerSetting.getPlayer() == PlayerSetting.EXO ? View.VISIBLE : View.GONE);
+        mBinding.preloadDecoderText.setText(getSwitch(PreloadSetting.isDecoderPrewarmingEnabled()));
         mBinding.preloadThread.setVisibility(preload ? View.VISIBLE : View.GONE);
         mBinding.preloadSize.setVisibility(preload ? View.VISIBLE : View.GONE);
         mBinding.preloadTime.setVisibility(preload ? View.VISIBLE : View.GONE);
@@ -521,6 +528,7 @@ public class SettingPlayerFragment extends BaseFragment implements UaListener, B
         mBinding.backBuffer.setVisibility(View.GONE);
         mBinding.playCache.setVisibility(View.GONE);
         mBinding.preload.setVisibility(View.GONE);
+        mBinding.preloadDecoder.setVisibility(View.GONE);
         mBinding.preloadThread.setVisibility(View.GONE);
         mBinding.preloadSize.setVisibility(View.GONE);
         mBinding.preloadTime.setVisibility(View.GONE);

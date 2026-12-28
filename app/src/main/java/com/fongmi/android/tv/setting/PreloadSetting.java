@@ -22,6 +22,18 @@ public class PreloadSetting {
     private static final int[] AHEAD_OPTIONS_SECONDS = {60, 180, 300, 600, 1800, 3600, WHOLE_MEDIA_AHEAD_SECONDS};
     private static final int[] PAUSE_PRELOAD_OPTIONS = {PAUSE_PRELOAD_ALWAYS, PAUSE_PRELOAD_WIFI};
 
+    public static boolean isDecoderPrewarmingEnabled() {
+        return com.github.catvod.utils.Prefers.getBoolean("preload_decoder_prewarming", false);
+    }
+
+    public static void putDecoderPrewarmingEnabled(boolean enabled) {
+        com.github.catvod.utils.Prefers.put("preload_decoder_prewarming", enabled);
+    }
+
+    public static boolean shouldPrewarmDecoder() {
+        return isPreload(PlayerSetting.EXO) && isDecoderPrewarmingEnabled();
+    }
+
     public static boolean isPreload() {
         return isPreload(PlayerSetting.getPlayer());
     }
