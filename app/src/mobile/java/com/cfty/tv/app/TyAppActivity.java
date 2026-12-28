@@ -4868,7 +4868,7 @@ public class TyAppActivity extends Activity {
     }
 
     private void hkCloudDialog() {
-        EditText edit = input("粘贴云口令，如 云2oooole/apidb/…");
+        EditText edit = input("粘贴云口令，可一批多条，如 云2oooole/apidb/…");
         edit.setMinLines(2);
         hkInputDialog("云口令导入", edit, "导入", () -> {
             String password = edit.getText().toString().trim();
@@ -4876,7 +4876,7 @@ public class TyAppActivity extends Activity {
                 toast("先粘贴云口令");
                 return;
             }
-            hkFetchAndImport(() -> HkRuleStore.fetchCloud(password), "云口令");
+            hkFetchAndImport(() -> HkRuleStore.fetchCloudAll(password), "云口令");
         });
     }
 
@@ -4890,7 +4890,7 @@ public class TyAppActivity extends Activity {
                 return;
             }
             if (HkRuleStore.hasCloudPassword(body)) {
-                hkFetchAndImport(() -> HkRuleStore.fetchCloud(body), "云口令");
+                hkFetchAndImport(() -> HkRuleStore.fetchCloudAll(body), "云口令");
             } else {
                 hkImportText(body, "粘贴 JSON");
             }
@@ -4929,6 +4929,42 @@ public class TyAppActivity extends Activity {
             sb.append("\n");
         }
         sb.append("\n共 ").append(rules.size()).append(" 条，同名规则按新版覆盖。");
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(text(sb.toString(), 14, FG, false));
+        EditText groupEdit = input("选择分类（可空，填了规则进该分组）");
+        groupEdit.setSingleLine(true);
+        LinearLayout.LayoutParams groupLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        groupLp.topMargin = dp(12);
+        box.addView(groupEdit, groupLp);
+        java.util.Set<String> groups = new java.util.LinkedHashSet<>();
+        for (HkRuleStore.Rule existing : HkRuleStore.loadRules(this)) {
+            if (!existing.group.isEmpty()) groups.add(existing.group);
+        }
+        for (HkRuleStore.Rule incoming : rules) {
+            if (!incoming.group.isEmpty()) groups.add(incoming.group);
+        }
+        if (!groups.isEmpty()) {
+            LinearLayout chips = new LinearLayout(this);
+            chips.setOrientation(LinearLayout.HORIZONTAL);
+            chips.setPadding(0, dp(8), 0, 0);
+            for (String group : groups) {
+                TextView chip = text(group, 13, FG, false);
+                chip.setSingleLine(true);
+                chip.setBackground(rounded(CHIP_BG, 14));
+                chip.setPadding(dp(12), dp(6), dp(12), dp(6));
+                chip.setOnClickListener(v -> groupEdit.setText(group));
+                LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                chipLp.rightMargin = dp(8);
+                chips.addView(chip, chipLp);
+            }
+            HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+            chipScroll.setHorizontalScrollBarEnabled(false);
+            chipScroll.addView(chips);
+            box.addView(chipScroll);
+        }
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         final AlertDialog[] holder = new AlertDialog[1];
@@ -4939,6 +4975,13 @@ public class TyAppActivity extends Activity {
         Button ok = button("导入", v -> {
             if (holder[0] != null) holder[0].dismiss();
             try {
+                String chosenGroup = groupEdit.getText().toString().trim();
+                if (!chosenGroup.isEmpty()) {
+                    for (HkRuleStore.Rule incoming : rules) {
+                        incoming.group = chosenGroup;
+                        try { incoming.raw.put("group", chosenGroup); } catch (Exception ignored) {}
+                    }
+                }
                 HkRuleStore.ImportResult result = HkRuleStore.importRules(this, rules);
                 toastShort("导入完成：新增 " + result.added.size()
                         + "，更新 " + result.updated.size()
@@ -4952,7 +4995,7 @@ public class TyAppActivity extends Activity {
         LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(0, dp(48), 1);
         okLp.leftMargin = dp(10);
         row.addView(ok, okLp);
-        holder[0] = showBox(source + "确认", text(sb.toString(), 14, FG, false), row);
+        holder[0] = showBox(source + "确认", box, row);
     }
 
     private void hkSubscriptionDialog() {
