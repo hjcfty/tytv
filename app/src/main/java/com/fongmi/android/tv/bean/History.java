@@ -145,6 +145,7 @@ public class History implements Diffable<History> {
     private String subtitleSource;
     private transient long updateTime;
     private transient String playbackSourceKey;
+    private transient boolean keepPreview;
     @SerializedName("sourceBindingKey")
     @ColumnInfo(defaultValue = "")
     private String sourceBindingKey;
@@ -195,6 +196,7 @@ public class History implements Diffable<History> {
         item.subtitleSource = subtitleSource;
         item.updateTime = updateTime;
         item.playbackSourceKey = playbackSourceKey;
+        item.keepPreview = keepPreview;
         item.sourceBindingKey = sourceBindingKey;
         item.displayIdentity = displayIdentity;
         return item;
@@ -265,6 +267,32 @@ public class History implements Diffable<History> {
         int tmdbId = explicitTmdbItem == null ? 0 : explicitTmdbItem.getTmdbId();
         String mediaType = explicitTmdbItem == null ? "" : explicitTmdbItem.getMediaType();
         return findPlayback(key, vodNames, flags, tmdbId, mediaType, expectedSeason);
+    }
+
+    /** 收藏入口令牌绑定单条路线；普通搜索永不读收藏进度（摘上游 #678）。 */
+    public static History findPlayback(String key, List<String> vodNames, List<Flag> flags, TmdbItem item,
+                                       int expectedSeason, String keepKey) {
+        History history = findPlayback(key, vodNames, flags, item, expectedSeason);
+        if (history != null || TextUtils.isEmpty(keepKey) || !keepKey.equals(key)) return history;
+        int cid = VodConfig.getCid();
+        String alias = Keep.alternateKey(cid, key);
+        History other = alias.equals(key) ? null : find(cid, alias);
+        if (other != null && isSeasonEligible(other, key, expectedSeason)) {
+            return findPlaybackCandidate(key, Collections.singletonList(other), flags, expectedSeason);
+        }
+        History preview = Keep.resumeProgress(cid, key, flags, item, expectedSeason);
+        if (preview != null) preview.keepPreview = true;
+        return preview;
+    }
+
+    /** 元数据/选线路/详情退出不得复活已清空的历史。 */
+    public boolean isKeepPreview() {
+        return keepPreview;
+    }
+
+    public void markPlaybackStarted() {
+        keepPreview = false;
+        setCreateTime(System.currentTimeMillis());
     }
 
     private static History findPlayback(String key, List<String> vodNames, List<Flag> flags, int explicitTmdbId, String explicitMediaType, int expectedSeason) {
@@ -522,7 +550,7 @@ public class History implements Diffable<History> {
         return null;
     }
 
-    private static boolean isSeasonEligible(History item, String requestedKey, int expectedSeason) {
+    static boolean isSeasonEligible(History item, String requestedKey, int expectedSeason) {
         if (item == null) return false;
         if (expectedSeason < 0) {
             boolean tmdbTv = item.getTmdbId() > 0 && "tv".equalsIgnoreCase(item.getMediaType());
@@ -1199,7 +1227,7 @@ public class History implements Diffable<History> {
     }
 
     private History merge(boolean force) {
-        if (!canMergeByName()) return this;
+        if (keepPreview || !canMergeByName()) return this;
         return merge(findByName(getVodName()), force);
     }
 
@@ -1240,6 +1268,7 @@ public class History implements Diffable<History> {
             }
             AppDatabase.get().getHistoryDao().insertOrUpdate(this);
             TmdbSeasonProgressStore.write(this);
+            Keep.mirrorProgress(this);
             saved[0] = true;
             return null;
         });
@@ -1267,6 +1296,7 @@ public class History implements Diffable<History> {
             createTime = updateTime = System.currentTimeMillis();
             AppDatabase.get().getHistoryDao().insertOrUpdate(this);
             TmdbSeasonProgressStore.write(this);
+            Keep.mirrorProgress(this);
             saved[0] = true;
             return null;
         });
@@ -1300,6 +1330,7 @@ public class History implements Diffable<History> {
     }
 
     private History persist(boolean rejectStale, boolean mergeByName, boolean[] written) {
+        if (keepPreview) return this;
         enrichTmdbId();
         if (!rejectStale) updateTime = Math.max(updateTime, System.currentTimeMillis());
         History[] before = {null};
@@ -1320,6 +1351,7 @@ public class History implements Diffable<History> {
             }
             AppDatabase.get().getHistoryDao().insertOrUpdate(this);
             TmdbSeasonProgressStore.write(this);
+            Keep.mirrorProgress(this);
             saved[0] = true;
             return null;
         });

@@ -32,10 +32,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class Source {
 
     private final List<Extractor> extractors;
+    // 快速换源 owner 守卫（摘上游 #682，按咱们无 Thunder.Request 的结构适配）：
+    // 前台播放取流绑定 owner，新请求换 owner 后旧取流返回即作废；
+    // 未绑定的调用（预载/直连解析）不受影响。
+    private final Object lifecycleLock = new Object();
+    private final AtomicLong ownerSeq = new AtomicLong(0);
+    private final ThreadLocal<Long> threadOwner = new ThreadLocal<>();
+    private long activeOwner = 0;
 
     public Source() {
         extractors = new ArrayList<>();
@@ -51,6 +59,54 @@ public class Source {
 
     public static Source get() {
         return Loader.INSTANCE;
+    }
+
+    public long nextOwner() {
+        return ownerSeq.incrementAndGet();
+    }
+
+    /** 新请求提交即接管：旧取流返回时立刻判定被取代，不等新请求排到队首。 */
+    public void activateOwner(long owner) {
+        synchronized (lifecycleLock) {
+            activeOwner = owner;
+        }
+    }
+
+    public void bindOwner(long owner) {
+        threadOwner.set(owner);
+        synchronized (lifecycleLock) {
+            activeOwner = owner;
+        }
+    }
+
+    public void clearOwnerBinding() {
+        threadOwner.remove();
+    }
+
+    private Long checkOwner() {
+        Long bound = threadOwner.get();
+        if (bound != null && activeOwner != bound) throw new CancellationException("Playback source owner superseded");
+        return bound;
+    }
+
+    private void ensureOwnerActive(Long owner, Extractor extractor) {
+        if (owner == null) return;
+        synchronized (lifecycleLock) {
+            if (activeOwner == owner) return;
+            if (activeOwner == 0 && extractor != null) extractor.stop();
+            throw new CancellationException("Playback source owner superseded");
+        }
+    }
+
+    /** 只停仍归该 owner 的提取器；已被新请求接管时不动新流。 */
+    public boolean stopIfOwner(long owner) {
+        if (owner <= 0) return false;
+        synchronized (lifecycleLock) {
+            if (activeOwner != owner) return false;
+            activeOwner = 0;
+            extractors.forEach(Extractor::stop);
+            return true;
+        }
     }
 
     private Extractor getExtractor(Uri uri) {
@@ -89,6 +145,10 @@ public class Source {
     }
 
     public String fetch(Result result, int playerType) throws Exception {
+        Long boundOwner;
+        synchronized (lifecycleLock) {
+            boundOwner = checkOwner();
+        }
         Uri uri = result.getUrl().uri();
         String url = result.getUrl().v();
         int originalParse = result.getParse();
@@ -99,10 +159,13 @@ public class Source {
         try {
             fetched = extractor == null ? url : extractor.fetch(result);
         } catch (Exception e) {
+            if (e instanceof CancellationException) throw e;
+            ensureOwnerActive(boundOwner, extractor);
             if (!(extractor instanceof Youtube) || originalParse != 1) throw e;
             result.setParse(1);
             return url;
         }
+        ensureOwnerActive(boundOwner, extractor);
         if (extractor instanceof Youtube && fetched.isEmpty() && originalParse == 1) {
             result.setParse(1);
             return url;
@@ -162,11 +225,17 @@ public class Source {
 
     public void stop() {
         if (extractors == null) return;
-        extractors.forEach(Extractor::stop);
+        synchronized (lifecycleLock) {
+            if (checkOwner() == null) activeOwner = 0;
+            extractors.forEach(Extractor::stop);
+        }
     }
 
     public void exit() {
         if (extractors == null) return;
+        synchronized (lifecycleLock) {
+            activeOwner = 0;
+        }
         Task.execute(() -> extractors.forEach(Extractor::exit));
     }
 

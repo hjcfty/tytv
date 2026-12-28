@@ -41,6 +41,7 @@
 
     <!-- Keep -->
     <string name="keep">Keep</string>
+    <string name="keep_episode_number">Episode %1$02d</string>
     <string name="keep_add">Added</string>
     <string name="keep_del">Removed</string>
     <!-- 详情还没回来时按收藏：不静默吞键，也不写入缺封面/片名的半条收藏。 -->
@@ -1834,6 +1835,11 @@
     <string name="search_result_current">Current site search: %1$s</string>
     <string name="search_result_group">%1$s search: %2$s</string>
     <string name="search_filter_similarity">Similarity</string>
+    <string name="search_aggregate_on">Merged</string>
+    <string name="search_aggregate_off">Merge</string>
+    <string name="search_aggregate_source_count">%1$d sources</string>
+    <string name="search_aggregate_sources_subtitle">%1$d sources matched · select one to play</string>
+    <string name="search_aggregate_dialog_close">Close</string>
     <string name="search_filter_similarity_unlimited">No filter</string>
     <string name="search_filter_similarity_value">Similarity %d%%</string>
     <string name="search_filter_similarity_exact">Exact</string>

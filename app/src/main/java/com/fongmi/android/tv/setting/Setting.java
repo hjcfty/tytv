@@ -1622,4 +1622,14 @@ public class Setting {
     public static void putSearchSimilarity(int percent) {
         Prefers.put("search_similarity", Math.max(0, Math.min(100, percent)));
     }
+
+    // 同名合并默认关（摘上游 #647 的合并判断；聚合搜索设置弹窗与默认范围策略
+    // 不带，避免撞咱们搜索范围菜单的本地源入口与范围持久化）。
+    public static boolean isAggregateSearchMerge() {
+        return Prefers.getBoolean("search_aggregate_merge", false);
+    }
+
+    public static void putAggregateSearchMerge(boolean enabled) {
+        Prefers.put("search_aggregate_merge", enabled);
+    }
 }

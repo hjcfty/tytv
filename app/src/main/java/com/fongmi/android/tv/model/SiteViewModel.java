@@ -11,6 +11,7 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.exception.ExtractException;
+import com.fongmi.android.tv.player.Source;
 import com.fongmi.android.tv.player.karaoke.KaraokeResult;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.setting.SiteBlockSetting;
@@ -36,6 +37,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 public class SiteViewModel extends ViewModel {
@@ -56,6 +58,12 @@ public class SiteViewModel extends ViewModel {
     private final Object isolatedPlayerLock;
     private final AtomicInteger isolatedPlayerId;
     private ListeningExecutorService searchExecutor;
+    // 快速换源守卫（摘上游 #682）：播放取流按 owner 绑定提取器，旧 owner 的迟到
+    // 结果在 Source.fetch 返回后即作废；activePlayerResultId 标记当前已发布结果。
+    private final Object playerLifecycleLock = new Object();
+    private final AtomicLong activePlayerSourceOwner = new AtomicLong(0L);
+    private final AtomicLong boundPlayerSourceOwner = new AtomicLong(0L);
+    private volatile int activePlayerResultId;
     private ListenableFuture<Result> isolatedPlayerFuture;
     private KaraokeResult karaokeResult;
     private int karaokeResultAction;
@@ -171,11 +179,72 @@ public class SiteViewModel extends ViewModel {
      * 换条目时使旧取流请求失效；LiveData 消费方只接受下一次请求或空值。
      */
     public void cancelPlayerContent() {
+        // 只作废待发结果，不停提取器：正在播的流（如迅雷）要等新结果发布才换，
+        // 换线路不自动播放时旧流还要继续播。停提取器走 stopPlayer()。
         taskIds.get(TaskType.PLAYER).incrementAndGet();
+        activePlayerResultId = 0;
         ListenableFuture<?> future = futures.get(TaskType.PLAYER);
         if (future != null) future.cancel(true);
         player.setValue(null);
         futures.remove(TaskType.PLAYER);
+    }
+
+    public int getCurrentTaskIdForResult() {
+        return Objects.requireNonNull(taskIds.get(TaskType.RESULT)).get();
+    }
+
+    public int getCurrentPlayerTaskId() {
+        return Objects.requireNonNull(taskIds.get(TaskType.PLAYER)).get();
+    }
+
+    /** 当前任务已发布的结果；任务已换代时返回 null，迟到旧结果不得再被消费。 */
+    public Result getActivePlayerValue() {
+        int currentId = getCurrentPlayerTaskId();
+        return activePlayerResultId != 0 && activePlayerResultId == currentId ? player.getValue() : null;
+    }
+
+    /** 详情请求作废：快速切源/切集时旧详情迟到结果不串新页面。 */
+    public void cancelDetailContent() {
+        Objects.requireNonNull(taskIds.get(TaskType.RESULT)).incrementAndGet();
+        ListenableFuture<?> future = futures.remove(TaskType.RESULT);
+        if (future != null) future.cancel(true);
+    }
+
+    /** 离开当前条目（切到另一部）时连提取器一起停，旧取流不再占用串行队列。 */
+    public void stopPlayer() {
+        long pendingOwner;
+        long boundOwner;
+        synchronized (playerLifecycleLock) {
+            pendingOwner = activePlayerSourceOwner.getAndSet(0L);
+            boundOwner = boundPlayerSourceOwner.getAndSet(0L);
+        }
+        cancelPlayerContent();
+        if (boundOwner > 0 || pendingOwner > 0) {
+            Task.execute(() -> {
+                if (boundOwner > 0) Source.get().stopIfOwner(boundOwner);
+                if (pendingOwner > 0 && pendingOwner != boundOwner) Source.get().stopIfOwner(pendingOwner);
+            });
+        }
+    }
+
+    private Callable<Result> ownedPlayerTask(int currentId, Callable<Result> callable) {
+        long sourceOwner = Source.get().nextOwner();
+        activePlayerSourceOwner.set(sourceOwner);
+        Source.get().activateOwner(sourceOwner);
+        return () -> {
+            synchronized (playerLifecycleLock) {
+                if (getCurrentPlayerTaskId() != currentId || activePlayerSourceOwner.get() != sourceOwner) {
+                    throw new CancellationException("Playback task superseded");
+                }
+                Source.get().bindOwner(sourceOwner);
+                boundPlayerSourceOwner.set(sourceOwner);
+            }
+            try {
+                return callable.call();
+            } finally {
+                Source.get().clearOwnerBinding();
+            }
+        };
     }
 
     /**
@@ -327,9 +396,10 @@ public class SiteViewModel extends ViewModel {
         ListenableFuture<?> old = futures.get(type);
         if (old != null) old.cancel(true);
         ListeningExecutorService executor = type == TaskType.PLAYER ? playerExecutor : Task.executor();
+        Callable<Result> task = type == TaskType.PLAYER ? ownedPlayerTask(currentId, callable) : callable;
         FluentFuture<Result> future;
         try {
-            future = FluentFuture.from(executor.submit(callable)).withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
+            future = FluentFuture.from(executor.submit(task)).withTimeout(Constant.TIMEOUT_VOD, TimeUnit.MILLISECONDS, Task.scheduler());
         } catch (RejectedExecutionException e) {
             // 与 onCleared() 的竞态窗口：执行器已终止，本次请求作废即可。
             return;
@@ -338,29 +408,31 @@ public class SiteViewModel extends ViewModel {
         future.addCallback(Task.callback(
                 result -> {
                     if (taskId.get() != currentId) return;
-                    if (type == TaskType.PLAYER) App.post(() -> {
+                    if (type != TaskType.PLAYER && onSuccess != null) onSuccess.accept(result);
+                    // 主线程投递时再校验一代：回调通过校验后、投递执行前快速换源，
+                    // 旧结果（首页/分类/详情/播放）不得再串进新页面。
+                    App.post(() -> {
                         if (taskId.get() != currentId) return;
-                        if (onSuccess != null) onSuccess.accept(result);
+                        if (type == TaskType.PLAYER) {
+                            if (onSuccess != null) onSuccess.accept(result);
+                            activePlayerResultId = currentId;
+                        }
                         liveData.setValue(result);
                     });
-                    else {
-                        if (onSuccess != null) onSuccess.accept(result);
-                        liveData.postValue(result);
-                    }
                 },
                 error -> {
                     if (taskId.get() != currentId) return;
                     if (error instanceof CancellationException) return;
                     Result failure = error instanceof ExtractException ? Result.error(error.getMessage()) : Result.empty();
-                    if (type == TaskType.PLAYER) App.post(() -> {
+                    if (type != TaskType.PLAYER && onError != null) onError.accept(error);
+                    App.post(() -> {
                         if (taskId.get() != currentId) return;
-                        if (onError != null) onError.accept(error);
+                        if (type == TaskType.PLAYER) {
+                            if (onError != null) onError.accept(error);
+                            activePlayerResultId = currentId;
+                        }
                         liveData.setValue(failure);
                     });
-                    else {
-                        if (onError != null) onError.accept(error);
-                        liveData.postValue(failure);
-                    }
                     error.printStackTrace();
                 }
         ), MoreExecutors.directExecutor());
@@ -389,6 +461,7 @@ public class SiteViewModel extends ViewModel {
         // 必须先置位再关池：反过来会留下「池已终止但 cleared=false」的窗口。
         cleared = true;
         stopSearch();
+        stopPlayer();
         futures.values().forEach(future -> future.cancel(true));
         cancelPlayerContentIsolated();
         playerExecutor.shutdownNow();

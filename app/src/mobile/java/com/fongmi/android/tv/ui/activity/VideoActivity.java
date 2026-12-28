@@ -337,6 +337,8 @@ private boolean episodeTitleValuesReady;
 private java.util.Map<Integer, String> episodeTitles;
 private boolean episodeTitlesReady;
 private Result mPendingPlayerResult;
+    private int mExpectedPlayerTaskId;
+    private boolean mPendingPlayerDirect;
 private int playerContentGeneration;
 private int playerContentRequestId;
 private String playerContentKey = "";
@@ -382,6 +384,7 @@ private int mAudioBackgroundRandomNonce;
     private static final String EXTRA_TMDB_PLAY_EPISODE_URL = "tmdb_play_episode_url";
     private static final String EXTRA_TMDB_PLAY_SEASON_NUMBER = "tmdb_play_season_number";
     private static final String EXTRA_TMDB_PLAY_EPISODE_NUMBER = "tmdb_play_episode_number";
+    static final String EXTRA_KEEP_KEY = "keep_resume_key";
     private static final String EXTRA_RESUME_FROM_HISTORY = "resume_from_history";
     private static final String EXTRA_RESUME_HISTORY_CID = "resume_history_cid";
     private static final String EXTRA_RESUME_HISTORY_KEY = "resume_history_key";
@@ -741,8 +744,13 @@ private int mAudioBackgroundRandomNonce;
     }
 
     public static void startDirectResolved(Activity activity, Vod vod) {
+        startDirectResolved(activity, vod, null);
+    }
+
+    static void startDirectResolved(Activity activity, Vod vod, String keepKey) {
         if (activity == null || vod == null) return;
         Intent intent = new Intent(activity, VideoActivity.class);
+        if (keepKey != null) intent.putExtra(EXTRA_KEEP_KEY, keepKey);
         intent.putExtra("detail_mode", Setting.DETAIL_OPEN_DIRECT);
         intent.putExtra(EXTRA_DETAIL_RUNTIME_MODE, Setting.DETAIL_OPEN_DIRECT);
         intent.putExtra("scan", false);
@@ -820,10 +828,20 @@ private int mAudioBackgroundRandomNonce;
     }
 
     public static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, com.fongmi.android.tv.bean.TmdbItem tmdbItem, String wallPic, String content, String searchKeyword) {
+        start(activity, key, id, name, pic, mark, collect, tmdbItem, wallPic, content, searchKeyword, null);
+    }
+
+    /** 收藏夹入口：带 keepKey 令牌，清空历史后仍从收藏自身进度续播。 */
+    public static void keep(Activity activity, String key, String id, String name, String pic) {
+        String keepKey = key + AppDatabase.SYMBOL + id + AppDatabase.SYMBOL + VodConfig.getCid();
+        start(activity, key, id, name, pic, null, false, null, null, null, "", keepKey);
+    }
+
+    private static void start(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, com.fongmi.android.tv.bean.TmdbItem tmdbItem, String wallPic, String content, String searchKeyword, String keepKey) {
         ImgUtil.preload(activity, pic);
         if (Setting.isPlaybackArtworkWall() && !TextUtils.isEmpty(wallPic) && !TextUtils.equals(wallPic, pic)) ImgUtil.preload(activity, wallPic);
         if (dispatchToContentHandler(activity, key, id, name, pic, mark)) return;
-        startSkippingDispatch(activity, key, id, name, pic, mark, collect, tmdbItem, wallPic, content, searchKeyword);
+        startSkippingDispatch(activity, key, id, name, pic, mark, collect, tmdbItem, wallPic, content, searchKeyword, keepKey);
     }
 
     /** 跳过 ContentDispatcher 的启动路径（供阅读器等 handler 判定内容不归自己管时回退）。 */
@@ -832,11 +850,16 @@ private int mAudioBackgroundRandomNonce;
     }
 
     public static void startSkippingDispatch(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, com.fongmi.android.tv.bean.TmdbItem tmdbItem, String wallPic, String content, String searchKeyword) {
+        startSkippingDispatch(activity, key, id, name, pic, mark, collect, tmdbItem, wallPic, content, searchKeyword, null);
+    }
+
+    private static void startSkippingDispatch(Activity activity, String key, String id, String name, String pic, String mark, boolean collect, com.fongmi.android.tv.bean.TmdbItem tmdbItem, String wallPic, String content, String searchKeyword, String keepKey) {
         if (tmdbItem == null && shouldOpenLegacyTmdbDetail(key, id)) {
-            TmdbDetailActivity.start(activity, key, id, name, pic, mark, null, Setting.getDetailOpenMode(), searchKeyword);
+            TmdbDetailActivity.start(activity, key, id, name, pic, mark, null, Setting.getDetailOpenMode(), searchKeyword, keepKey);
             return;
         }
         Intent intent = new Intent(activity, VideoActivity.class);
+        if (keepKey != null) intent.putExtra(EXTRA_KEEP_KEY, keepKey);
         if (!TextUtils.isEmpty(searchKeyword)) intent.putExtra(EXTRA_SEARCH_KEYWORD, searchKeyword);
         intent.putExtra("tmdbMode", tmdbItem != null);
         intent.putExtra("tmdbItem", tmdbItem);
@@ -1005,11 +1028,22 @@ private int mAudioBackgroundRandomNonce;
                 playEpisodeName, playEpisodeUrl, true, resumeHistory);
     }
 
+    static void startDirectKeep(Activity activity, String key, String id, String name, String pic, String mark, String keepKey) {
+        startDirect(activity, key, id, name, pic, mark, null, "", null, null, false, null, keepKey);
+    }
+
     private static void startDirect(Activity activity, String key, String id, String name, String pic, String mark,
             String playFlag, String playFlagKey, String playEpisodeName, String playEpisodeUrl,
             boolean resumeFromHistory, History resumeHistory) {
+        startDirect(activity, key, id, name, pic, mark, playFlag, playFlagKey, playEpisodeName, playEpisodeUrl, resumeFromHistory, resumeHistory, null);
+    }
+
+    static void startDirect(Activity activity, String key, String id, String name, String pic, String mark,
+            String playFlag, String playFlagKey, String playEpisodeName, String playEpisodeUrl,
+            boolean resumeFromHistory, History resumeHistory, String keepKey) {
         if (AudioActivity.startSite(activity, key, id, name, pic, mark)) return;
         Intent intent = new Intent(activity, VideoActivity.class);
+        if (keepKey != null) intent.putExtra(EXTRA_KEEP_KEY, keepKey);
         intent.putExtra("collect", false);
         intent.putExtra("mark", mark);
         intent.putExtra("name", name);
@@ -1052,8 +1086,13 @@ private int mAudioBackgroundRandomNonce;
     }
 
     public static void startDirectTmdb(Activity activity, String key, String id, String name, String pic, String mark, ArrayList<String> episodeTitles, TmdbItem item, Vod tmdbVod, Vod detailVod, String tmdbDetailCacheKey, String playFlag, String playFlagKey, String playEpisodeName, String playEpisodeUrl, int playSeasonNumber, int playEpisodeNumber, History resumeHistory) {
+        startDirectTmdb(activity, key, id, name, pic, mark, episodeTitles, item, tmdbVod, detailVod, tmdbDetailCacheKey, playFlag, playFlagKey, playEpisodeName, playEpisodeUrl, playSeasonNumber, playEpisodeNumber, resumeHistory, null);
+    }
+
+    static void startDirectTmdb(Activity activity, String key, String id, String name, String pic, String mark, ArrayList<String> episodeTitles, TmdbItem item, Vod tmdbVod, Vod detailVod, String tmdbDetailCacheKey, String playFlag, String playFlagKey, String playEpisodeName, String playEpisodeUrl, int playSeasonNumber, int playEpisodeNumber, History resumeHistory, String keepKey) {
         if (AudioActivity.startSite(activity, key, id, name, pic, mark)) return;
         Intent intent = new Intent(activity, VideoActivity.class);
+        if (keepKey != null) intent.putExtra(EXTRA_KEEP_KEY, keepKey);
         intent.putExtra("tmdbMode", item != null);
         intent.putExtra(EXTRA_TMDB_DETAIL_THEME, Setting.getTmdbDetailTheme());
         intent.putExtra("tmdbItem", item);
@@ -1299,6 +1338,10 @@ private int mAudioBackgroundRandomNonce;
         return Objects.toString(getIntent().getStringExtra("id"), "");
     }
 
+    private String getKeepKey() {
+        return getIntent().getStringExtra(EXTRA_KEEP_KEY);
+    }
+
     private String getHistoryKey() {
         if (isOriginSession()) return mOrigin.historyKey();
         return getKey().concat(AppDatabase.SYMBOL).concat(getId()).concat(AppDatabase.SYMBOL) + VodConfig.getCid();
@@ -1322,7 +1365,6 @@ private int mAudioBackgroundRandomNonce;
                 ? com.fongmi.android.tv.ui.helper.TmdbUIAdapter.flagKey(flag, index)
                 : mTmdbUIAdapter == null ? "" : mTmdbUIAdapter.activeFlagKey(flag);
         mHistory.setSourceBindingKey(flagKey);
-        syncHistory();
     }
 
     private Flag resolveHistoryPlaybackFlag(List<Flag> flags) {
@@ -1493,7 +1535,7 @@ private int mAudioBackgroundRandomNonce;
      * 跨源聚合必须携带完整 TMDB 身份（mediaType + tmdbId），避免电影与剧集数字 ID 相同时串进度。
      */
     private TmdbItem getHistoryTmdbItem() {
-        if (!Setting.isHistoryAggregationEffective()) return null;
+        if (getKeepKey() == null && !Setting.isHistoryAggregationEffective()) return null;
         TmdbItem item = mTmdbUIAdapter == null ? null : mTmdbUIAdapter.getTmdbItem();
         if (item == null) item = getTmdbItem();
         return item;
@@ -1509,8 +1551,11 @@ private int mAudioBackgroundRandomNonce;
         if (mHistory != null && mHistory.isCrossSourcePlayback()
                 && mHistory.getTmdbId() == matched.getTmdbId()
                 && TextUtils.equals(mHistory.getMediaType(), matched.getMediaType())) return false;
-        History resolved = History.findPlayback(getHistoryKey(), List.of(item.getName(), getName()), item.getFlags(), matched, currentSourceSeasonNumber(item));
-        if (resolved == null) return false;
+        History resolved = History.findPlayback(getHistoryKey(), List.of(item.getName(), getName()), item.getFlags(), matched, currentSourceSeasonNumber(item), getKeepKey());
+        if (resolved == null) {
+            if (mHistory != null && mHistory.isKeepPreview()) mHistory = createHistory(item);
+            return false;
+        }
         mHistory = resolved;
         return resolved.isCrossSourcePlayback();
     }
@@ -1546,6 +1591,7 @@ private int mAudioBackgroundRandomNonce;
         mHistory.setVodRemarks(getHistoryEpisodeName(episode));
         mHistory.setEpisodeUrl(episode.getUrl());
         if (identity.getTmdbEpisode() != null) mHistory.setTmdbEpisodePosition(identity);
+        syncHistory();
     }
 
     /**
@@ -1684,7 +1730,8 @@ private int mAudioBackgroundRandomNonce;
         super.onNewIntent(intent);
         String key = Objects.toString(intent.getStringExtra("key"), "");
         String id = Objects.toString(intent.getStringExtra("id"), "");
-        if (TextUtils.isEmpty(id) || id.equals(oldId) && key.equals(oldKey)) return;
+        if (TextUtils.isEmpty(id) || id.equals(oldId) && key.equals(oldKey)
+                && TextUtils.equals(getKeepKey(), intent.getStringExtra(EXTRA_KEEP_KEY))) return;
         mBinding.swipeLayout.setRefreshing(true);
         saveHistory();
         getIntent().removeExtra(EXTRA_TMDB_PLAY_FLAG);
@@ -1693,6 +1740,7 @@ private int mAudioBackgroundRandomNonce;
         getIntent().removeExtra(EXTRA_TMDB_PLAY_EPISODE_URL);
         getIntent().removeExtra(EXTRA_TMDB_PLAY_SEASON_NUMBER);
         getIntent().removeExtra(EXTRA_TMDB_PLAY_EPISODE_NUMBER);
+        getIntent().removeExtra(EXTRA_KEEP_KEY);
         getIntent().removeExtra(EXTRA_RESUME_FROM_HISTORY);
         getIntent().removeExtra(EXTRA_RESUME_HISTORY_CID);
         getIntent().removeExtra(EXTRA_RESUME_HISTORY_KEY);
@@ -2545,7 +2593,12 @@ private int mAudioBackgroundRandomNonce;
     private void getDetail(boolean refresh) {
         if (isOriginSession()) { mOrigin.requestDetail(); return; }
         invalidateAutoDanmaku();
+        mExpectedPlayerTaskId = 0;
         mPendingPlayerResult = null;
+        // 详情重载前作废在途取流，旧结果不得在新详情上自动起播；
+        // 配置恢复且正在播时保留（与上游 #682 同口径，只作废不杀流）。
+        boolean preservePlayback = mRestoringConfigurationPlayback && service() != null && !player().isEmpty();
+        if (!preservePlayback && mViewModel != null) mViewModel.cancelPlayerContent();
         detailStartTime = System.currentTimeMillis();
         detailHealthRecorded = false;
         cancelTmdbDetailFallback();
@@ -2570,7 +2623,8 @@ private int mAudioBackgroundRandomNonce;
         revealManualSearch = false;
         if (!isAutoMode()) mViewModel.stopSearch();
         saveHistory();
-        if (mViewModel != null) mViewModel.cancelPlayerContent();
+        mExpectedPlayerTaskId = 0;
+        if (mViewModel != null) mViewModel.stopPlayer();
         invalidatePlayerContent();
         getIntent().putExtra("key", item.getSiteKey());
         getIntent().putExtra("pic", item.getPic());
@@ -2594,6 +2648,7 @@ private int mAudioBackgroundRandomNonce;
     }
 
     private void setDetail(Result result) {
+        if (result == null || isFinishing() || isDestroyed()) return;
         long cost = System.currentTimeMillis() - detailStartTime;
         SpiderDebug.log("video-flow", "detail finish cost=%dms empty=%s msg=%s", cost, result.getList().isEmpty(), result.getMsg());
         recordDetailHealth(result, cost);
@@ -2966,12 +3021,16 @@ private int mAudioBackgroundRandomNonce;
         beginPlayerContentRequest(getKey(), playFlag, episode.getUrl());
         mPlaybackFlagKey = playbackFlagKey(flag);
         if (isOriginSession()) {
+            mExpectedPlayerTaskId = 0;
             if (!mOrigin.requestPlay(flag, episode)) {
                 invalidatePlayerContent();
                 showOriginError("原源会话已结束，请返回后重新打开");
                 return;
             }
-        } else mViewModel.playerContent(getKey(), playFlag, episode.getUrl(), applyHistoryPlayerKernel());
+        } else {
+            mViewModel.playerContent(getKey(), playFlag, episode.getUrl(), applyHistoryPlayerKernel());
+            mExpectedPlayerTaskId = mViewModel.getCurrentPlayerTaskId();
+        }
         mBinding.control.title.setSelected(true);
         updateHistory(episode);
         showProgress();
@@ -3184,6 +3243,8 @@ private int mAudioBackgroundRandomNonce;
         mHistory.setVodRemarks(getHistoryEpisodeName(item));
         mHistory.setEpisodeUrl(item.getUrl());
         if (historyEpisode.getTmdbEpisode() != null) mHistory.setTmdbEpisodePosition(historyEpisode);
+        mHistory.markPlaybackStarted();
+        syncHistory();
         PlaybackEventCollector.get().updateHistory(mHistory);
     }
 
@@ -3363,10 +3424,22 @@ private int mAudioBackgroundRandomNonce;
     }
 
     private void setPlayer(Result result) {
-        invalidateAutoDanmaku();
+        setPlayer(result, mImmersiveAudioResolved != null && result == mImmersiveAudioResolved.getResult());
+    }
+
+    // 只有原源回调与沉浸音频直达结果绕过 SiteViewModel；其余必须是当前任务
+    // 已发布的那一份，快速换源后的迟到旧结果直接丢弃。
+    private void setPlayer(Result result, boolean direct) {
         if (result == null || isFinishing() || isDestroyed()) return;
+        if (!direct && mViewModel != null) {
+            int taskId = mViewModel.getCurrentPlayerTaskId();
+            if (taskId != 0 && result != mViewModel.getActivePlayerValue()) return;
+            mExpectedPlayerTaskId = taskId;
+        }
+        invalidateAutoDanmaku();
         if (service() == null) {
             mPendingPlayerResult = result;
+            mPendingPlayerDirect = direct;
             return;
         }
         SpiderDebug.log("video-flow", "player finish cost=%dms useParse=%s multi=%s msg=%s", System.currentTimeMillis() - playerStartTime, result.shouldUseParse(), result.getUrl().isMulti(), result.getMsg());
@@ -3820,7 +3893,7 @@ private int mAudioBackgroundRandomNonce;
         mBinding.quality.setVisibility(visible ? View.VISIBLE : View.GONE);
         PlayerButtonSetting.apply(mBinding.control.action.actionQuality, PlayerButtonSetting.QUALITY, visible);
         applyActionButtonVisibility();
-        updateActionQuality(mViewModel.getPlayer().getValue());
+        updateActionQuality(mViewModel.getActivePlayerValue());
         // 短剧 dock 的画质图标与 action 栏按钮同源。未 dock 时这个图标还在顶部栏里，
         // 此时置 VISIBLE 会让非短剧场景多出一个图标，所以只在已 dock 时同步。
         // dock 建立时会由 syncShortDramaControlLayout 用 mQualityVisible 补齐。
@@ -3846,7 +3919,7 @@ private int mAudioBackgroundRandomNonce;
     }
 
     private void onQuality() {
-        Result result = mViewModel.getPlayer().getValue();
+        Result result = mViewModel.getActivePlayerValue();
         if (result == null || !result.getUrl().isMulti()) return;
         new WebHtvAlertDialogBuilder(this)
                 .setTitle(R.string.detail_quality)
@@ -6218,14 +6291,15 @@ private int mAudioBackgroundRandomNonce;
             return false;
         }
         mHistory = resumeHistory == null
-                ? History.findPlayback(getHistoryKey(), List.of(item.getName(), getName()), item.getFlags(), tmdbItem, currentSourceSeasonNumber(item))
+                ? History.findPlayback(getHistoryKey(), List.of(item.getName(), getName()), item.getFlags(), tmdbItem, currentSourceSeasonNumber(item), getKeepKey())
                 : isOriginSession() ? resumeHistory : resumeHistory.forPlaybackKey(getHistoryKey(), VodConfig.getCid());
         mHistory = mHistory == null ? createHistory(item) : mHistory;
         if (!TextUtils.isEmpty(getWallPic())) mHistory.setWallPic(getWallPic());
         // 文件夹点选需保留旧集身份，交给显式选集链路判断是否重置进度。
-        if (!TextUtils.isEmpty(getMark()) && findFolderPlaybackEpisode(item) == null) mHistory.setVodRemarks(getMark());
+        if (getKeepKey() == null && !TextUtils.isEmpty(getMark()) && findFolderPlaybackEpisode(item) == null) mHistory.setVodRemarks(getMark());
         applyIntentPlaybackSelection(item);
-        if (resumeHistory == null && Setting.isIncognito() && mHistory.getKey().equals(getHistoryKey())) mHistory.delete();
+        if (resumeHistory == null && !mHistory.isKeepPreview() && Setting.isIncognito()
+                && mHistory.getKey().equals(getHistoryKey()) && History.find(mHistory.getCid(), getHistoryKey()) != null) mHistory.delete();
         setOpeningEndingText();
         // 如果历史记录中已有有效倍速，使用历史倍速；否则使用默认播放倍速
         float speed = getPlaybackSpeed();
@@ -6400,10 +6474,14 @@ private int mAudioBackgroundRandomNonce;
             mHistory.setDuration(C.TIME_UNSET);
         }
         setHistoryFlag(flag);
-        if (episode == null) return;
+        if (episode == null) {
+            syncHistory();
+            return;
+        }
         mHistory.setVodRemarks(getHistoryEpisodeName(historyEpisode));
         mHistory.setEpisodeUrl(episode.getUrl());
         if (historyEpisode.getTmdbEpisode() != null || !sameEpisode) mHistory.setTmdbEpisodePosition(historyEpisode);
+        syncHistory();
     }
 
     private Episode findFolderPlaybackEpisode(Vod item) {
@@ -6528,6 +6606,8 @@ private int mAudioBackgroundRandomNonce;
         mHistory.setVodRemarks(getHistoryEpisodeName(item));
         mHistory.setEpisodeUrl(item.getUrl());
         if (historyEpisode.getTmdbEpisode() != null || !sameEpisode) mHistory.setTmdbEpisodePosition(historyEpisode);
+        mHistory.markPlaybackStarted();
+        syncHistory();
         PlaybackEventCollector.get().updateHistory(mHistory);
     }
 
@@ -6564,7 +6644,7 @@ private int mAudioBackgroundRandomNonce;
         keep.setVodName(mHistory.getVodName());
         keep.setSiteName(getSite().getDisplayName());
         keep.setCreateTime(System.currentTimeMillis());
-        keep.save();
+        keep.saveWithProgress(mHistory);
     }
 
     private void updateKeep() {
@@ -6588,7 +6668,10 @@ private int mAudioBackgroundRandomNonce;
             if (mHistory != null) {
                 String nextKey = getHistoryKey();
                 keyChanged = !TextUtils.equals(mHistory.getKey(), nextKey);
-                if (keyChanged) mHistory.replace(nextKey);
+                if (keyChanged) {
+                    if (Setting.isIncognito() || mHistory.isKeepPreview()) mHistory.setKey(nextKey);
+                    else mHistory.replace(nextKey);
+                }
             }
         }
         boolean historyReloaded = reloadHistoryAfterTmdbMatch();
@@ -6842,7 +6925,7 @@ private int mAudioBackgroundRandomNonce;
         if (mOrigin == null && OriginHistoryPlayback.hasPayload(getIntent())) {
             mOrigin = OriginHistoryPlayback.open(this, getIntent(), new OriginHistoryPlayback.Listener() {
                 @Override public void onOriginDetail(Vod vod) { setDetail(vod); }
-                @Override public void onOriginResult(Result result) { setPlayer(result); }
+                @Override public void onOriginResult(Result result) { setPlayer(result, true); }
                 @Override public void onOriginFallback(History history, String reason) {
                     mOriginFallbackPending = Setting.isGlobalHistoryEnabled();
                     mOriginFallbackHistory = history;
@@ -8112,7 +8195,7 @@ private int mAudioBackgroundRandomNonce;
 
     @Override
     protected void onReclaim() {
-        Result result = mViewModel.getPlayer().getValue();
+        Result result = mViewModel.getActivePlayerValue();
         if (result != null) setPlayer(result);
     }
 
@@ -10461,7 +10544,7 @@ private boolean consumePendingPlaybackResult() {
         Result result = mPendingPlayerResult;
         if (result != null) {
             mPendingPlayerResult = null;
-            if (player().isEmpty()) setPlayer(result);
+            if (player().isEmpty()) setPlayer(result, mPendingPlayerDirect);
             consumed = true;
         }
         if (consumed && !player().isEmpty()) {

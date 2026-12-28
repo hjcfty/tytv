@@ -111,12 +111,15 @@ public class Backup {
         AppDatabase.get().clearAllTables();
         AppDatabase.get().getSiteDao().insertOrUpdate(getSite());
         AppDatabase.get().getLiveDao().insertOrUpdate(getLive());
+        for (Keep item : getKeep()) item.normalizeProgress();
         AppDatabase.get().getKeepDao().insertOrUpdate(getKeep());
         AppDatabase.get().getConfigDao().insertOrUpdate(getConfig());
         // 恢复是直接写 DAO 的整表替换，绕开了 Config 的写路径，必须自己失效播放身份缓存，
         // 否则 KEY_CACHE/NAME_CACHE 会一直回放恢复前的 cid→interfaceKey 映射。
         PlaybackConfigIdentity.invalidateAll();
         AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
+        // 旧备份的收藏没有进度字段：用刚恢复的历史回填，清空历史后仍可续播。
+        for (History item : getHistory()) Keep.mirrorProgress(item);
         restoreTmdbSeasonProgress(Collections.emptyMap());
         AppDatabase.get().getTrackDao().insertOrUpdate(getTrack());
         AppDatabase.get().getDeviceDao().insertOrUpdate(getDevice());
@@ -138,7 +141,12 @@ public class Backup {
         }
         if (options.isKeep()) {
             if (force) AppDatabase.get().getKeepDao().deleteAll();
-            for (Keep item : getKeep()) if (cids.containsKey(item.getCid())) item.setCid(cids.get(item.getCid()));
+            for (Keep item : getKeep()) {
+                if (cids.containsKey(item.getCid())) item.setCid(cids.get(item.getCid()));
+                item.normalizeProgress();
+                // 非强制恢复旧备份时，库里已有的收藏进度不被无进度的备份行覆盖。
+                if (!force && item.getType() == 0) item.inheritProgressFrom(AppDatabase.get().getKeepDao().find(item.getCid(), item.getKey()));
+            }
             AppDatabase.get().getKeepDao().insertOrUpdate(getKeep());
         }
         if (options.isHistory()) {
@@ -146,6 +154,7 @@ public class Backup {
             if (force) AppDatabase.get().getTmdbSeasonProgressDao().deleteAll();
             for (History item : getHistory()) if (cids.containsKey(item.getCid())) item.setCid(cids.get(item.getCid()));
             AppDatabase.get().getHistoryDao().insertOrUpdate(getHistory());
+            for (History item : getHistory()) Keep.mirrorProgress(item);
             restoreTmdbSeasonProgress(cids);
         }
         Map<String, ?> prefers = filter(getPrefers(), options);

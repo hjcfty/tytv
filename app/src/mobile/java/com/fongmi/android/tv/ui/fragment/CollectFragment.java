@@ -54,17 +54,22 @@ import com.fongmi.android.tv.ui.adapter.CollectAdapter;
 import com.fongmi.android.tv.ui.adapter.SearchAdapter;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.custom.CustomScroller;
+import com.fongmi.android.tv.ui.dialog.AggregateSourceDialog;
 import com.fongmi.android.tv.ui.dialog.SliderNumberDialog;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.SearchGridLayout;
 import com.fongmi.android.tv.utils.SearchPageState;
+import com.fongmi.android.tv.utils.SearchResultAggregator;
 import com.fongmi.android.tv.utils.SearchResultFilter;
 import com.fongmi.android.tv.utils.SearchSourceVisibility;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class CollectFragment extends BaseFragment implements MenuProvider, CollectAdapter.OnClickListener, SearchAdapter.OnClickListener, CustomScroller.Callback {
 
@@ -88,17 +93,24 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     private List<String> mGroups;
     private final List<Collect> mAllCollectItems;
     private final Map<String, List<Vod>> mVisibleItems;
+    private final Map<String, List<Vod>> mAggregateSources;
+    private final Set<String> mLocalSiteKeys;
     private final Map<String, Integer> mSiteOrder;
     private String mFilterGroup;
     private int mSimilarity;
+    private boolean mAggregateMerge;
     private boolean mSearchCompleted;
     private final SearchPageState mPaging;
     private PopupWindow groupPopup;
+    private AggregateSourceDialog mAggregateSourceDialog;
+    private String mAggregateDialogGroupId = "";
     private int collectWidth;
 
     public CollectFragment() {
         mAllCollectItems = new ArrayList<>();
         mVisibleItems = new HashMap<>();
+        mAggregateSources = new HashMap<>();
+        mLocalSiteKeys = new HashSet<>();
         mSiteOrder = new HashMap<>();
         mPaging = new SearchPageState();
         mFilterGroup = "";
@@ -210,6 +222,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
     protected void initView() {
         mScroller = new CustomScroller(this);
         mSimilarity = Setting.getSearchSimilarity();
+        mAggregateMerge = Setting.isAggregateSearchMerge();
         setSites();
         setWidth();
         setRecyclerView();
@@ -249,11 +262,13 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         String siteKey = getSiteKey();
         String group = getSearchGroup();
         mSites = new ArrayList<>();
+        mLocalSiteKeys.clear();
         if (isLocalSearch()) {
             // 本地源聚合：读 registry 构造全部可搜本地临时站（html/jar 排除、
             // searchable=0 尊重原配置），并发/超时沿用 SiteViewModel 聚合机制渐进出结果；
             // 注册临时站供结果点开按 key 找回详情，不进接口站源表。
             mSites.addAll(LocalSiteFactory.searchableSites());
+            for (Site site : mSites) mLocalSiteKeys.add(site.getKey());
             VodConfig.get().setLocalSearchSites(mSites);
         } else {
             VodConfig.get().setLocalSearchSites(null);
@@ -273,7 +288,10 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
                 if (homeLocal && site.getKey().equals(home.getKey())) continue;
                 mSites.add(site);
             }
-            if (homeLocal) mSites.add(home);
+            if (homeLocal) {
+                mSites.add(home);
+                mLocalSiteKeys.add(home.getKey());
+            }
         }
         // 固定模式严格按配置顺序,跳过健康度排序
         if (Setting.getSearchResultSort() != 1) SiteHealthStore.sortSites(mSites);
@@ -499,6 +517,45 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
 
     @Override
     public void onItemClick(Vod item) {
+        if (isAggregateMergeActive() && "all".equals(getActiveSiteKey())) {
+            List<Vod> sources = mAggregateSources.get(item.getId());
+            if (sources != null && sources.size() > 1) {
+                showAggregateSourceDialog(item.getId(), item.getName(), sources);
+                return;
+            }
+        }
+        openVod(item);
+    }
+
+    private void showAggregateSourceDialog(String groupId, String title, List<Vod> sources) {
+        dismissAggregateSourceDialog();
+        mAggregateDialogGroupId = groupId == null ? "" : groupId;
+        mAggregateSourceDialog = AggregateSourceDialog.show(this, title, sortAggregateSources(sources), this::openVod, () -> {
+            mAggregateSourceDialog = null;
+            mAggregateDialogGroupId = "";
+        });
+    }
+
+    private void refreshAggregateSourceDialog() {
+        if (mAggregateSourceDialog == null || TextUtils.isEmpty(mAggregateDialogGroupId)) return;
+        List<Vod> sources = mAggregateSources.get(mAggregateDialogGroupId);
+        if (sources != null && !sources.isEmpty()) mAggregateSourceDialog.updateItems(sortAggregateSources(sources));
+    }
+
+    private void dismissAggregateSourceDialog() {
+        AggregateSourceDialog dialog = mAggregateSourceDialog;
+        mAggregateSourceDialog = null;
+        mAggregateDialogGroupId = "";
+        if (dialog != null && dialog.isAdded()) dialog.dismissAllowingStateLoss();
+    }
+
+    private List<Vod> sortAggregateSources(List<Vod> sources) {
+        List<Vod> sorted = new ArrayList<>(sources);
+        if (Setting.getSearchResultSort() != 1) sorted.sort(SiteHealthStore::compareVods);
+        return sorted;
+    }
+
+    private void openVod(Vod item) {
         prepareLocalSiteForOpen(item.getSiteKey());
         if (item.isAction()) {
             // 搜索结果里的动作卡（如小霸王游戏卡）与分类页一致：用该卡自己的 siteKey
@@ -575,6 +632,11 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         }
         MenuItem similarity = menu.findItem(R.id.action_similarity);
         if (similarity != null) similarity.setTitle(getSimilarityFilterTitle());
+        MenuItem aggregate = menu.findItem(R.id.action_aggregate);
+        if (aggregate != null) {
+            aggregate.setVisible(canAggregateMerge());
+            aggregate.setTitle(mAggregateMerge ? R.string.search_aggregate_on : R.string.search_aggregate_off);
+        }
         MenuItem item = menu.findItem(R.id.action_column);
         if (item == null) return;
         Drawable icon = ContextCompat.getDrawable(requireContext(), getCount() == 1 ? R.drawable.ic_site_double_column : R.drawable.ic_site_single_column);
@@ -595,11 +657,36 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
             onSimilarityFilter();
             return true;
         }
+        if (menuItem.getItemId() == R.id.action_aggregate) {
+            onAggregateToggle();
+            return true;
+        }
         if (menuItem.getItemId() == R.id.action_column) {
             onColumnToggle();
             return true;
         }
         return true;
+    }
+
+    // 本地源聚合不合并（本地结果原样平铺）；单站搜索也不合并。
+    private boolean canAggregateMerge() {
+        return !isSiteSearch() && !isLocalSearch();
+    }
+
+    private boolean isAggregateMergeActive() {
+        return canAggregateMerge() && mAggregateMerge;
+    }
+
+    private String formatAggregateBadge(int count) {
+        return getString(R.string.search_aggregate_source_count, count);
+    }
+
+    private void onAggregateToggle() {
+        mAggregateMerge = !mAggregateMerge;
+        Setting.putAggregateSearchMerge(mAggregateMerge);
+        dismissAggregateSourceDialog();
+        applyFilters(getActiveSiteKey());
+        requireActivity().invalidateOptionsMenu();
     }
 
     private boolean canFilterGroup() {
@@ -787,6 +874,10 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
 
     private List<Collect> getFilteredCollectItems(String activeSiteKey) {
         List<Collect> items = new ArrayList<>();
+        List<Vod> rawAll = new ArrayList<>();
+        List<Vod> localAll = new ArrayList<>();
+        Map<Vod, Integer> order = new IdentityHashMap<>();
+        int sequence = 0;
         Collect all = Collect.all();
         all.setSelected("all".equals(activeSiteKey));
         items.add(all);
@@ -799,11 +890,43 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
             Collect item = new Collect(raw.getSite(), visible);
             item.setPage(mPaging.getPage(raw.getSite().getKey()));
             item.setSelected(raw.getSite().getKey().equals(activeSiteKey));
-            all.getList().addAll(visible);
+            // 合并只作用接口站结果：本地源结果单独收集、原样平铺不参与同名合并。
+            boolean local = mLocalSiteKeys.contains(siteKey);
+            for (Vod vod : visible) {
+                order.put(vod, sequence++);
+                if (local) localAll.add(vod);
+                else rawAll.add(vod);
+            }
             items.add(item);
+        }
+        if (isAggregateMergeActive()) {
+            SearchResultAggregator.Result aggregated = SearchResultAggregator.aggregate(rawAll, this::formatAggregateBadge);
+            mAggregateSources.clear();
+            mAggregateSources.putAll(aggregated.sourceMap());
+            List<Vod> merged = new ArrayList<>(aggregated.items());
+            merged.addAll(localAll);
+            // 按各卡片首个来源在原平铺中的位置排序，本地卡不被挤到最后。
+            merged.sort((a, b) -> Integer.compare(aggregateOrder(a, order), aggregateOrder(b, order)));
+            all.getList().addAll(merged);
+            refreshAggregateSourceDialog();
+        } else {
+            mAggregateSources.clear();
+            List<Vod> flat = new ArrayList<>(rawAll);
+            flat.addAll(localAll);
+            flat.sort((a, b) -> Integer.compare(order.getOrDefault(a, Integer.MAX_VALUE), order.getOrDefault(b, Integer.MAX_VALUE)));
+            all.getList().addAll(flat);
         }
         if (getSelectedCollect(items) == all) all.setSelected(true);
         return items;
+    }
+
+    private int aggregateOrder(Vod item, Map<Vod, Integer> order) {
+        Integer own = order.get(item);
+        if (own != null) return own;
+        List<Vod> sources = mAggregateSources.get(item.getId());
+        int best = Integer.MAX_VALUE;
+        if (sources != null) for (Vod source : sources) best = Math.min(best, order.getOrDefault(source, Integer.MAX_VALUE));
+        return best;
     }
 
     private Collect getSelectedCollect(List<Collect> items) {
@@ -823,9 +946,11 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         mViewModel.stopSearch();
         mPaging.clear();
         if (groupPopup != null) groupPopup.dismiss();
+        dismissAggregateSourceDialog();
         SiteHealthStore.flush();
         mAllCollectItems.clear();
         mVisibleItems.clear();
+        mAggregateSources.clear();
         requireActivity().removeMenuProvider(this);
     }
 }

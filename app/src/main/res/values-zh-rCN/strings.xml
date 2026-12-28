@@ -40,6 +40,7 @@
 
     <!-- Keep -->
     <string name="keep">收藏</string>
+    <string name="keep_episode_number">第%1$02d集</string>
     <string name="keep_add">已收藏</string>
     <string name="keep_del">已取消收藏</string>
     <string name="keep_not_ready">详情还没加载完，请稍后再收藏</string>
@@ -1787,6 +1788,11 @@
     <string name="search_result_current">当前站搜索：%1$s</string>
     <string name="search_result_group">%1$s 搜索：%2$s</string>
     <string name="search_filter_similarity">相似度</string>
+    <string name="search_aggregate_on">已聚合</string>
+    <string name="search_aggregate_off">聚合</string>
+    <string name="search_aggregate_source_count">%1$d个源</string>
+    <string name="search_aggregate_sources_subtitle">共 %1$d 个站源 · 选择一个来源播放</string>
+    <string name="search_aggregate_dialog_close">关闭</string>
     <string name="search_filter_similarity_unlimited">不限</string>
     <string name="search_filter_similarity_value">相似 %d%%</string>
     <string name="search_filter_similarity_exact">精确</string>
