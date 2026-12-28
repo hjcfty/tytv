@@ -50,6 +50,7 @@ public class SettingAdFragment extends BaseFragment {
     @Override
     protected void initEvent() {
         mBinding.adblock.setOnClickListener(this::setAdblock);
+        mBinding.adBlockNotice.setOnClickListener(this::setAdBlockNotice);
         mBinding.adRuleManage.setOnClickListener(view -> AdRuleManageDialog.create().show(requireActivity(), this::setText));
         mBinding.adBlockStats.setOnClickListener(view -> AdBlockStatsDialog.create(requireActivity()).show());
         mBinding.autoSkipIntroOutro.setOnClickListener(this::setAutoSkipIntroOutro);
@@ -60,6 +61,7 @@ public class SettingAdFragment extends BaseFragment {
         if (mBinding == null) return;
         if (!canSetText()) return;
         safeSet("adblock", mBinding.adblockText, () -> getSwitch(Setting.isAdblock()));
+        safeSet("adBlockNotice", mBinding.adBlockNoticeText, () -> getSwitch(Setting.isAdBlockNotice()));
         safeSet("adRuleManage", mBinding.adRuleManageText, () -> getString(R.string.ad_rule_count_with_pending,
                 UserAdRuleStore.load().size() + RuleConfig.get().getDefaultRules().size(),
                 ImportedAdRuleCandidateStore.pending().size()));
@@ -132,6 +134,11 @@ public class SettingAdFragment extends BaseFragment {
 
     private void setAdblock(View view) {
         Setting.putAdblock(!Setting.isAdblock());
+        setText();
+    }
+
+    private void setAdBlockNotice(View view) {
+        Setting.putAdBlockNotice(!Setting.isAdBlockNotice());
         setText();
     }
 

@@ -1090,6 +1090,7 @@
     <string name="backup_success">Backup successful</string>
     <string name="backup_fail">Backup failed</string>
     <string name="backup_permission_denied">Storage permission is required to back up or restore data</string>
+    <string name="backup_delete_fail">Failed to delete backup</string>
 
     <!-- Device Sync -->
     <string name="device_select">Select devices</string>
@@ -2772,6 +2773,7 @@
     <string name="setting_ad_group_rule">Rules and stats</string>
     <string name="setting_ad_group_segment">Segment skipping</string>
     <string name="setting_ad_master">Ad blocking master switch</string>
+    <string name="setting_ad_notice">Ad-block success notice</string>
     <string name="dialog_tmdb_test_config">Test configuration</string>
     <string name="dialog_tmdb_test_result_title">Configuration test</string>
     <string name="dialog_tmdb_test_api_success">TMDB API: connected and returned valid data (%1$d ms)</string>

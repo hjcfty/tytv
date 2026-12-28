@@ -20,24 +20,37 @@ public final class PlaybackDeleteTombstoneStore {
     private PlaybackDeleteTombstoneStore() {
     }
 
-    public static synchronized List<PlaybackDeleteTombstone> snapshot() {
-        PlaybackDeleteTombstoneDao dao = dao();
-        dao.deleteBefore(System.currentTimeMillis() - RETENTION_MS);
-        return new ArrayList<>(dao.findAll());
+    public static List<PlaybackDeleteTombstone> snapshot() {
+        AppDatabase db = AppDatabase.get();
+        // History writes already own the Room transaction. Never take a second monitor around database I/O.
+        if (db.inTransaction()) return snapshot(db);
+        return db.runInTransaction(() -> snapshot(db));
     }
 
-    public static synchronized void record(PlaybackProgressDeleteInput input, int cid, RemoteSyncConfig filter) {
-        if (input == null) return;
-        List<PlaybackDeleteTombstone> items = new ArrayList<>();
-        append(items, input, cid, filter);
-        persist(items);
+    private static List<PlaybackDeleteTombstone> snapshot(AppDatabase db) {
+        PlaybackDeleteTombstoneDao dao = db.getPlaybackDeleteTombstoneDao();
+        List<PlaybackDeleteTombstone> all = dao.findAll();
+        if (all.isEmpty()) return all;
+        long cutoff = System.currentTimeMillis() - RETENTION_MS;
+        // The DAO orders newest first. Prune only the expired tail, in the same single query.
+        int active = all.size();
+        while (active > 0 && all.get(active - 1).deletedAt < cutoff) active--;
+        if (active < all.size()) dao.deleteBefore(cutoff);
+        return active == all.size() ? all : new ArrayList<>(all.subList(0, active));
     }
 
-    public static synchronized void recordAll(List<PlaybackProgressDeleteInput> inputs, int cid, RemoteSyncConfig filter) {
+    public static void record(PlaybackProgressDeleteInput input, int cid, RemoteSyncConfig filter) {
+        if (input != null) recordAll(List.of(input), cid, filter);
+    }
+
+    public static void recordAll(List<PlaybackProgressDeleteInput> inputs, int cid, RemoteSyncConfig filter) {
         if (inputs == null || inputs.isEmpty()) return;
         List<PlaybackDeleteTombstone> items = new ArrayList<>();
-        for (PlaybackProgressDeleteInput input : inputs) append(items, input, cid, filter);
-        persist(items);
+        for (PlaybackProgressDeleteInput input : inputs) if (input != null) append(items, input, cid, filter);
+        if (items.isEmpty()) return;
+        AppDatabase db = AppDatabase.get();
+        if (db.inTransaction()) persist(items);
+        else db.runInTransaction(() -> persist(items));
     }
 
     public static long latest(List<PlaybackDeleteTombstone> tombstones, String configKey, int cid,
@@ -144,7 +157,6 @@ public final class PlaybackDeleteTombstoneStore {
             PlaybackDeleteTombstone existing = dao.find(item.id);
             if (newest(existing, item) == item) dao.insertOrUpdate(item);
         }
-        dao.deleteBefore(System.currentTimeMillis() - RETENTION_MS);
     }
 
     static PlaybackDeleteTombstone newest(PlaybackDeleteTombstone existing, PlaybackDeleteTombstone incoming) {

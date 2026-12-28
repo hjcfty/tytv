@@ -1085,6 +1085,7 @@
     <string name="backup_success">备份成功</string>
     <string name="backup_fail">备份失败</string>
     <string name="backup_permission_denied">需要存储权限才能备份或恢复数据</string>
+    <string name="backup_delete_fail">删除备份失败</string>
 
     <!-- Device Sync -->
     <string name="device_select">选择设备</string>
@@ -2764,6 +2765,7 @@
     <string name="setting_ad_group_rule">规则与统计</string>
     <string name="setting_ad_group_segment">片段跳过</string>
     <string name="setting_ad_master">去广告总开关</string>
+    <string name="setting_ad_notice">广告拦截成功提示</string>
     <string name="dialog_tmdb_test_config">测试配置</string>
     <string name="dialog_tmdb_test_result_title">配置测试结果</string>
     <string name="dialog_tmdb_test_api_success">TMDB API：连接成功并返回有效数据（%1$d 毫秒）</string>
