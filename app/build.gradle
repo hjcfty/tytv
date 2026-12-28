@@ -183,8 +183,6 @@ dependencies {
     // 未改成 api：那会扩大 quickjs 模块的公开面，影响所有未来的消费者。
     implementation libs.quickjs.android
     implementation libs.quickjs.java
-    // 第九十一刀海阔 parseDom/find_rule 选择器直接用 jsoup（包内已有此库，不增体积）。
-    implementation libs.jsoup
     implementation libs.appcompat
     implementation libs.lifecycle.service
     implementation libs.media

@@ -235,14 +235,6 @@
             android:stopWithTask="false" />
 
 
-        <!-- 第九十一刀：海阔规则页（首页分类/col_type 渲染/二级详情）。 -->
-        <activity
-            android:name="com.cfty.tv.hiker.HkRuleActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
-            android:exported="false"
-            android:label="海阔"
-            android:parentActivityName="com.cfty.tv.app.TyAppActivity" />
-
         <activity
             android:name="com.cfty.tv.app.TyAppActivity"
             android:exported="false"
