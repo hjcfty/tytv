@@ -98,6 +98,7 @@ public class HkRuleActivity extends Activity {
         List<HkEngine.Item> items = new ArrayList<>();
         String error = "";
         boolean loaded;
+        boolean noMore;
     }
 
     private HkRuleStore.Rule rule;
@@ -114,7 +115,6 @@ public class HkRuleActivity extends Activity {
     private LinearLayout categoryBox;
     private LinearLayout contentBox;
     private ScrollView contentScroll;
-    private Button loadMoreBtn;
     private ProgressBar progress;
     private Toast currentToast;
 
@@ -380,18 +380,18 @@ public class HkRuleActivity extends Activity {
         root.addView(frame, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
-        loadMoreBtn = redButton("加载更多", v -> {
+        // 第九十三刀：去加载更多按钮，滑动到底自动下一页。
+        contentScroll.setOnScrollChangeListener((v, x, y, ox, oy) -> {
+            if (loading || y <= oy) return;
+            View child = contentScroll.getChildAt(0);
+            if (child == null) return;
+            int remain = child.getHeight() - (y + contentScroll.getHeight());
             PageState state = current();
-            if (state != null && !loading) {
+            if (remain < dp(600) && state != null && canLoadMore(state)) {
                 state.page++;
                 loadPage(state, true);
             }
         });
-        loadMoreBtn.setVisibility(View.GONE);
-        LinearLayout.LayoutParams moreLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        moreLp.topMargin = dp(8);
-        root.addView(loadMoreBtn, moreLp);
 
         setContentView(root);
     }
@@ -406,13 +406,14 @@ public class HkRuleActivity extends Activity {
         updateLoadMore(state);
     }
 
-    private void updateLoadMore(PageState state) {
-        boolean canMore = state != null && state.loaded && !state.items.isEmpty()
+    private boolean canLoadMore(PageState state) {
+        return state != null && state.loaded && !state.noMore && !state.items.isEmpty()
                 && state.kind != Kind.PICS
                 && (state.kind != Kind.DETAIL || HkEngine.field(rule, "url").contains("fypage"));
-        loadMoreBtn.setVisibility(canMore ? View.VISIBLE : View.GONE);
-        loadMoreBtn.setText(loading ? "加载中…" : "加载更多");
-        loadMoreBtn.setEnabled(!loading);
+    }
+
+    private void updateLoadMore(PageState state) {
+        // 滑动自动下一页，无按钮；保留调用点兼容。
     }
 
     // ---------- 首页分类 ----------
@@ -496,6 +497,7 @@ public class HkRuleActivity extends Activity {
         progress.setVisibility(View.VISIBLE);
         updateLoadMore(state);
         if (!append) {
+            state.noMore = false;
             contentBox.removeAllViews();
             TextView loadingText = text("正在加载…", 15, FG2, false);
             loadingText.setGravity(Gravity.CENTER);
@@ -556,8 +558,10 @@ public class HkRuleActivity extends Activity {
                     }
                     if (fresh.isEmpty()) {
                         state.page = Math.max(1, state.page - 1);
-                        toastShort(finalResult.error.isEmpty()
-                                ? "没有更多了" : "加载更多失败：" + finalResult.error);
+                        state.noMore = true;
+                        if (!finalResult.error.isEmpty()) {
+                            toastShort("加载更多失败：" + finalResult.error);
+                        }
                     } else {
                         state.items.addAll(fresh);
                     }
@@ -1076,9 +1080,11 @@ public class HkRuleActivity extends Activity {
             String keyword = inputValue;
             if (keyword.isEmpty()) {
                 Uri uri = Uri.parse(url);
-                keyword = uri.getQueryParameter("kw");
+                keyword = uri.getQueryParameter("s");
+                if (keyword == null) keyword = uri.getQueryParameter("kw");
                 if (keyword == null) keyword = uri.getQueryParameter("keyword");
-                if (keyword == null) keyword = title;
+                if (keyword == null || keyword.contains("**")) keyword = title;
+                keyword = decode(keyword);
             }
             PageState state = new PageState();
             state.kind = Kind.SEARCH;
@@ -1182,6 +1188,7 @@ public class HkRuleActivity extends Activity {
             onItemClick(item);
             return;
         }
+        if (text.startsWith("video://")) text = text.substring("video://".length()).trim();
         if (text.startsWith("http://") || text.startsWith("https://")) {
             playUrls(title, singleList(text), null);
             return;
@@ -1244,6 +1251,8 @@ public class HkRuleActivity extends Activity {
     private boolean isPlayable(HkEngine.Item item, String url) {
         if (url == null || url.isEmpty()) return false;
         if (url.contains("@tylazy=") || url.contains("@lazyRule=")) return true;
+        if (url.startsWith("video://")) return true;
+        if (url.matches("(?i).*\\.(jpg|jpeg|png|gif|webp|bmp)(\\?.*)?$")) return false;
         if ((url.startsWith("http://") || url.startsWith("https://"))
                 && HkEngine.looksLikeVideo(url)) return true;
         PageState here = current();
@@ -1256,13 +1265,25 @@ public class HkRuleActivity extends Activity {
     private void playItem(HkEngine.Item clicked) {
         PageState here = current();
         List<HkEngine.Item> episodes = new ArrayList<>();
-        if (here != null) {
-            for (HkEngine.Item item : here.items) {
-                String url = item.url == null ? "" : item.url.trim();
-                if (isPlayable(item, url)) episodes.add(item);
+        // 第九十三刀：选集只拉本集。仅当点的是集名型按钮（第X集/纯数字/EP/线路）
+        // 且同版式连续成组时才整包选集；点的是片名（熊猫单集）只播本集，
+        // 不把整页推荐/图片/外链拉成选集。
+        if (here != null && isEpisodeTitle(clean(clicked.title))) {
+            int at = here.items.indexOf(clicked);
+            if (at >= 0) {
+                int from = at;
+                while (from > 0 && isEpisodeItem(here.items.get(from - 1), clicked)) from--;
+                int to = at;
+                while (to + 1 < here.items.size()
+                        && isEpisodeItem(here.items.get(to + 1), clicked)) to++;
+                java.util.Set<String> seenEp = new java.util.HashSet<>();
+                for (int i = from; i <= to; i++) {
+                    HkEngine.Item item = here.items.get(i);
+                    if (seenEp.add(item.url.trim())) episodes.add(item);
+                }
             }
         }
-        if (!episodes.contains(clicked)) {
+        if (!episodes.contains(clicked) || episodes.size() < 2) {
             episodes.clear();
             episodes.add(clicked);
         }
@@ -1290,6 +1311,23 @@ public class HkRuleActivity extends Activity {
         startInline(payload, vodName, pic, clickedName, clicked.url.trim(), true);
     }
 
+    private boolean isEpisodeTitle(String title) {
+        String t = title == null ? "" : title.trim();
+        return t.matches("(?i)(第\\s*\\d+\\s*[集话期回]|\\d{1,4}|ep\\s*\\d+|线路\\s*\\d+|\\d+\\s*集)");
+    }
+
+    private boolean isEpisodeItem(HkEngine.Item item, HkEngine.Item clicked) {
+        String url = item.url == null ? "" : item.url.trim();
+        if (!isPlayable(item, url)) return false;
+        if (item.picUrl != null && !item.picUrl.trim().isEmpty()
+                && item.colType != null && item.colType.startsWith("movie_")) return false;
+        String col = item.colType == null ? "" : item.colType;
+        String clickedCol = clicked.colType == null ? "" : clicked.colType;
+        if (!col.equals(clickedCol)) return false;
+        return isEpisodeTitle(clean(item.title))
+                || url.contains("@tylazy=") || url.contains("@lazyRule=");
+    }
+
     /** lazy 已返回直链组：多链接作线路选集直接播。 */
     private void playUrls(String title, List<String> urls, JsonObject headers) {
         String vodName = title == null || title.isEmpty() ? rule.title : title;
@@ -1297,7 +1335,7 @@ public class HkRuleActivity extends Activity {
         for (int i = 0; i < urls.size(); i++) {
             JsonObject ep = new JsonObject();
             ep.addProperty("name", urls.size() > 1 ? "线路" + (i + 1) : vodName);
-            ep.addProperty("mediaUrl", urls.get(i));
+            ep.addProperty("mediaUrl", urls.get(i).startsWith("video://") ? urls.get(i).substring(8) : urls.get(i));
             if (headers != null) ep.add("headers", headers);
             array.add(ep);
         }
@@ -1332,6 +1370,7 @@ public class HkRuleActivity extends Activity {
     private JsonObject resolvePlayUrl(Context context, HkRuleStore.Rule ruleRef, String url)
             throws Exception {
         String text = url == null ? "" : url.trim();
+        if (text.startsWith("video://")) text = text.substring("video://".length()).trim();
         if ((text.startsWith("http://") || text.startsWith("https://"))
                 && HkEngine.looksLikeVideo(text)) {
             JsonObject out = new JsonObject();
