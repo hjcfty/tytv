@@ -55,6 +55,7 @@ import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.github.catvod.utils.Path;
+import com.cfty.tv.hiker.HkRuleStore;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -92,6 +93,7 @@ public class TyAppActivity extends Activity {
 
     private static final int REQ_PICK_FILE = 4201;
     private static final int REQ_PICK_TREE = 4202;
+    private static final int REQ_HK_FILE = 4203;
     private static final String OLD_PREFIX = "ty_py_";
     private static final String DIR = "TV/TyLocalPy";
     private static final int RED = 0xFFEC4141;
@@ -142,6 +144,7 @@ public class TyAppActivity extends Activity {
         }
         refreshList();
         renderDownloadBar();
+        renderHikerList();
     }
 
     /** 右上角主题切换钮：红白时显月亮（点切黑色），黑色时显太阳（点切红白）。 */
@@ -208,6 +211,15 @@ public class TyAppActivity extends Activity {
     private AlertDialog importDialog;
     /** 单例提示：新提示替换旧提示，不排队叠加。 */
     private Toast currentToast;
+    /** 第九十刀海阔：顶部标签状态（false 本地源 / true 海阔），主题重建时保留。 */
+    private boolean hikerTab;
+    private LinearLayout localPageBox;
+    private LinearLayout hikerPageBox;
+    private LinearLayout hikerListBox;
+    private EditText hikerSearchInput;
+    private TextView hikerCountText;
+    private TextView localTabBtn;
+    private TextView hikerTabBtn;
 
     private static TyAppActivity activeActivity() {
         WeakReference<TyAppActivity> ref = activeRef;
@@ -1014,10 +1026,30 @@ public class TyAppActivity extends Activity {
         titleLp.bottomMargin = dp(16);
         root.addView(titleRow, titleLp);
 
-        // 暂无其他功能，不摆空的「更多功能」标签；以后加新功能再恢复顶部横向标签。
+        // 第九十刀：顶部两标签 本地源 / 海阔，选中天扬红、未选中灰底，双主题跟随。
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        localTabBtn = tabButton("本地源", !hikerTab);
+        hikerTabBtn = tabButton("海阔", hikerTab);
+        localTabBtn.setOnClickListener(v -> switchTab(false));
+        hikerTabBtn.setOnClickListener(v -> switchTab(true));
+        tabRow.addView(localTabBtn, new LinearLayout.LayoutParams(0, dp(42), 1));
+        LinearLayout.LayoutParams hkTabLp = new LinearLayout.LayoutParams(0, dp(42), 1);
+        hkTabLp.leftMargin = dp(10);
+        tabRow.addView(hikerTabBtn, hkTabLp);
+        LinearLayout.LayoutParams tabRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tabRowLp.bottomMargin = dp(16);
+        root.addView(tabRow, tabRowLp);
+
         final LinearLayout localPage = new LinearLayout(this);
         localPage.setOrientation(LinearLayout.VERTICAL);
+        localPageBox = localPage;
+        localPage.setVisibility(hikerTab ? View.GONE : View.VISIBLE);
         root.addView(localPage);
+        hikerPageBox = buildHikerPage();
+        hikerPageBox.setVisibility(hikerTab ? View.VISIBLE : View.GONE);
+        root.addView(hikerPageBox);
 
         // 下载进度条（应用页顶部）：后台单线程下载时显示第几个/共几个/源名，可取消。
         downloadBar = new LinearLayout(this);
@@ -2095,7 +2127,9 @@ public class TyAppActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (resultCode != RESULT_OK || data == null) return;
-        if (requestCode == REQ_PICK_FILE) {
+        if (requestCode == REQ_HK_FILE) {
+            if (data.getData() != null) hkReadFile(data.getData());
+        } else if (requestCode == REQ_PICK_FILE) {
             List<Uri> uris = new ArrayList<>();
             if (data.getClipData() != null) {
                 for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
@@ -4363,6 +4397,480 @@ public class TyAppActivity extends Activity {
             window.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
         return dialog;
+    }
+
+    // ---------- 第九十刀海阔小程序 ----------
+
+    private void switchTab(boolean hiker) {
+        hikerTab = hiker;
+        if (localTabBtn != null) paintTab(localTabBtn, !hiker);
+        if (hikerTabBtn != null) paintTab(hikerTabBtn, hiker);
+        if (localPageBox != null) localPageBox.setVisibility(hiker ? View.GONE : View.VISIBLE);
+        if (hikerPageBox != null) hikerPageBox.setVisibility(hiker ? View.VISIBLE : View.GONE);
+        if (hiker) renderHikerList();
+    }
+
+    private LinearLayout buildHikerPage() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBg(14));
+        applyRoundedOutline(card, 14);
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        LinearLayout cardTitle = new LinearLayout(this);
+        cardTitle.setOrientation(LinearLayout.HORIZONTAL);
+        cardTitle.setGravity(Gravity.CENTER_VERTICAL);
+        cardTitle.addView(text("海阔小程序", 18, FG, true));
+        cardTitle.addView(helpMark("海阔导入说明",
+                "导入方式与海阔原版一致，四种：\n\n"
+                        + "文件导入：选规则 JSON/文本文件（可多选合集）。\n"
+                        + "云口令：粘贴「云2oooole/apidb/…」这类口令，自动取规则。\n"
+                        + "粘贴 JSON：粘贴规则 JSON、规则数组或明文口令。\n"
+                        + "订阅管理：添加订阅链接，一键更新全部订阅规则。\n\n"
+                        + "规则独立保存在 TV/TyHiker，不与本地源和接口站源混排；同名规则重复导入按新版覆盖。\n\n"
+                        + "第九十刀先通导入与规则列表，点规则看详情；规则页渲染、播放、收藏历史后续刀补齐。"));
+        LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardTitleLp.bottomMargin = dp(14);
+        card.addView(cardTitle, cardTitleLp);
+
+        String[][] labels = {{"文件导入", "云口令"}, {"粘贴 JSON", "订阅管理"}};
+        View.OnClickListener[][] clicks = {
+                {v -> hkPickFile(), v -> hkCloudDialog()},
+                {v -> hkPasteDialog(), v -> hkSubscriptionDialog()}};
+        for (int r = 0; r < labels.length; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            if (r > 0) {
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowLp.topMargin = dp(8);
+                row.setLayoutParams(rowLp);
+            }
+            for (int i = 0; i < labels[r].length; i++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1);
+                if (i > 0) lp.leftMargin = dp(10);
+                row.addView(button(labels[r][i], clicks[r][i]), lp);
+            }
+            card.addView(row);
+        }
+        page.addView(card);
+
+        LinearLayout headRow = new LinearLayout(this);
+        headRow.setOrientation(LinearLayout.HORIZONTAL);
+        headRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams headLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        headLp.topMargin = dp(22);
+        headLp.bottomMargin = dp(10);
+        hikerCountText = text("已导入小程序", 16, FG, true);
+        hikerCountText.setSingleLine(true);
+        hikerCountText.setEllipsize(TextUtils.TruncateAt.END);
+        headRow.addView(hikerCountText,
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        page.addView(headRow, headLp);
+
+        hikerSearchInput = input("搜索小程序");
+        hikerSearchInput.setSingleLine(true);
+        GradientDrawable searchBg = rounded(INPUT_BG, 12);
+        searchBg.setStroke(dp(1), STROKE);
+        hikerSearchInput.setBackground(searchBg);
+        applyRoundedOutline(hikerSearchInput, 12);
+        hikerSearchInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams searchLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        searchLp.bottomMargin = dp(12);
+        hikerSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { renderHikerList(); }
+            @Override public void afterTextChanged(Editable s) { }
+        });
+        page.addView(hikerSearchInput, searchLp);
+
+        hikerListBox = new LinearLayout(this);
+        hikerListBox.setOrientation(LinearLayout.VERTICAL);
+        page.addView(hikerListBox);
+        return page;
+    }
+
+    private void renderHikerList() {
+        if (hikerListBox == null) return;
+        List<HkRuleStore.Rule> rules = HkRuleStore.loadRules(this);
+        String query = hikerSearchInput == null ? "" : hikerSearchInput.getText().toString().trim();
+        if (hikerCountText != null) {
+            hikerCountText.setText(rules.isEmpty() ? "已导入小程序" : "已导入小程序（" + rules.size() + "）");
+        }
+        hikerListBox.removeAllViews();
+        int shown = 0;
+        for (HkRuleStore.Rule rule : rules) {
+            if (!query.isEmpty()
+                    && !rule.title.contains(query)
+                    && !rule.author.contains(query)
+                    && !rule.group.contains(query)) continue;
+            shown++;
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(cardBg(14));
+            applyRoundedOutline(row, 14);
+            row.setPadding(dp(16), dp(12), dp(8), dp(12));
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            TextView name = text(rule.title, 16, FG, true);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(name);
+            String meta = hkMeta(rule);
+            if (!meta.isEmpty()) {
+                TextView metaText = text(meta, 12, FG2, false);
+                metaText.setSingleLine(true);
+                metaText.setEllipsize(TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams metaLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                metaLp.topMargin = dp(3);
+                info.addView(metaText, metaLp);
+            }
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView delete = text("删除", 13, RED, false);
+            delete.setGravity(Gravity.CENTER);
+            delete.setPadding(dp(12), dp(8), dp(12), dp(8));
+            delete.setOnClickListener(v -> hkConfirmDelete(rule));
+            row.addView(delete);
+            row.setOnClickListener(v -> hkRuleDetail(rule));
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = dp(10);
+            hikerListBox.addView(row, rowLp);
+        }
+        if (shown == 0) {
+            TextView empty = text(rules.isEmpty()
+                    ? "还没有小程序，点上方四种导入方式添加规则"
+                    : "没有匹配的小程序", 14, FG2, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(8), dp(28), dp(8), dp(28));
+            hikerListBox.addView(empty);
+        }
+    }
+
+    private String hkMeta(HkRuleStore.Rule rule) {
+        StringBuilder sb = new StringBuilder();
+        if (!rule.author.isEmpty()) sb.append(rule.author);
+        if (!rule.version.isEmpty()) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append("v").append(rule.version);
+        }
+        if (!rule.group.isEmpty()) {
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(rule.group);
+        }
+        return sb.toString();
+    }
+
+    private void hkRuleDetail(HkRuleStore.Rule rule) {
+        StringBuilder body = new StringBuilder();
+        if (!rule.author.isEmpty()) body.append("作者：").append(rule.author).append("\n");
+        if (!rule.version.isEmpty()) body.append("版本：").append(rule.version).append("\n");
+        if (!rule.group.isEmpty()) body.append("分组：").append(rule.group).append("\n");
+        if (!rule.type.isEmpty()) body.append("类型：").append(rule.type).append("\n");
+        if (!rule.colType.isEmpty()) body.append("版式：").append(rule.colType).append("\n");
+        if (!rule.url.isEmpty()) body.append("首页：").append(rule.url).append("\n");
+        body.append("\n规则已导入保存。规则页渲染与播放第九十一刀起补齐。");
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final AlertDialog[] holder = new AlertDialog[1];
+        Button ok = button("知道了", v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        row.addView(ok, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        holder[0] = showBox(rule.title, text(body.toString(), 14, FG, false), row);
+    }
+
+    private void hkConfirmDelete(HkRuleStore.Rule rule) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final AlertDialog[] holder = new AlertDialog[1];
+        Button cancel = cancelButton(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button ok = button("删除", v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            if (HkRuleStore.deleteRule(this, rule.title)) {
+                toastShort("已删除「" + rule.title + "」");
+                renderHikerList();
+            } else {
+                toast("删除失败");
+            }
+        });
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        okLp.leftMargin = dp(10);
+        row.addView(ok, okLp);
+        holder[0] = showBox("删除小程序",
+                text("确定删除「" + rule.title + "」吗？规则文件一并删除。", 14, FG, false), row);
+    }
+
+    // ---------- 海阔四种导入 ----------
+
+    private void hkPickFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_HK_FILE);
+        } catch (Exception e) {
+            toast("没有可用的文件选择器");
+        }
+    }
+
+    private void hkReadFile(Uri uri) {
+        toastShort("正在读取规则文件…");
+        new Thread(() -> {
+            String content = "";
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in != null) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        if (out.size() > 5 * 1024 * 1024) break;
+                    }
+                    content = new String(out.toByteArray(), StandardCharsets.UTF_8);
+                }
+            } catch (Exception ignored) {
+            }
+            String body = content;
+            runOnUiThread(() -> hkImportText(body, "文件导入"));
+        }).start();
+    }
+
+    private void hkCloudDialog() {
+        EditText edit = input("粘贴云口令，如 云2oooole/apidb/…");
+        edit.setMinLines(2);
+        hkInputDialog("云口令导入", edit, "导入", () -> {
+            String password = edit.getText().toString().trim();
+            if (password.isEmpty()) {
+                toast("先粘贴云口令");
+                return;
+            }
+            hkFetchAndImport(() -> HkRuleStore.fetchCloud(password), "云口令");
+        });
+    }
+
+    private void hkPasteDialog() {
+        EditText edit = input("粘贴规则 JSON / 规则数组 / 明文口令");
+        edit.setMinLines(5);
+        hkInputDialog("粘贴 JSON 导入", edit, "导入", () -> {
+            String body = edit.getText().toString().trim();
+            if (body.isEmpty()) {
+                toast("先粘贴规则内容");
+                return;
+            }
+            if (HkRuleStore.hasCloudPassword(body)) {
+                hkFetchAndImport(() -> HkRuleStore.fetchCloud(body), "云口令");
+            } else {
+                hkImportText(body, "粘贴 JSON");
+            }
+        });
+    }
+
+    private interface HkFetcher {
+        String fetch() throws Exception;
+    }
+
+    private void hkFetchAndImport(HkFetcher fetcher, String source) {
+        toastShort("正在取规则…");
+        new Thread(() -> {
+            try {
+                String body = fetcher.fetch();
+                runOnUiThread(() -> hkImportText(body, source));
+            } catch (Exception e) {
+                String msg = e.getMessage() == null ? "取规则失败" : e.getMessage();
+                runOnUiThread(() -> toast(source + "失败：" + msg));
+            }
+        }).start();
+    }
+
+    /** 解析导入文本 → 确认窗（显示规则名/作者/版本）→ 落盘。 */
+    private void hkImportText(String body, String source) {
+        List<HkRuleStore.Rule> rules = HkRuleStore.parseRules(body);
+        if (rules.isEmpty()) {
+            toast(source + "：没解析出海阔规则，检查内容是否完整");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (HkRuleStore.Rule rule : rules) {
+            sb.append("· ").append(rule.title);
+            String meta = hkMeta(rule);
+            if (!meta.isEmpty()) sb.append("（").append(meta).append("）");
+            sb.append("\n");
+        }
+        sb.append("\n共 ").append(rules.size()).append(" 条，同名规则按新版覆盖。");
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final AlertDialog[] holder = new AlertDialog[1];
+        Button cancel = cancelButton(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button ok = button("导入", v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            try {
+                HkRuleStore.ImportResult result = HkRuleStore.importRules(this, rules);
+                toastShort("导入完成：新增 " + result.added.size()
+                        + "，更新 " + result.updated.size()
+                        + (result.skipped > 0 ? "，跳过 " + result.skipped : ""));
+                switchTab(true);
+                renderHikerList();
+            } catch (Exception e) {
+                toast("保存规则失败：" + e.getMessage());
+            }
+        });
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        okLp.leftMargin = dp(10);
+        row.addView(ok, okLp);
+        holder[0] = showBox(source + "确认", text(sb.toString(), 14, FG, false), row);
+    }
+
+    private void hkSubscriptionDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        List<String> subs = HkRuleStore.loadSubscriptions(this);
+        if (subs.isEmpty()) {
+            box.addView(text("还没有订阅，添加订阅链接后可一键更新全部规则。", 14, FG2, false));
+        }
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (String sub : subs) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView label = text(sub, 13, FG, false);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView update = text("更新", 13, RED, true);
+            update.setPadding(dp(10), dp(8), dp(4), dp(8));
+            update.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                hkFetchAndImport(() -> HkRuleStore.fetchSubscription(sub), "订阅更新");
+            });
+            row.addView(update);
+            TextView delete = text("删除", 13, FG2, false);
+            delete.setPadding(dp(10), dp(8), dp(4), dp(8));
+            delete.setOnClickListener(v -> {
+                List<String> next = HkRuleStore.loadSubscriptions(this);
+                next.remove(sub);
+                try {
+                    HkRuleStore.saveSubscriptions(this, next);
+                    toastShort("订阅已删除");
+                } catch (Exception e) {
+                    toast("删除订阅失败");
+                }
+                if (holder[0] != null) holder[0].dismiss();
+                hkSubscriptionDialog();
+            });
+            row.addView(delete);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowLp.topMargin = dp(6);
+            box.addView(row, rowLp);
+        }
+        EditText edit = input("订阅链接 http(s)://… 或云口令");
+        edit.setSingleLine(true);
+        LinearLayout.LayoutParams editLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        editLp.topMargin = dp(14);
+        box.addView(edit, editLp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Button cancel = cancelButton(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button updateAll = button("更新全部", v -> {
+            List<String> all = HkRuleStore.loadSubscriptions(this);
+            if (all.isEmpty()) {
+                toast("先添加订阅");
+                return;
+            }
+            if (holder[0] != null) holder[0].dismiss();
+            hkUpdateAllSubscriptions(all);
+        });
+        LinearLayout.LayoutParams allLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        allLp.leftMargin = dp(10);
+        row.addView(updateAll, allLp);
+        Button add = button("添加并更新", v -> {
+            String url = edit.getText().toString().trim();
+            if (url.isEmpty()) {
+                toast("先填订阅链接");
+                return;
+            }
+            List<String> next = HkRuleStore.loadSubscriptions(this);
+            if (!next.contains(url)) next.add(url);
+            try {
+                HkRuleStore.saveSubscriptions(this, next);
+            } catch (Exception e) {
+                toast("保存订阅失败");
+                return;
+            }
+            if (holder[0] != null) holder[0].dismiss();
+            hkFetchAndImport(() -> HkRuleStore.fetchSubscription(url), "订阅更新");
+        });
+        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        addLp.leftMargin = dp(10);
+        row.addView(add, addLp);
+        holder[0] = showBox("订阅管理", box, row);
+    }
+
+    private void hkUpdateAllSubscriptions(List<String> subs) {
+        toastShort("正在更新 " + subs.size() + " 个订阅…");
+        new Thread(() -> {
+            List<HkRuleStore.Rule> all = new ArrayList<>();
+            int failed = 0;
+            for (String sub : subs) {
+                try {
+                    all.addAll(HkRuleStore.parseRules(HkRuleStore.fetchSubscription(sub)));
+                } catch (Exception e) {
+                    failed++;
+                }
+            }
+            int failedCount = failed;
+            runOnUiThread(() -> {
+                if (all.isEmpty()) {
+                    toast("订阅更新：没取到规则" + (failedCount > 0 ? "（" + failedCount + " 个订阅失败）" : ""));
+                } else {
+                    hkImportText(joinRulesJson(all),
+                            "订阅更新" + (failedCount > 0 ? "（" + failedCount + " 个失败）" : ""));
+                }
+            });
+        }).start();
+    }
+
+    private String joinRulesJson(List<HkRuleStore.Rule> rules) {
+        JSONArray array = new JSONArray();
+        for (HkRuleStore.Rule rule : rules) array.put(rule.raw);
+        return array.toString();
+    }
+
+    private void hkInputDialog(String title, EditText edit, String okLabel, Runnable onOk) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final AlertDialog[] holder = new AlertDialog[1];
+        Button cancel = cancelButton(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        row.addView(cancel, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button ok = button(okLabel, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            onOk.run();
+        });
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        okLp.leftMargin = dp(10);
+        row.addView(ok, okLp);
+        holder[0] = showBox(title, edit, row);
     }
 
     /** 单例提示：新提示立刻替换旧提示，不再排队慢半拍叠一起。 */
