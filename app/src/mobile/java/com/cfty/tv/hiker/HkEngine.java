@@ -283,8 +283,17 @@ public final class HkEngine {
         String searchUrl = buildPageUrl(field(rule, "search_url"), "", "", "", "", page, keyword);
         if (!searchFind.isEmpty()) {
             if (isJsRule(searchFind)) {
-                return runJs(context, rule, stripJs(searchFind),
-                        searchUrl.isEmpty() ? "hiker://empty" : searchUrl, page, keyword, false);
+                Result jsResult = runJs(context, rule, stripJs(searchFind),
+                        searchUrl.isEmpty() ? field(rule, "url") : searchUrl, page, keyword, false);
+                if (!jsResult.items.isEmpty() || searchUrl.isEmpty()) return jsResult;
+                // JS 搜索返回空时兜底走 search_url + find_rule 选择器。
+                String fallbackRule = field(rule, "find_rule");
+                if (!fallbackRule.isEmpty() && !isJsRule(fallbackRule)) {
+                    Result fallback = runSelector(context, rule, searchUrl, fallbackRule,
+                            isEmpty(rule.colType) ? "movie_3" : rule.colType);
+                    if (!fallback.items.isEmpty()) return fallback;
+                }
+                return jsResult;
             }
             return runSelector(context, rule, searchUrl, searchFind,
                     isEmpty(field(rule, "sdetail_col_type"))
