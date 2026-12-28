@@ -55,6 +55,7 @@ import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.github.catvod.utils.Path;
+import com.cfty.tv.hiker.HkRuleActivity;
 import com.cfty.tv.hiker.HkRuleStore;
 
 import org.json.JSONArray;
@@ -4430,7 +4431,7 @@ public class TyAppActivity extends Activity {
                         + "粘贴 JSON：粘贴规则 JSON、规则数组或明文口令。\n"
                         + "订阅管理：添加订阅链接，一键更新全部订阅规则。\n\n"
                         + "规则独立保存在 TV/TyHiker，不与本地源和接口站源混排；同名规则重复导入按新版覆盖。\n\n"
-                        + "第九十刀先通导入与规则列表，点规则看详情；规则页渲染、播放、收藏历史后续刀补齐。"));
+                        + "点小程序打开规则页：首页分类、二级详情、规则内搜索；长按看规则信息。播放对接主壳、收藏历史后续刀补齐。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
@@ -4538,7 +4539,11 @@ public class TyAppActivity extends Activity {
             delete.setPadding(dp(12), dp(8), dp(12), dp(8));
             delete.setOnClickListener(v -> hkConfirmDelete(rule));
             row.addView(delete);
-            row.setOnClickListener(v -> hkRuleDetail(rule));
+            row.setOnClickListener(v -> HkRuleActivity.start(this, rule.title));
+            row.setOnLongClickListener(v -> {
+                hkRuleDetail(rule);
+                return true;
+            });
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rowLp.bottomMargin = dp(10);
@@ -4576,7 +4581,7 @@ public class TyAppActivity extends Activity {
         if (!rule.type.isEmpty()) body.append("类型：").append(rule.type).append("\n");
         if (!rule.colType.isEmpty()) body.append("版式：").append(rule.colType).append("\n");
         if (!rule.url.isEmpty()) body.append("首页：").append(rule.url).append("\n");
-        body.append("\n规则已导入保存。规则页渲染与播放第九十一刀起补齐。");
+        body.append("\n点列表行打开规则页，长按看本信息。");
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         final AlertDialog[] holder = new AlertDialog[1];
