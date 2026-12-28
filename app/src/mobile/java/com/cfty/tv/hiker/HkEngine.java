@@ -229,7 +229,7 @@ public final class HkEngine {
 
     public static boolean looksLikeVideo(String url) {
         if (isEmpty(url)) return false;
-        String lower = url.toLowerCase(Locale.ROOT);
+        String lower = url.replaceAll("#[^#]*#", "").toLowerCase(Locale.ROOT);
         int query = lower.indexOf('?');
         String path = query >= 0 ? lower.substring(0, query) : lower;
         return path.endsWith(".m3u8") || path.endsWith(".mp4") || path.endsWith(".mkv")
@@ -570,6 +570,7 @@ public final class HkEngine {
                     + "globalThis.MY_PAGE = " + Math.max(1, page) + ";"
                     + "globalThis.MY_TICKET = '';"
                     + "globalThis.input = " + JSONObject.quote(input == null ? "" : input) + ";"
+                    + "globalThis.MY_KEYWORD = " + JSONObject.quote(input == null ? "" : input) + ";"
                     + "globalThis.MY_RULE = JSON.parse("
                     + JSONObject.quote(rule.raw == null ? "{}" : rule.raw.toString()) + ");");
             ctx.evaluate(BOOTSTRAP);
@@ -718,6 +719,35 @@ public final class HkEngine {
                     String url = p.optString(0, "");
                     JSONObject options = p.optJSONObject(1);
                     return fetch(url, options == null ? new JSONObject() : options);
+                }
+                case "batchFetch": {
+                    JSONArray reqs = p.optJSONArray(0);
+                    JSONArray out = new JSONArray();
+                    if (reqs != null) {
+                        int n = reqs.length();
+                        String[] results = new String[n];
+                        java.util.concurrent.ExecutorService pool =
+                                java.util.concurrent.Executors.newFixedThreadPool(Math.min(8, Math.max(1, n)));
+                        java.util.List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+                        for (int i = 0; i < n; i++) {
+                            final int at = i;
+                            JSONObject one = reqs.optJSONObject(i);
+                            String oneUrl = one == null ? "" : one.optString("url", "");
+                            JSONObject oneOptions = one == null ? null : one.optJSONObject("options");
+                            futures.add(pool.submit(() -> {
+                                results[at] = fetch(oneUrl,
+                                        oneOptions == null ? new JSONObject() : oneOptions);
+                                return null;
+                            }));
+                        }
+                        for (java.util.concurrent.Future<?> f : futures) {
+                            try { f.get(65, java.util.concurrent.TimeUnit.SECONDS); }
+                            catch (Exception ignored) { }
+                        }
+                        pool.shutdownNow();
+                        for (String r : results) out.put(r == null ? "" : r);
+                    }
+                    return out;
                 }
                 case "parseDom":
                     return parseDom(p.optString(0, ""), p.optString(1, ""), myUrl);
@@ -1075,6 +1105,12 @@ public final class HkEngine {
               }
               globalThis.fetch = function(url, options){ return call('fetch', [String(url), options || {}]); };
               globalThis.request = globalThis.fetch;
+              globalThis.batchFetch = function(reqs){ return call('batchFetch', [reqs || []]); };
+              globalThis.getParam = function(k){
+                var m = String(globalThis.MY_URL || '').match(new RegExp('[?&]' + k + '=([^&#]*)'));
+                if (!m) return '';
+                try { return decodeURIComponent(m[1]); } catch(e) { return m[1]; }
+              };
               globalThis.post = function(url, body, options){
                 var o = options || {}; o.method = 'POST'; o.body = body;
                 return call('fetch', [String(url), o]);

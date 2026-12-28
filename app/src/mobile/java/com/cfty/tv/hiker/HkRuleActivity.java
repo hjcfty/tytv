@@ -36,6 +36,11 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.web.WebHomeInlineVodStore;
@@ -988,7 +993,14 @@ public class HkRuleActivity extends Activity {
             return;
         }
         String url = item.url == null ? "" : item.url.trim();
-        if (url.startsWith("hiker://search") || url.isEmpty()) {
+        if (url.startsWith("hiker://search")) {
+            HkEngine.Item copy = new HkEngine.Item();
+            copy.title = value;
+            copy.url = url;
+            onItemClick(copy, value);
+            return;
+        }
+        if (url.isEmpty()) {
             PageState state = new PageState();
             state.kind = Kind.SEARCH;
             state.title = "搜索：" + value;
@@ -1077,14 +1089,23 @@ public class HkRuleActivity extends Activity {
             return;
         }
         if (url.startsWith("hiker://search")) {
+            // 第九十四刀按原版分流：rule= 直进该规则结果页不可切换；
+            // 无 rule 才跨规则（本页内预填关键词进搜索页）；
+            // group 预选分组、simple=false 自动开始，均在此收口。
+            Uri uri = Uri.parse(url);
             String keyword = inputValue;
             if (keyword.isEmpty()) {
-                Uri uri = Uri.parse(url);
                 keyword = uri.getQueryParameter("s");
                 if (keyword == null) keyword = uri.getQueryParameter("kw");
                 if (keyword == null) keyword = uri.getQueryParameter("keyword");
                 if (keyword == null || keyword.contains("**")) keyword = title;
                 keyword = decode(keyword);
+            }
+            String targetRule = uri.getQueryParameter("rule");
+            if (targetRule != null && !targetRule.trim().isEmpty()
+                    && !decode(targetRule).equals(rule.title)) {
+                startSearch(this, decode(targetRule), keyword);
+                return;
             }
             PageState state = new PageState();
             state.kind = Kind.SEARCH;
@@ -1188,8 +1209,8 @@ public class HkRuleActivity extends Activity {
             onItemClick(item);
             return;
         }
-        if (text.startsWith("video://")) text = text.substring("video://".length()).trim();
-        if (text.startsWith("http://") || text.startsWith("https://")) {
+        if (text.startsWith("video://") || text.startsWith("http://")
+                || text.startsWith("https://")) {
             playUrls(title, singleList(text), null);
             return;
         }
@@ -1268,18 +1289,31 @@ public class HkRuleActivity extends Activity {
         // 第九十三刀：选集只拉本集。仅当点的是集名型按钮（第X集/纯数字/EP/线路）
         // 且同版式连续成组时才整包选集；点的是片名（熊猫单集）只播本集，
         // 不把整页推荐/图片/外链拉成选集。
-        if (here != null && isEpisodeTitle(clean(clicked.title))) {
-            int at = here.items.indexOf(clicked);
-            if (at >= 0) {
-                int from = at;
-                while (from > 0 && isEpisodeItem(here.items.get(from - 1), clicked)) from--;
-                int to = at;
-                while (to + 1 < here.items.size()
-                        && isEpisodeItem(here.items.get(to + 1), clicked)) to++;
-                java.util.Set<String> seenEp = new java.util.HashSet<>();
-                for (int i = from; i <= to; i++) {
-                    HkEngine.Item item = here.items.get(i);
-                    if (seenEp.add(item.url.trim())) episodes.add(item);
+        if (here != null) {
+            // 第九十四刀按原版：extra.cls 含 playlist 同组优先，
+            // 其次同 col_type 连续成组，最后 ChapterFilter 谓词过滤；
+            // 集名形态只作无 cls 时兜底。
+            String cls = clicked.extra == null ? "" : clicked.extra.optString("cls", "");
+            java.util.Set<String> seenEp = new java.util.HashSet<>();
+            if (cls.contains("playlist")) {
+                for (HkEngine.Item item : here.items) {
+                    String itemCls = item.extra == null ? "" : item.extra.optString("cls", "");
+                    if (itemCls.contains("playlist") && chapterFilter(item)
+                            && seenEp.add(item.url.trim())) episodes.add(item);
+                }
+            } else if (isEpisodeTitle(clean(clicked.title))
+                    || (clicked.extra != null && clicked.extra.optBoolean("isVideo", false))) {
+                int at = here.items.indexOf(clicked);
+                if (at >= 0) {
+                    int from = at;
+                    while (from > 0 && isEpisodeItem(here.items.get(from - 1), clicked)) from--;
+                    int to = at;
+                    while (to + 1 < here.items.size()
+                            && isEpisodeItem(here.items.get(to + 1), clicked)) to++;
+                    for (int i = from; i <= to; i++) {
+                        HkEngine.Item item = here.items.get(i);
+                        if (chapterFilter(item) && seenEp.add(item.url.trim())) episodes.add(item);
+                    }
                 }
             }
         }
@@ -1301,6 +1335,7 @@ public class HkRuleActivity extends Activity {
             ep.addProperty("pageUrl", item.url.trim());
             ep.addProperty("resolve", true);
             ep.addProperty("hkTitle", clean(item.title));
+            if (item.extra != null) ep.addProperty("hkExtra", item.extra.toString());
             array.add(ep);
         }
         JsonObject payload = inlinePayload(vodName, pic, array);
@@ -1335,13 +1370,19 @@ public class HkRuleActivity extends Activity {
         for (int i = 0; i < urls.size(); i++) {
             JsonObject ep = new JsonObject();
             ep.addProperty("name", urls.size() > 1 ? "线路" + (i + 1) : vodName);
-            ep.addProperty("mediaUrl", urls.get(i).startsWith("video://") ? urls.get(i).substring(8) : urls.get(i));
+            String one = urls.get(i).trim();
+            if (one.startsWith("video://") || !HkEngine.looksLikeVideo(stripHkTags(one))) {
+                ep.addProperty("pageUrl", one);
+                ep.addProperty("resolve", true);
+            } else {
+                ep.addProperty("mediaUrl", stripHkTags(one));
+            }
             if (headers != null) ep.add("headers", headers);
             array.add(ep);
         }
         JsonObject payload = inlinePayload(vodName, "", array);
         HkLibraryStore.addHistory(this, rule.title, vodName, urls.get(0), "", "");
-        startInline(payload, vodName, "", urls.size() > 1 ? "线路1" : vodName, urls.get(0), false);
+        startInline(payload, vodName, "", urls.size() > 1 ? "线路1" : vodName, urls.get(0), true);
     }
 
     private JsonObject inlinePayload(String vodName, String pic, JsonArray episodes) {
@@ -1360,21 +1401,39 @@ public class HkRuleActivity extends Activity {
         final Context appContext = getApplicationContext();
         String id = WebHomeInlineVodStore.put(payload, resolve ? ep -> {
             String hkUrl = ep.has("pageUrl") ? ep.get("pageUrl").getAsString() : "";
-            return resolvePlayUrl(appContext, ruleRef, hkUrl);
+            String hkExtra = ep.has("hkExtra") ? ep.get("hkExtra").getAsString() : "";
+            return resolvePlayUrl(appContext, ruleRef, hkUrl, hkExtra);
         } : null);
         VideoActivity.startDirect(this, WebHomeInlineVodStore.KEY, id, vodName, pic,
                 episodeName, rule.title, episodeName, episodeUrl);
     }
 
     /** 切集现解：lazy/编码函数执行取直链与 headers，直链原样返回。 */
-    private JsonObject resolvePlayUrl(Context context, HkRuleStore.Rule ruleRef, String url)
+    private JsonObject resolvePlayUrl(Context context, HkRuleStore.Rule ruleRef, String url,
+                                     String extraJson)
             throws Exception {
         String text = url == null ? "" : url.trim();
-        if (text.startsWith("video://")) text = text.substring("video://".length()).trim();
+        JSONObject extra = null;
+        try {
+            if (extraJson != null && !extraJson.isEmpty()) extra = new JSONObject(extraJson);
+        } catch (Exception ignored) {
+        }
+        if (text.startsWith("video://")) {
+            String page = text.substring("video://".length()).trim();
+            if (HkEngine.looksLikeVideo(stripHkTags(page))) {
+                JsonObject out = new JsonObject();
+                out.addProperty("url", stripHkTags(page));
+                return out;
+            }
+            return sniffVideo(page, extra);
+        }
         if ((text.startsWith("http://") || text.startsWith("https://"))
-                && HkEngine.looksLikeVideo(text)) {
+                && HkEngine.looksLikeVideo(stripHkTags(text))) {
             JsonObject out = new JsonObject();
-            out.addProperty("url", text);
+            out.addProperty("url", stripHkTags(text));
+            if (stripHkTags(text).toLowerCase(Locale.ROOT).contains(".m3u8")) {
+                out.addProperty("format", "application/x-mpegURL");
+            }
             return out;
         }
         HkEngine.Result result;
@@ -1398,17 +1457,23 @@ public class HkRuleActivity extends Activity {
             String play = array != null && array.length() > 0 ? array.optString(0, "") : "";
             if (play.isEmpty()) play = obj.optString("url", "");
             if (play.isEmpty()) throw new Exception("规则没返回播放链接");
+            if (play.startsWith("video://")) {
+                return resolvePlayUrl(context, ruleRef, play, extraJson);
+            }
             JsonObject out = new JsonObject();
-            out.addProperty("url", play);
+            out.addProperty("url", stripHkTags(play));
             JsonObject headers = lazyHeaders(obj);
             if (headers != null) out.add("headers", headers);
             String format = obj.optString("format", "");
             if (!format.isEmpty()) out.addProperty("format", format);
             return out;
         }
+        if (lazy.startsWith("video://")) {
+            return resolvePlayUrl(context, ruleRef, lazy, extraJson);
+        }
         if (lazy.startsWith("http://") || lazy.startsWith("https://")) {
             JsonObject out = new JsonObject();
-            out.addProperty("url", lazy);
+            out.addProperty("url", stripHkTags(lazy));
             return out;
         }
         for (HkEngine.Item item : result.items) {
@@ -1441,6 +1506,148 @@ public class HkRuleActivity extends Activity {
         } catch (Exception e) {
             return null;
         }
+    }
+
+
+    /** 原版 ChapterFilter 谓词：排除 header/pics/hiker 协议/@rule/图片等非选集条目。 */
+    private boolean chapterFilter(HkEngine.Item item) {
+        String url = item.url == null ? "" : item.url.trim();
+        if (url.isEmpty() || "hiker://empty".equals(url) || "hiker://home".equals(url)) return false;
+        if (url.startsWith("pics://") || url.startsWith("toast://")) return false;
+        if (url.contains("@rule=") && !url.contains("@lazyRule=")) return false;
+        if (item.extra != null && (item.extra.optBoolean("ignoreVideo", false)
+                || item.extra.optBoolean("ignoreMusic", false))) return false;
+        String col = item.colType == null ? "" : item.colType;
+        if (col.equals("header") || col.equals("line") || col.equals("line_blank")) return false;
+        if (url.matches("(?i).*\\.(jpg|jpeg|png|gif|webp|bmp)(\\?.*)?$")
+                && !url.contains("#isVideo=true#")) return false;
+        return isPlayable(item, url);
+    }
+
+    /** 剥海阔 #标签#（如 #isVideo=true#），保留真实地址。 */
+    static String stripHkTags(String url) {
+        if (url == null) return "";
+        return url.replaceAll("#[^#]*#", "").trim();
+    }
+
+    /**
+     * video:// 网页嗅探（第九十四刀按原版）：先抓页面正则找媒体直链，
+     * 没有再隐藏 WebView 拦截媒体请求；认 extra 的
+     * blockRules/videoRules/videoExcludeRules，带 Referer/Cookie。
+     */
+    private JsonObject sniffVideo(String pageUrl, JSONObject extra) throws Exception {
+        String page = stripHkTags(pageUrl);
+        java.util.List<String> candidates = new java.util.ArrayList<>();
+        try {
+            String html = httpGetText(page);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                    "https?:\\\\/\\\\/[^\"'\\\\s<>]+?\\\\.(?:m3u8|mp4)(?:\\\\?[^\"'\\\\s<>]*)?",
+                    java.util.regex.Pattern.CASE_INSENSITIVE).matcher(html.replace("\\\\/", "/"));
+            while (m.find()) candidates.add(m.group());
+        } catch (Exception ignored) {
+        }
+        String picked = pickCandidate(candidates, extra);
+        if (picked.isEmpty()) picked = webViewSniff(page, extra);
+        if (picked.isEmpty()) throw new Exception("网页里没嗅探到视频地址：" + page);
+        JsonObject out = new JsonObject();
+        out.addProperty("url", picked);
+        JsonObject headers = new JsonObject();
+        headers.addProperty("Referer", page);
+        headers.addProperty("User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+        try {
+            String cookie = CookieManager.getInstance().getCookie(page);
+            if (cookie != null && !cookie.isEmpty()) headers.addProperty("Cookie", cookie);
+        } catch (Exception ignored) {
+        }
+        out.add("headers", headers);
+        if (picked.toLowerCase(Locale.ROOT).contains(".m3u8")) out.addProperty("format", "application/x-mpegURL");
+        return out;
+    }
+
+    private String pickCandidate(java.util.List<String> candidates, JSONObject extra) {
+        String block = extra == null ? "" : extra.optString("blockRules", "");
+        String exclude = extra == null ? "" : extra.optString("videoExcludeRules", "");
+        String prefer = extra == null ? "" : extra.optString("videoRules", "");
+        String fallback = "";
+        for (String c : candidates) {
+            String u = stripHkTags(c);
+            if (!block.isEmpty() && u.contains(block)) continue;
+            if (!exclude.isEmpty() && u.contains(exclude)) continue;
+            if (!prefer.isEmpty() && u.contains(prefer)) return u;
+            if (fallback.isEmpty()) fallback = u;
+        }
+        return fallback;
+    }
+
+    private String httpGetText(String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36");
+        try (InputStream in = conn.getInputStream();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0 && out.size() < 2_000_000) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private String webViewSniff(String page, JSONObject extra) {
+        final java.util.concurrent.CountDownLatch latch =
+                new java.util.concurrent.CountDownLatch(1);
+        final String[] found = {""};
+        final WebView[] holder = new WebView[1];
+        runOnUiThread(() -> {
+            try {
+                WebView web = new WebView(getApplicationContext());
+                holder[0] = web;
+                web.getSettings().setJavaScriptEnabled(true);
+                web.getSettings().setDomStorageEnabled(true);
+                web.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(
+                            WebView view, WebResourceRequest request) {
+                        String u = request.getUrl() == null ? "" : request.getUrl().toString();
+                        if (HkEngine.looksLikeVideo(stripHkTags(u))) {
+                            String picked = pickCandidate(singleList(u), extra);
+                            if (!picked.isEmpty() && found[0].isEmpty()) {
+                                found[0] = picked;
+                                latch.countDown();
+                            }
+                        }
+                        return super.shouldInterceptRequest(view, request);
+                    }
+                });
+                String js = extra == null ? "" : extra.optString("js", "");
+                web.loadUrl(page);
+                if (!js.isEmpty()) {
+                    web.postDelayed(() -> {
+                        try { web.evaluateJavascript(js, null); } catch (Exception ignored) { }
+                    }, 1500);
+                }
+            } catch (Exception e) {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(12, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+        }
+        runOnUiThread(() -> {
+            try {
+                if (holder[0] != null) {
+                    holder[0].stopLoading();
+                    holder[0].destroy();
+                }
+            } catch (Exception ignored) {
+            }
+        });
+        return found[0];
     }
 
     private void showTextDialog(String title, String body) {
