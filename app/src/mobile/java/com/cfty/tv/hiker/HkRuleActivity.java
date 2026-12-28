@@ -76,6 +76,7 @@ public class HkRuleActivity extends Activity {
     public static final String EXTRA_ITEM_TITLE = "hk_item_title";
     public static final String EXTRA_ITEM_PIC = "hk_item_pic";
     public static final String EXTRA_SEARCH = "hk_search_keyword";
+    public static final String EXTRA_ITEM_JSON = "hk_item_json";
 
     private static final int RED = 0xFFEC4141;
     private boolean lightTheme = true;
@@ -145,6 +146,29 @@ public class HkRuleActivity extends Activity {
         context.startActivity(intent);
     }
 
+    /** 完整条目 JSON（title/url/pic/desc/colType/extra），跨规则搜索点开不丢字段。 */
+    public static String itemJson(HkEngine.Item item) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("title", item.title == null ? "" : item.title);
+            obj.put("url", item.url == null ? "" : item.url);
+            obj.put("picUrl", item.picUrl == null ? "" : item.picUrl);
+            obj.put("desc", item.desc == null ? "" : item.desc);
+            obj.put("colType", item.colType == null ? "" : item.colType);
+            if (item.extra != null) obj.put("extra", item.extra);
+            return obj.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static void startItem(Context context, String ruleTitle, String itemJson) {
+        Intent intent = new Intent(context, HkRuleActivity.class);
+        intent.putExtra(EXTRA_TITLE, ruleTitle);
+        intent.putExtra(EXTRA_ITEM_JSON, itemJson);
+        context.startActivity(intent);
+    }
+
     /** 跨规则搜索：打开规则并直接进该规则的搜索结果页。 */
     public static void startSearch(Context context, String ruleTitle, String keyword) {
         Intent intent = new Intent(context, HkRuleActivity.class);
@@ -178,11 +202,19 @@ public class HkRuleActivity extends Activity {
         home.title = rule.title;
         stack.add(home);
         renderChrome();
-        loadPage(home, false);
         Intent intent = getIntent();
         String itemUrl = intent == null ? "" : intent.getStringExtra(EXTRA_ITEM_URL);
+        String itemJson = intent == null ? "" : intent.getStringExtra(EXTRA_ITEM_JSON);
         String keyword = intent == null ? "" : intent.getStringExtra(EXTRA_SEARCH);
-        if (itemUrl != null && !itemUrl.isEmpty()) {
+        boolean direct = (itemJson != null && !itemJson.isEmpty())
+                || (itemUrl != null && !itemUrl.isEmpty())
+                || (keyword != null && !keyword.isEmpty());
+        // 第九十五刀按原版直达：带条目/搜索进页不预加载首页，
+        // 否则 loading 守卫吞掉点开、首页回头覆盖详情。返回时再加载首页。
+        if (!direct) loadPage(home, false);
+        if (itemJson != null && !itemJson.isEmpty()) {
+            onItemClick(itemFromJson(itemJson));
+        } else if (itemUrl != null && !itemUrl.isEmpty()) {
             HkEngine.Item item = new HkEngine.Item();
             item.title = intent.getStringExtra(EXTRA_ITEM_TITLE);
             item.url = itemUrl;
@@ -1033,6 +1065,30 @@ public class HkRuleActivity extends Activity {
 
     // ---------- 点击与二级页 ----------
 
+    private HkEngine.Item itemFromJson(String json) {
+        HkEngine.Item item = new HkEngine.Item();
+        try {
+            JSONObject obj = new JSONObject(json);
+            item.title = obj.optString("title", "");
+            item.url = obj.optString("url", "");
+            item.picUrl = obj.optString("picUrl", "");
+            item.desc = obj.optString("desc", "");
+            item.colType = obj.optString("colType", "");
+            item.extra = obj.optJSONObject("extra");
+        } catch (Exception ignored) {
+        }
+        return item;
+    }
+
+    /** 分类/导航标签：非详情页的 text 版式且集名形态不对，点击换列表不播放。 */
+    private boolean isNavigationChip(HkEngine.Item item) {
+        PageState here = current();
+        return item.colType != null && item.colType.startsWith("text_")
+                && (here == null || here.kind != Kind.DETAIL)
+                && !isEpisodeTitle(clean(item.title))
+                && !(item.extra != null && item.extra.optBoolean("isVideo", false));
+    }
+
     private void onItemClick(HkEngine.Item item) {
         onItemClick(item, "");
     }
@@ -1055,7 +1111,9 @@ public class HkRuleActivity extends Activity {
             pushPics(url.substring("pics://".length()), title);
             return;
         }
-        if (isPlayable(item, url)) {
+        // 第九十五刀：分类标签优先导航（encoded/js/hiker 分支换列表），
+        // 不因 url 带 @lazyRule= 就当选集进播放详情。
+        if (isPlayable(item, url) && !isNavigationChip(item)) {
             playItem(item);
             return;
         }
@@ -1290,30 +1348,39 @@ public class HkRuleActivity extends Activity {
         // 且同版式连续成组时才整包选集；点的是片名（熊猫单集）只播本集，
         // 不把整页推荐/图片/外链拉成选集。
         if (here != null) {
-            // 第九十四刀按原版：extra.cls 含 playlist 同组优先，
-            // 其次同 col_type 连续成组，最后 ChapterFilter 谓词过滤；
-            // 集名形态只作无 cls 时兜底。
+            // 第九十五刀按原版：只取被点条目所在连续段、cls 精确相等
+            // （playlist1/playlist2 两组不合并），遇不符合即断，不全页扫描；
+            // t0 丢标题条目，集号去重排序只作保险。
             String cls = clicked.extra == null ? "" : clicked.extra.optString("cls", "");
-            java.util.Set<String> seenEp = new java.util.HashSet<>();
-            if (cls.contains("playlist")) {
-                for (HkEngine.Item item : here.items) {
-                    String itemCls = item.extra == null ? "" : item.extra.optString("cls", "");
-                    if (itemCls.contains("playlist") && chapterFilter(item)
-                            && seenEp.add(item.url.trim())) episodes.add(item);
+            boolean grouped = !cls.isEmpty();
+            boolean episodeLike = isEpisodeTitle(clean(clicked.title))
+                    || (clicked.extra != null && clicked.extra.optBoolean("isVideo", false));
+            int at = here.items.indexOf(clicked);
+            if (at >= 0 && (grouped || episodeLike)) {
+                int from = at;
+                while (from > 0 && isSegmentItem(here.items.get(from - 1), clicked, cls)) from--;
+                int to = at;
+                while (to + 1 < here.items.size()
+                        && isSegmentItem(here.items.get(to + 1), clicked, cls)) to++;
+                java.util.Set<String> seenEp = new java.util.HashSet<>();
+                java.util.Set<Integer> seenNo = new java.util.HashSet<>();
+                for (int i = from; i <= to; i++) {
+                    HkEngine.Item item = here.items.get(i);
+                    if (!chapterFilter(item) && item != clicked) continue;
+                    if (item != clicked && isTitleEntry(item, here)) continue;
+                    String key = normalizeEpUrl(item.url);
+                    int no = episodeNumber(clean(item.title));
+                    if (!seenEp.add(key)) continue;
+                    if (no > 0 && !seenNo.add(no) && item != clicked) continue;
+                    episodes.add(item);
                 }
-            } else if (isEpisodeTitle(clean(clicked.title))
-                    || (clicked.extra != null && clicked.extra.optBoolean("isVideo", false))) {
-                int at = here.items.indexOf(clicked);
-                if (at >= 0) {
-                    int from = at;
-                    while (from > 0 && isEpisodeItem(here.items.get(from - 1), clicked)) from--;
-                    int to = at;
-                    while (to + 1 < here.items.size()
-                            && isEpisodeItem(here.items.get(to + 1), clicked)) to++;
-                    for (int i = from; i <= to; i++) {
-                        HkEngine.Item item = here.items.get(i);
-                        if (chapterFilter(item) && seenEp.add(item.url.trim())) episodes.add(item);
-                    }
+                boolean allNumbered = episodes.size() > 1;
+                for (HkEngine.Item item : episodes) {
+                    if (episodeNumber(clean(item.title)) <= 0) allNumbered = false;
+                }
+                if (allNumbered) {
+                    episodes.sort(java.util.Comparator.comparingInt(
+                            item -> episodeNumber(clean(item.title))));
                 }
             }
         }
@@ -1361,6 +1428,46 @@ public class HkRuleActivity extends Activity {
         if (!col.equals(clickedCol)) return false;
         return isEpisodeTitle(clean(item.title))
                 || url.contains("@tylazy=") || url.contains("@lazyRule=");
+    }
+
+    private boolean isSegmentItem(HkEngine.Item item, HkEngine.Item clicked, String cls) {
+        if (!chapterFilter(item)) return false;
+        if (!cls.isEmpty()) {
+            String itemCls = item.extra == null ? "" : item.extra.optString("cls", "");
+            return cls.equals(itemCls);
+        }
+        return isEpisodeItem(item, clicked);
+    }
+
+    /** t0：与当前页地址相同、text 版式的标题入口条目丢弃。 */
+    private boolean isTitleEntry(HkEngine.Item item, PageState here) {
+        String col = item.colType == null ? "" : item.colType;
+        if (!col.startsWith("text_") && !col.equals("rich_text")
+                && !col.equals("long_text")) return false;
+        return here != null && !here.url.isEmpty()
+                && normalizeEpUrl(item.url).equals(normalizeEpUrl(here.url));
+    }
+
+    private String normalizeEpUrl(String url) {
+        String text = url == null ? "" : stripHkTags(url.trim());
+        if (text.startsWith("video://")) text = text.substring("video://".length());
+        return text;
+    }
+
+    private int episodeNumber(String title) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?i)(?:第\\s*)?(\\d{1,4})\\s*(?:集|话|期|回)?$")
+                .matcher(title == null ? "" : title.trim());
+        if (!m.find()) {
+            m = java.util.regex.Pattern.compile("(?i)ep\\s*(\\d{1,4})")
+                    .matcher(title == null ? "" : title.trim());
+            if (!m.find()) return 0;
+        }
+        try {
+            return Integer.parseInt(m.group(1));
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     /** lazy 已返回直链组：多链接作线路选集直接播。 */

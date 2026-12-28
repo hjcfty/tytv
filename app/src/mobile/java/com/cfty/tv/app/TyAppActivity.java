@@ -4754,7 +4754,7 @@ public class TyAppActivity extends Activity {
                                     generation[0]++;
                                     if (holder[0] != null) holder[0].dismiss();
                                     HkRuleActivity.startItem(this, rule.title,
-                                            item.title.trim(), item.url.trim(), item.picUrl);
+                                            HkRuleActivity.itemJson(item));
                                 });
                                 results.addView(line);
                             }
