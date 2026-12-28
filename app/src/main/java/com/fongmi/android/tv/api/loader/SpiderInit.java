@@ -3,12 +3,18 @@ package com.fongmi.android.tv.api.loader;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderNull;
 
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 final class SpiderInit {
+
+    private static final ThreadLocal<Map<ConcurrentHashMap<String, Spider>, Set<String>>> INITIALIZING = new ThreadLocal<>();
 
     @FunctionalInterface
     interface Initializer {
@@ -17,6 +23,29 @@ final class SpiderInit {
 
     static Spider load(ConcurrentHashMap<String, Spider> spiders, String key,
                        Callable<Spider> factory, Initializer initializer, Consumer<Throwable> log) {
+        Map<ConcurrentHashMap<String, Spider>, Set<String>> active = INITIALIZING.get();
+        if (active != null && active.getOrDefault(spiders, Set.of()).contains(key)) {
+            throw new IllegalStateException("Recursive update");
+        }
+        if (active == null) {
+            active = new IdentityHashMap<>();
+            INITIALIZING.set(active);
+        }
+        active.computeIfAbsent(spiders, ignored -> new HashSet<>()).add(key);
+        try {
+            return loadInternal(spiders, key, factory, initializer, log);
+        } finally {
+            Set<String> keys = active.get(spiders);
+            if (keys != null) {
+                keys.remove(key);
+                if (keys.isEmpty()) active.remove(spiders);
+            }
+            if (active.isEmpty()) INITIALIZING.remove();
+        }
+    }
+
+    private static Spider loadInternal(ConcurrentHashMap<String, Spider> spiders, String key,
+                                       Callable<Spider> factory, Initializer initializer, Consumer<Throwable> log) {
         Spider result = spiders.computeIfAbsent(key, ignored -> {
             Spider spider = null;
             try {

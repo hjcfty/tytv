@@ -1316,7 +1316,7 @@ public class Setting {
     }
 
     public static boolean isEpisodeHistory() {
-        return Prefers.getBoolean("episode_history", true);
+        return Prefers.getBoolean("episode_history", false);
     }
 
     public static void putEpisodeHistory(boolean episodeHistory) {

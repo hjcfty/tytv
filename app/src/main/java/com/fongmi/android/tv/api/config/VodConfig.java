@@ -738,6 +738,10 @@ public class VodConfig extends BaseConfig {
     }
 
     private void initLive(Config config, JsonObject object) {
+        // Some TVBox configs use [{}] for no live sources. Do not trigger live sync for placeholders.
+        if (object.has("lives") && object.get("lives").isJsonArray()) {
+            object.getAsJsonArray("lives").asList().removeIf(item -> item.isJsonObject() && item.getAsJsonObject().isEmpty());
+        }
         if (Json.isEmpty(object, "lives")) return;
         Config temp = Config.find(config, LIVE).save();
         boolean sync = LiveConfig.get().needSync(config.getUrl());
