@@ -55,6 +55,8 @@ import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.setting.CustomCspSetting;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.github.catvod.utils.Path;
+import com.cfty.tv.hiker.HkEngine;
+import com.cfty.tv.hiker.HkLibraryStore;
 import com.cfty.tv.hiker.HkRuleActivity;
 import com.cfty.tv.hiker.HkRuleStore;
 
@@ -4431,7 +4433,7 @@ public class TyAppActivity extends Activity {
                         + "粘贴 JSON：粘贴规则 JSON、规则数组或明文口令。\n"
                         + "订阅管理：添加订阅链接，一键更新全部订阅规则。\n\n"
                         + "规则独立保存在 TV/TyHiker，不与本地源和接口站源混排；同名规则重复导入按新版覆盖。\n\n"
-                        + "点小程序打开规则页：首页分类、二级详情、规则内搜索；长按看规则信息。播放对接主壳、收藏历史后续刀补齐。"));
+                        + "点小程序打开规则页：首页分类、二级详情，选集点开直接播放；长按条目可收藏。跨规则搜索、收藏、历史在导入卡下方。"));
         LinearLayout.LayoutParams cardTitleLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardTitleLp.bottomMargin = dp(14);
@@ -4458,6 +4460,32 @@ public class TyAppActivity extends Activity {
             card.addView(row);
         }
         page.addView(card);
+
+        // 第九十二刀：跨规则搜索 / 收藏 / 历史次级入口行，不挤计数行。
+        LinearLayout libRow = new LinearLayout(this);
+        libRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams libLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        libLp.topMargin = dp(12);
+        String[] libLabels = {"跨规则搜索", "收藏", "历史"};
+        View.OnClickListener[] libClicks = {
+                v -> hkCrossSearchDialog(), v -> hkLibraryDialog(true), v -> hkLibraryDialog(false)};
+        for (int i = 0; i < libLabels.length; i++) {
+            Button libBtn = new Button(this);
+            libBtn.setText(libLabels[i]);
+            libBtn.setTextColor(RED);
+            libBtn.setTextSize(15);
+            libBtn.setAllCaps(false);
+            GradientDrawable libBg = rounded(CARD, 12);
+            libBg.setStroke(dp(1), STROKE);
+            libBtn.setBackground(libBg);
+            flattenButton(libBtn, 12);
+            libBtn.setOnClickListener(libClicks[i]);
+            LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(0, dp(42), 1);
+            if (i > 0) btnLp.leftMargin = dp(10);
+            libRow.addView(libBtn, btnLp);
+        }
+        page.addView(libRow, libLp);
 
         LinearLayout headRow = new LinearLayout(this);
         headRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -4571,6 +4599,194 @@ public class TyAppActivity extends Activity {
             sb.append(rule.group);
         }
         return sb.toString();
+    }
+
+    /** 收藏/历史弹窗：点行直达条目，右侧删除，历史可清空。 */
+    private void hkLibraryDialog(boolean favorite) {
+        List<HkLibraryStore.Entry> entries = favorite
+                ? HkLibraryStore.favorites(this) : HkLibraryStore.history(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final AlertDialog[] holder = new AlertDialog[1];
+        if (entries.isEmpty()) {
+            box.addView(text(favorite
+                    ? "还没有收藏。规则页长按条目可收藏。"
+                    : "还没有历史。打开详情或播放后自动记录。", 14, FG2, false));
+        }
+        for (HkLibraryStore.Entry entry : entries) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            TextView name = text(entry.title, 15, FG, true);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(name);
+            TextView meta = text(entry.ruleTitle, 12, FG2, false);
+            meta.setSingleLine(true);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(meta);
+            row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView delete = text("删除", 13, RED, false);
+            delete.setPadding(dp(12), dp(8), dp(4), dp(8));
+            delete.setOnClickListener(v -> {
+                HkLibraryStore.remove(this, favorite, entry);
+                if (holder[0] != null) holder[0].dismiss();
+                hkLibraryDialog(favorite);
+            });
+            row.addView(delete);
+            row.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                HkRuleActivity.startItem(this, entry.ruleTitle, entry.title, entry.url, entry.picUrl);
+            });
+            box.addView(row);
+        }
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        if (!favorite && !entries.isEmpty()) {
+            Button clear = cancelButton(v -> {
+                HkLibraryStore.clear(this, false);
+                if (holder[0] != null) holder[0].dismiss();
+                toastShort("历史已清空");
+            });
+            clear.setText("清空历史");
+            buttons.addView(clear, new LinearLayout.LayoutParams(0, dp(48), 1));
+        }
+        Button ok = button("知道了", v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        if (buttons.getChildCount() > 0) okLp.leftMargin = dp(10);
+        buttons.addView(ok, okLp);
+        holder[0] = showBox(favorite ? "收藏" : "历史", box, buttons);
+    }
+
+    /** 跨规则搜索：可搜索规则并发跑第一页，增量出结果，点条目直达。 */
+    private void hkCrossSearchDialog() {
+        List<HkRuleStore.Rule> all = HkRuleStore.loadRules(this);
+        List<HkRuleStore.Rule> searchable = new ArrayList<>();
+        for (HkRuleStore.Rule rule : all) if (HkEngine.searchable(rule)) searchable.add(rule);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        EditText edit = input("输入片名，搜全部小程序");
+        edit.setSingleLine(true);
+        searchRow.addView(edit, new LinearLayout.LayoutParams(0, dp(48), 1));
+        TextView status = text(searchable.isEmpty()
+                ? "没有可搜索的小程序"
+                : "可搜索小程序 " + searchable.size() + "/" + all.size(), 13, FG2, false);
+        LinearLayout results = new LinearLayout(this);
+        results.setOrientation(LinearLayout.VERTICAL);
+        ScrollView resultScroll = new ScrollView(this);
+        resultScroll.addView(results);
+        final AlertDialog[] holder = new AlertDialog[1];
+        final int[] generation = {0};
+        Button searchBtn = button("搜索", v -> {
+            String keyword = edit.getText().toString().trim();
+            if (keyword.isEmpty()) {
+                toastShort("先输入片名");
+                return;
+            }
+            int gen = ++generation[0];
+            results.removeAllViews();
+            status.setText("搜索中 0/" + searchable.size());
+            java.util.concurrent.ExecutorService pool =
+                    java.util.concurrent.Executors.newFixedThreadPool(4, r -> {
+                        Thread thread = new Thread(r, "hk-search");
+                        thread.setDaemon(true);
+                        return thread;
+                    });
+            java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.concurrent.atomic.AtomicInteger failed = new java.util.concurrent.atomic.AtomicInteger();
+            long deadline = System.currentTimeMillis() + 20000;
+            Context appContext = getApplicationContext();
+            for (HkRuleStore.Rule rule : searchable) {
+                pool.execute(() -> {
+                    if (gen != generation[0] || System.currentTimeMillis() > deadline) return;
+                    HkEngine.Result result;
+                    try {
+                        result = HkEngine.search(appContext, rule, keyword, 1);
+                    } catch (Throwable e) {
+                        result = new HkEngine.Result();
+                        result.error = String.valueOf(e.getMessage());
+                    }
+                    List<HkEngine.Item> items = new ArrayList<>();
+                    java.util.Set<String> seen = new java.util.HashSet<>();
+                    for (HkEngine.Item item : result.items) {
+                        String url = item.url == null ? "" : item.url.trim();
+                        String col = item.colType == null ? "" : item.colType;
+                        if (url.isEmpty() || url.equals("hiker://empty")
+                                || url.startsWith("toast://") || url.startsWith("copy://")
+                                || col.equals("input") || col.equals("scroll_button")
+                                || col.startsWith("line") || col.equals("blank_block")) continue;
+                        if (item.title == null || item.title.trim().isEmpty()) continue;
+                        if (seen.add(item.title + "\n" + url)) items.add(item);
+                        if (items.size() >= 30) break;
+                    }
+                    boolean bad = !result.error.isEmpty() && items.isEmpty();
+                    runOnUiThread(() -> {
+                        if (gen != generation[0] || isFinishing() || isDestroyed()) return;
+                        int finished = done.incrementAndGet();
+                        if (bad) failed.incrementAndGet();
+                        status.setText("搜索中 " + finished + "/" + searchable.size()
+                                + (failed.get() > 0 ? " · 失败 " + failed.get() : ""));
+                        if (!items.isEmpty()) {
+                            TextView head = text(rule.title + "（" + items.size() + "）", 14, RED, true);
+                            head.setPadding(0, dp(12), 0, dp(4));
+                            head.setOnClickListener(hv -> {
+                                generation[0]++;
+                                if (holder[0] != null) holder[0].dismiss();
+                                HkRuleActivity.startSearch(this, rule.title, keyword);
+                            });
+                            results.addView(head);
+                            for (HkEngine.Item item : items) {
+                                TextView line = text(item.title.trim()
+                                        + (item.desc == null || item.desc.trim().isEmpty()
+                                        ? "" : "  " + item.desc.trim()), 14, FG, false);
+                                line.setSingleLine(true);
+                                line.setEllipsize(TextUtils.TruncateAt.END);
+                                line.setPadding(dp(4), dp(8), dp(4), dp(8));
+                                line.setOnClickListener(lv -> {
+                                    generation[0]++;
+                                    if (holder[0] != null) holder[0].dismiss();
+                                    HkRuleActivity.startItem(this, rule.title,
+                                            item.title.trim(), item.url.trim(), item.picUrl);
+                                });
+                                results.addView(line);
+                            }
+                        }
+                        if (finished >= searchable.size()) {
+                            status.setText("搜索完成 " + finished + "/" + searchable.size()
+                                    + (failed.get() > 0 ? " · 失败 " + failed.get() : "")
+                                    + (results.getChildCount() == 0 ? " · 没有结果" : ""));
+                            pool.shutdown();
+                        }
+                    });
+                });
+            }
+        });
+        LinearLayout.LayoutParams searchBtnLp = new LinearLayout.LayoutParams(dp(76), dp(48));
+        searchBtnLp.leftMargin = dp(10);
+        searchRow.addView(searchBtn, searchBtnLp);
+        box.addView(searchRow);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusLp.topMargin = dp(10);
+        box.addView(status, statusLp);
+        box.addView(resultScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(380)));
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        Button close = cancelButton(v -> {
+            generation[0]++;
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        buttons.addView(close, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        holder[0] = showBox("跨规则搜索", box, buttons);
     }
 
     private void hkRuleDetail(HkRuleStore.Rule rule) {

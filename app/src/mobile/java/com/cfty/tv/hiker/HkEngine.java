@@ -270,6 +270,13 @@ public final class HkEngine {
         return runSelector(context, rule, url, detailRule, colType);
     }
 
+    /** 跨规则搜索预筛：与 search() 分支严格对齐，注定报错的规则不跑。 */
+    public static boolean searchable(HkRuleStore.Rule rule) {
+        if (!field(rule, "searchFind").isEmpty()) return true;
+        String findRule = field(rule, "find_rule");
+        return !field(rule, "search_url").isEmpty() && !findRule.isEmpty() && !isJsRule(findRule);
+    }
+
     /** 规则内搜索：searchFind 优先，没有则 search_url 模板 + find_rule。 */
     public static Result search(Context context, HkRuleStore.Rule rule, String keyword, int page) {
         String searchFind = field(rule, "searchFind");
@@ -328,9 +335,12 @@ public final class HkEngine {
             return result;
         }
         int ruleAt = url.indexOf("@rule=");
-        if (ruleAt >= 0 && !url.contains("@tyrule=")) {
+        int lazyAt = url.indexOf("@lazyRule=");
+        if (lazyAt >= 0 && (ruleAt < 0 || lazyAt < ruleAt)) ruleAt = lazyAt;
+        if (ruleAt >= 0 && !url.contains("@tyrule=") && !url.contains("@tylazy=")) {
             String base = url.substring(0, ruleAt);
-            String code = url.substring(ruleAt + "@rule=".length());
+            String marker = url.startsWith("@lazyRule=", ruleAt) ? "@lazyRule=" : "@rule=";
+            String code = url.substring(ruleAt + marker.length());
             return runJs(context, rule, stripJs(code),
                     base.isEmpty() ? "hiker://empty" : base, page,
                     input == null ? "" : input, false);
@@ -366,7 +376,8 @@ public final class HkEngine {
 
     public static boolean isEncoded(String url) {
         return url != null && (url.contains("@tyrule=") || url.contains("@tylazy=")
-                || url.contains("@tyinput=") || url.contains("@rule="));
+                || url.contains("@tyinput=") || url.contains("@rule=")
+                || url.contains("@lazyRule="));
     }
 
     private static boolean looksLikeSelector(String code) {
@@ -740,6 +751,7 @@ public final class HkEngine {
                     return v == null ? p.optString(1, "") : v;
                 }
                 case "setItem": {
+                  synchronized (ITEMS_LOCK) {
                     JSONObject all = loadItems(context);
                     JSONObject mine = all.optJSONObject(rule.title);
                     if (mine == null) {
@@ -748,15 +760,18 @@ public final class HkEngine {
                     }
                     mine.put(p.optString(0, ""), p.optString(1, ""));
                     saveItems(context, all);
+                  }
                     return p.optString(1, "");
                 }
                 case "clearItem": {
+                  synchronized (ITEMS_LOCK) {
                     JSONObject all = loadItems(context);
                     JSONObject mine = all.optJSONObject(rule.title);
                     if (mine != null) {
                         mine.remove(p.optString(0, ""));
                         saveItems(context, all);
                     }
+                  }
                     return "";
                 }
                 case "toast":

@@ -37,6 +37,11 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.fongmi.android.tv.ui.activity.VideoActivity;
+import com.fongmi.android.tv.web.WebHomeInlineVodStore;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -53,14 +58,19 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 海阔规则页（第九十一刀）：规则首页分类、find_rule 渲染、常用 col_type
- * 版式、二级详情与规则内搜索。红白/黑色双主题与本地源页同一套配色，
- * 读同一份 ty_app_theme 偏好。播放对接主壳在第九十二刀，本刀点到
- * 视频直链先给链接窗（复制/外部打开），不假装已能播。
+ * 海阔规则页（第九十一、九十二刀）：规则首页分类、find_rule 渲染、
+ * 常用 col_type 版式、二级详情；播放整包选集交主壳 inline 通道、
+ * 切集回调现解直链；收藏/历史独立存储。红白/黑色双主题与本地源页
+ * 同一套配色，读同一份 ty_app_theme 偏好。规则页不自带搜索框，
+ * 只留规则自带的 input 搜索条目（第九十一刀重复搜索框已去掉）。
  */
 public class HkRuleActivity extends Activity {
 
     public static final String EXTRA_TITLE = "hk_rule_title";
+    public static final String EXTRA_ITEM_URL = "hk_item_url";
+    public static final String EXTRA_ITEM_TITLE = "hk_item_title";
+    public static final String EXTRA_ITEM_PIC = "hk_item_pic";
+    public static final String EXTRA_SEARCH = "hk_search_keyword";
 
     private static final int RED = 0xFFEC4141;
     private boolean lightTheme = true;
@@ -102,8 +112,6 @@ public class HkRuleActivity extends Activity {
 
     private TextView titleText;
     private LinearLayout categoryBox;
-    private LinearLayout searchRow;
-    private EditText searchInput;
     private LinearLayout contentBox;
     private ScrollView contentScroll;
     private Button loadMoreBtn;
@@ -118,6 +126,25 @@ public class HkRuleActivity extends Activity {
     public static void start(Context context, String ruleTitle) {
         Intent intent = new Intent(context, HkRuleActivity.class);
         intent.putExtra(EXTRA_TITLE, ruleTitle);
+        context.startActivity(intent);
+    }
+
+    /** 收藏/历史/跨规则搜索结果重进：打开规则并直达该条目。 */
+    public static void startItem(Context context, String ruleTitle, String itemTitle,
+                                 String itemUrl, String itemPic) {
+        Intent intent = new Intent(context, HkRuleActivity.class);
+        intent.putExtra(EXTRA_TITLE, ruleTitle);
+        intent.putExtra(EXTRA_ITEM_TITLE, itemTitle);
+        intent.putExtra(EXTRA_ITEM_URL, itemUrl);
+        intent.putExtra(EXTRA_ITEM_PIC, itemPic);
+        context.startActivity(intent);
+    }
+
+    /** 跨规则搜索：打开规则并直接进该规则的搜索结果页。 */
+    public static void startSearch(Context context, String ruleTitle, String keyword) {
+        Intent intent = new Intent(context, HkRuleActivity.class);
+        intent.putExtra(EXTRA_TITLE, ruleTitle);
+        intent.putExtra(EXTRA_SEARCH, keyword);
         context.startActivity(intent);
     }
 
@@ -147,6 +174,24 @@ public class HkRuleActivity extends Activity {
         stack.add(home);
         renderChrome();
         loadPage(home, false);
+        Intent intent = getIntent();
+        String itemUrl = intent == null ? "" : intent.getStringExtra(EXTRA_ITEM_URL);
+        String keyword = intent == null ? "" : intent.getStringExtra(EXTRA_SEARCH);
+        if (itemUrl != null && !itemUrl.isEmpty()) {
+            HkEngine.Item item = new HkEngine.Item();
+            item.title = intent.getStringExtra(EXTRA_ITEM_TITLE);
+            item.url = itemUrl;
+            item.picUrl = intent.getStringExtra(EXTRA_ITEM_PIC);
+            if (item.title == null) item.title = "";
+            if (item.picUrl == null) item.picUrl = "";
+            onItemClick(item);
+        } else if (keyword != null && !keyword.isEmpty()) {
+            PageState state = new PageState();
+            state.kind = Kind.SEARCH;
+            state.title = "搜索：" + keyword;
+            state.keyword = keyword;
+            pushPage(state);
+        }
     }
 
     @Override
@@ -212,7 +257,12 @@ public class HkRuleActivity extends Activity {
             loading = false;
             stack.remove(stack.size() - 1);
             renderChrome();
-            renderItems(current());
+            PageState below = current();
+            if (below != null && !below.loaded && below.items.isEmpty()) {
+                loadPage(below, false);
+            } else {
+                renderItems(below);
+            }
             contentScroll.scrollTo(0, 0);
         } else {
             finish();
@@ -314,37 +364,6 @@ public class HkRuleActivity extends Activity {
         categoryBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(categoryBox);
 
-        searchRow = new LinearLayout(this);
-        searchRow.setOrientation(LinearLayout.HORIZONTAL);
-        searchRow.setGravity(Gravity.CENTER_VERTICAL);
-        searchInput = new EditText(this);
-        searchInput.setHint("搜索");
-        searchInput.setHintTextColor(FG3);
-        searchInput.setTextColor(FG);
-        searchInput.setTextSize(15);
-        searchInput.setSingleLine(true);
-        GradientDrawable inputBg = rounded(INPUT_BG, 12);
-        inputBg.setStroke(dp(1), STROKE);
-        searchInput.setBackground(inputBg);
-        applyRoundedOutline(searchInput, 12);
-        searchInput.setPadding(dp(14), dp(10), dp(14), dp(10));
-        searchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        searchInput.setOnEditorActionListener((v, actionId, event) -> {
-            submitSearch();
-            return true;
-        });
-        searchRow.addView(searchInput,
-                new LinearLayout.LayoutParams(0, dp(46), 1));
-        Button searchBtn = redButton("搜索", v -> submitSearch());
-        LinearLayout.LayoutParams searchBtnLp = new LinearLayout.LayoutParams(dp(76), dp(46));
-        searchBtnLp.leftMargin = dp(10);
-        searchRow.addView(searchBtn, searchBtnLp);
-        LinearLayout.LayoutParams searchRowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        searchRowLp.topMargin = dp(10);
-        searchRowLp.bottomMargin = dp(4);
-        root.addView(searchRow, searchRowLp);
-
         FrameLayout frame = new FrameLayout(this);
         contentScroll = new ScrollView(this);
         contentBox = new LinearLayout(this);
@@ -384,9 +403,6 @@ public class HkRuleActivity extends Activity {
         boolean home = state.kind == Kind.HOME;
         categoryBox.setVisibility(home && hasCategories() ? View.VISIBLE : View.GONE);
         if (home) renderCategories();
-        boolean searchable = home && (!HkEngine.field(rule, "searchFind").isEmpty()
-                || !HkEngine.field(rule, "search_url").isEmpty());
-        searchRow.setVisibility(searchable ? View.VISIBLE : View.GONE);
         updateLoadMore(state);
     }
 
@@ -470,21 +486,6 @@ public class HkRuleActivity extends Activity {
             scroll.addView(row);
             categoryBox.addView(scroll);
         }
-    }
-
-    private void submitSearch() {
-        String keyword = searchInput.getText().toString().trim();
-        if (keyword.isEmpty()) {
-            toastShort("先输入搜索词");
-            return;
-        }
-        PageState state = new PageState();
-        state.kind = Kind.SEARCH;
-        state.title = "搜索：" + keyword;
-        state.keyword = keyword;
-        stack.add(state);
-        renderChrome();
-        loadPage(state, false);
     }
 
     // ---------- 加载 ----------
@@ -1038,6 +1039,10 @@ public class HkRuleActivity extends Activity {
             pushPics(url.substring("pics://".length()), title);
             return;
         }
+        if (isPlayable(item, url)) {
+            playItem(item);
+            return;
+        }
         if (HkEngine.isEncoded(url)) {
             PageState state = new PageState();
             state.kind = Kind.ENCODED;
@@ -1096,6 +1101,7 @@ public class HkRuleActivity extends Activity {
             boolean episodeButton = item.colType != null && item.colType.startsWith("text_")
                     && here != null && here.kind == Kind.DETAIL;
             if (hasDetail && !episodeButton) {
+                HkLibraryStore.addHistory(this, rule.title, title, url, item.picUrl, clean(item.desc));
                 PageState state = new PageState();
                 state.kind = Kind.DETAIL;
                 state.title = title.isEmpty() ? rule.title : title;
@@ -1154,7 +1160,7 @@ public class HkRuleActivity extends Activity {
                 String single = obj.optString("url", "").trim();
                 if (!single.isEmpty()) urls.add(single);
                 if (!urls.isEmpty()) {
-                    showPlayDialog(title, urls);
+                    playUrls(title, urls, lazyHeaders(obj));
                     return;
                 }
             } catch (Exception ignored) {
@@ -1177,7 +1183,7 @@ public class HkRuleActivity extends Activity {
             return;
         }
         if (text.startsWith("http://") || text.startsWith("https://")) {
-            showPlayDialog(title, singleList(text));
+            playUrls(title, singleList(text), null);
             return;
         }
         showTextDialog(title.isEmpty() ? rule.title : title, text);
@@ -1185,7 +1191,7 @@ public class HkRuleActivity extends Activity {
 
     private void showPlayDialog(String title, List<String> urls) {
         StringBuilder body = new StringBuilder();
-        body.append("已取到链接。播放对接主壳在第九十二刀，本刀先给链接：\n");
+        body.append("已取到链接（非视频直链，先给链接）：\n");
         for (String url : urls) body.append("\n").append(url);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1212,7 +1218,190 @@ public class HkRuleActivity extends Activity {
                 + "\n版式：" + item.colType
                 + "\n地址：" + item.url
                 + (item.picUrl.isEmpty() ? "" : "\n图片：" + item.picUrl);
-        showTextDialog(rule.title, body);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        final AlertDialog[] holder = new AlertDialog[1];
+        boolean fav = HkLibraryStore.isFavorite(this, rule.title, item.url);
+        Button favBtn = redButton(fav ? "取消收藏" : "收藏", v -> {
+            boolean now = HkLibraryStore.toggleFavorite(this, rule.title, clean(item.title),
+                    item.url, item.picUrl, clean(item.desc));
+            toastShort(now ? "已收藏" : "已取消收藏");
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        row.addView(favBtn, new LinearLayout.LayoutParams(0, dp(48), 1));
+        Button ok = redButton("知道了", v -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        okLp.leftMargin = dp(10);
+        row.addView(ok, okLp);
+        holder[0] = showBox(rule.title, text(body, 14, FG, false), row);
+    }
+
+    // ---------- 播放对接主壳（第九十二刀） ----------
+
+    /** 可直接播放的条目：lazy 编码函数、视频直链、详情页选集按钮。 */
+    private boolean isPlayable(HkEngine.Item item, String url) {
+        if (url == null || url.isEmpty()) return false;
+        if (url.contains("@tylazy=") || url.contains("@lazyRule=")) return true;
+        if ((url.startsWith("http://") || url.startsWith("https://"))
+                && HkEngine.looksLikeVideo(url)) return true;
+        PageState here = current();
+        return (url.startsWith("http://") || url.startsWith("https://"))
+                && item.colType != null && item.colType.startsWith("text_")
+                && here != null && here.kind == Kind.DETAIL;
+    }
+
+    /** 点选集整包交主壳：同页可播条目作选集，切集回调现解直链。 */
+    private void playItem(HkEngine.Item clicked) {
+        PageState here = current();
+        List<HkEngine.Item> episodes = new ArrayList<>();
+        if (here != null) {
+            for (HkEngine.Item item : here.items) {
+                String url = item.url == null ? "" : item.url.trim();
+                if (isPlayable(item, url)) episodes.add(item);
+            }
+        }
+        if (!episodes.contains(clicked)) {
+            episodes.clear();
+            episodes.add(clicked);
+        }
+        String vodName = here != null && here.kind != Kind.HOME && !here.title.isEmpty()
+                ? here.title : clean(clicked.title);
+        if (vodName.isEmpty()) vodName = rule.title;
+        String pic = clicked.picUrl == null ? "" : clicked.picUrl;
+        JsonArray array = new JsonArray();
+        for (int i = 0; i < episodes.size(); i++) {
+            HkEngine.Item item = episodes.get(i);
+            if (pic.isEmpty() && item.picUrl != null) pic = item.picUrl;
+            JsonObject ep = new JsonObject();
+            String name = clean(item.title);
+            ep.addProperty("name", name.isEmpty() ? "第" + (i + 1) + "集" : name);
+            ep.addProperty("pageUrl", item.url.trim());
+            ep.addProperty("resolve", true);
+            ep.addProperty("hkTitle", clean(item.title));
+            array.add(ep);
+        }
+        JsonObject payload = inlinePayload(vodName, pic, array);
+        String clickedName = clean(clicked.title);
+        if (clickedName.isEmpty()) clickedName = "第" + (episodes.indexOf(clicked) + 1) + "集";
+        HkLibraryStore.addHistory(this, rule.title, vodName, clicked.url,
+                clicked.picUrl, clean(clicked.desc));
+        startInline(payload, vodName, pic, clickedName, clicked.url.trim(), true);
+    }
+
+    /** lazy 已返回直链组：多链接作线路选集直接播。 */
+    private void playUrls(String title, List<String> urls, JsonObject headers) {
+        String vodName = title == null || title.isEmpty() ? rule.title : title;
+        JsonArray array = new JsonArray();
+        for (int i = 0; i < urls.size(); i++) {
+            JsonObject ep = new JsonObject();
+            ep.addProperty("name", urls.size() > 1 ? "线路" + (i + 1) : vodName);
+            ep.addProperty("mediaUrl", urls.get(i));
+            if (headers != null) ep.add("headers", headers);
+            array.add(ep);
+        }
+        JsonObject payload = inlinePayload(vodName, "", array);
+        HkLibraryStore.addHistory(this, rule.title, vodName, urls.get(0), "", "");
+        startInline(payload, vodName, "", urls.size() > 1 ? "线路1" : vodName, urls.get(0), false);
+    }
+
+    private JsonObject inlinePayload(String vodName, String pic, JsonArray episodes) {
+        JsonObject payload = new JsonObject();
+        payload.addProperty("vod_id", "hk-" + rule.title + "-" + vodName);
+        payload.addProperty("vod_name", vodName);
+        payload.addProperty("vod_pic", pic == null ? "" : pic);
+        payload.addProperty("vod_play_from", rule.title);
+        payload.add("episodes", episodes);
+        return payload;
+    }
+
+    private void startInline(JsonObject payload, String vodName, String pic,
+                             String episodeName, String episodeUrl, boolean resolve) {
+        final HkRuleStore.Rule ruleRef = rule;
+        final Context appContext = getApplicationContext();
+        String id = WebHomeInlineVodStore.put(payload, resolve ? ep -> {
+            String hkUrl = ep.has("pageUrl") ? ep.get("pageUrl").getAsString() : "";
+            return resolvePlayUrl(appContext, ruleRef, hkUrl);
+        } : null);
+        VideoActivity.startDirect(this, WebHomeInlineVodStore.KEY, id, vodName, pic,
+                episodeName, rule.title, episodeName, episodeUrl);
+    }
+
+    /** 切集现解：lazy/编码函数执行取直链与 headers，直链原样返回。 */
+    private JsonObject resolvePlayUrl(Context context, HkRuleStore.Rule ruleRef, String url)
+            throws Exception {
+        String text = url == null ? "" : url.trim();
+        if ((text.startsWith("http://") || text.startsWith("https://"))
+                && HkEngine.looksLikeVideo(text)) {
+            JsonObject out = new JsonObject();
+            out.addProperty("url", text);
+            return out;
+        }
+        HkEngine.Result result;
+        if (HkEngine.isJsRule(text)) {
+            result = HkEngine.js(context, ruleRef, text, "hiker://empty", 1, "");
+        } else if (HkEngine.isEncoded(text)) {
+            result = HkEngine.encoded(context, ruleRef, text, 1, "");
+        } else if (text.startsWith("http://") || text.startsWith("https://")) {
+            // 详情选集按钮的网页地址：先当直链交播放器嗅探。
+            JsonObject out = new JsonObject();
+            out.addProperty("url", text);
+            return out;
+        } else {
+            throw new Exception("不支持的播放地址：" + text);
+        }
+        if (!result.error.isEmpty()) throw new Exception(result.error);
+        String lazy = result.lazyValue == null ? "" : result.lazyValue.trim();
+        if (lazy.startsWith("{")) {
+            JSONObject obj = new JSONObject(lazy);
+            JSONArray array = obj.optJSONArray("urls");
+            String play = array != null && array.length() > 0 ? array.optString(0, "") : "";
+            if (play.isEmpty()) play = obj.optString("url", "");
+            if (play.isEmpty()) throw new Exception("规则没返回播放链接");
+            JsonObject out = new JsonObject();
+            out.addProperty("url", play);
+            JsonObject headers = lazyHeaders(obj);
+            if (headers != null) out.add("headers", headers);
+            String format = obj.optString("format", "");
+            if (!format.isEmpty()) out.addProperty("format", format);
+            return out;
+        }
+        if (lazy.startsWith("http://") || lazy.startsWith("https://")) {
+            JsonObject out = new JsonObject();
+            out.addProperty("url", lazy);
+            return out;
+        }
+        for (HkEngine.Item item : result.items) {
+            String itemUrl = item.url == null ? "" : item.url.trim();
+            if (itemUrl.startsWith("http") && HkEngine.looksLikeVideo(itemUrl)) {
+                JsonObject out = new JsonObject();
+                out.addProperty("url", itemUrl);
+                return out;
+            }
+        }
+        throw new Exception("规则没返回播放链接");
+    }
+
+    /** lazy 返回的 headers：对象形态或 JSON 字符串形态统一成 JsonObject。 */
+    private JsonObject lazyHeaders(JSONObject obj) {
+        try {
+            JSONObject headers = obj.optJSONObject("headers");
+            if (headers == null) {
+                String text = obj.optString("header", "");
+                if (!text.isEmpty()) headers = new JSONObject(text);
+            }
+            if (headers == null || headers.length() == 0) return null;
+            JsonObject out = new JsonObject();
+            java.util.Iterator<String> keys = headers.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                out.addProperty(key, headers.optString(key, ""));
+            }
+            return out;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private void showTextDialog(String title, String body) {
