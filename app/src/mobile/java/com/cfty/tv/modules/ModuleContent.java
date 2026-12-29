@@ -180,7 +180,7 @@ public final class ModuleContent {
         if (rawItem != null) labels += " " + first(rawItem, "type_name", "typeName", "type");
         ContentRule rule = ContentRule.match(rules, text(player), labels, mediaId, text(mime));
         if (rule == null) return false;
-        ModuleRegistry.Item item = reg.find(rule.module);
+        ModuleRegistry.Item item = reg.find(rule.module());
         if (item == null || !item.enabled) return false;
 
         Host host = new Host(activity, item.id, rule, site, mediaId, text(name), text(pic),
@@ -229,10 +229,10 @@ public final class ModuleContent {
 
     private static void openPage(Activity activity, ModuleRegistry.Item item, ContentRule rule,
                                  Host host, ModuleEntry entry, ModulePage page) {
-        pendingContent = new Pending(item.id, rule.route, host.id(), page, host, entry);
+        pendingContent = new Pending(item.id, rule.route(), host.id(), page, host, entry);
         Intent intent = new Intent(activity, TyModulePageActivity.class);
         intent.putExtra("id", item.id);
-        intent.putExtra("route", rule.route);
+        intent.putExtra("route", rule.route());
         intent.putExtra("instance", host.id());
         activity.startActivity(intent);
     }
@@ -438,16 +438,16 @@ public final class ModuleContent {
             }
         }
 
-        @Override public String handler() { return rule.id; }
-        @Override public String route() { return rule.route; }
+        @Override public String handler() { return rule.id(); }
+        @Override public String route() { return rule.route(); }
 
         @Override
         public String type() {
             if (!player.isEmpty() && player.indexOf(':') < 0) return ContentRule.key(player);
             for (String builtin : ContentRule.BUILTIN)
                 if (!builtin.equals("video") && !builtin.equals("music")
-                        && rule.types.contains(builtin)) return builtin;
-            return rule.id;
+                        && rule.types().contains(builtin)) return builtin;
+            return rule.id();
         }
 
         @Override public String site() { return site; }
@@ -553,7 +553,7 @@ public final class ModuleContent {
         }
 
         private String progressKey() {
-            return moduleId + "\n" + rule.id + "\n" + site + "\n" + id;
+            return moduleId + "\n" + rule.id() + "\n" + site + "\n" + id;
         }
 
         @Override
