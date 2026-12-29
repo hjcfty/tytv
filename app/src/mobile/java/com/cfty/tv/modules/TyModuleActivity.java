@@ -65,17 +65,28 @@ public final class TyModuleActivity extends Activity {
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
     private TextView text(String t,int sp,int color,boolean bold){TextView v=new TextView(this);v.setText(t);v.setTextSize(sp);v.setTextColor(color);if(bold)v.setTypeface(null,android.graphics.Typeface.BOLD);return v;}
     private GradientDrawable bg(int color,int r){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(r));d.setStroke(dp(1),STROKE);return d;}
+    /** 第一百零五刀：按钮边角圆滑——默认 Button 自带 elevation 与
+     *  stateListAnimator，阴影是方角月牙、压在圆角背景上显粗糙。
+     *  全部模块控件统一去阴影、按圆角裁剪（clipToOutline）。 */
+    private void smooth(View v,int radiusDp){
+        v.setElevation(0);v.setStateListAnimator(null);
+        final int r=dp(radiusDp);
+        v.setOutlineProvider(new ViewOutlineProvider(){
+            @Override public void getOutline(View view,android.graphics.Outline outline){
+                outline.setRoundRect(0,0,view.getWidth(),view.getHeight(),r);}});
+        v.setClipToOutline(true);
+    }
     private void build(){
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(36),dp(18),dp(28));scroll.addView(root);
         TextView title=text("模块插件",26,FG,true);title.setGravity(Gravity.CENTER);root.addView(title);
         TextView sub=text("导入 .vpm 模块，验签通过后确认发布者指纹再安装。模块与应用同权限，只装可信来源。点模块打开，点 ⋮ 管理，长按看详情。",13,FG2,false);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);lp.bottomMargin=dp(16);root.addView(sub,lp);
-        Button install=new Button(this);install.setText("导入模块 .vpm");install.setTextColor(Color.WHITE);install.setBackground(bg(RED,12));
+        Button install=new Button(this);install.setText("导入模块 .vpm");install.setTextColor(Color.WHITE);install.setBackground(bg(RED,12));smooth(install,12);
         install.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,9701);});
         root.addView(install,new LinearLayout.LayoutParams(-1,dp(52)));
         EditText search=new EditText(this);search.setHint("搜索模块");search.setSingleLine(true);
-        search.setTextColor(FG);search.setHintTextColor(FG2);search.setBackground(bg(CARD,12));
+        search.setTextColor(FG);search.setHintTextColor(FG2);search.setBackground(bg(CARD,12));smooth(search,12);
         search.setPadding(dp(14),0,dp(14),0);
         search.addTextChangedListener(new android.text.TextWatcher(){
             public void beforeTextChanged(CharSequence c,int a,int b,int d){}
@@ -174,11 +185,11 @@ public final class TyModuleActivity extends Activity {
                 if(f.isFile())bmp=BitmapFactory.decodeFile(f.getPath());}catch(Throwable ignored){}
             if(bmp!=null)icons.put(item.id,bmp);
         }
-        if(bmp!=null){ImageView iv=new ImageView(this);iv.setImageBitmap(bmp);
+        if(bmp!=null){ImageView iv=new ImageView(this);iv.setImageBitmap(bmp);smooth(iv,12);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             iv.setLayoutParams(new LinearLayout.LayoutParams(size,size));return iv;}
         TextView tv=text(item.name==null||item.name.isEmpty()?"模":item.name.substring(0,1),20,Color.WHITE,true);
-        tv.setGravity(Gravity.CENTER);tv.setBackground(bg(item.enabled?RED:0xFF999999,12));
+        tv.setGravity(Gravity.CENTER);tv.setBackground(bg(item.enabled?RED:0xFF999999,12));smooth(tv,12);
         tv.setLayoutParams(new LinearLayout.LayoutParams(size,size));return tv;
     }
     private void openModule(ModuleRegistry.Item item){
@@ -207,7 +218,7 @@ public final class TyModuleActivity extends Activity {
         for(ModuleRegistry.Item item:shown){
             LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackground(bg(CARD,14));card.setPadding(dp(14),dp(12),dp(8),dp(12));
+            card.setBackground(bg(CARD,14));smooth(card,14);card.setPadding(dp(14),dp(12),dp(8),dp(12));
             card.addView(iconView(item));
             LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams colLp=new LinearLayout.LayoutParams(0,-2,1);
@@ -304,7 +315,7 @@ public final class TyModuleActivity extends Activity {
     }
     private Button btn(String t,int color,int fg){Button b=new Button(this);b.setText(t);b.setTextColor(fg);
         b.setBackground(bg(color,10));b.setTextSize(14);b.setMaxLines(2);
-        b.setPadding(dp(12),dp(6),dp(12),dp(6));b.setAllCaps(false);return b;}
+        b.setPadding(dp(12),dp(6),dp(12),dp(6));b.setAllCaps(false);smooth(b,10);return b;}
     /** 第一百零三刀：长按详情加操作——皮肤设/取消默认首页、添加到桌面、
      *  底栏标签开关（文案写清长按底栏「应用」打开，底栏五格已满不加第 6 格）。 */
     /** 第一百零四刀：详情照影视➕信息层级——简介/开发者/版本/架构/来源，

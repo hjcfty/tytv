@@ -59,6 +59,21 @@ final class ModuleWidgets implements PageWidgets {
         return (int) (value * ctx.getResources().getDisplayMetrics().density + 0.5f);
     }
 
+    /** 第一百零五刀：与模块页统一——去默认阴影、按圆角裁剪，
+     *  图片/徽标等内容不再以方角压出圆角背景。999 按胶囊半高裁。 */
+    void smooth(android.view.View view, int radiusDp) {
+        if (view == null) return;
+        view.setElevation(0);
+        view.setStateListAnimator(null);
+        view.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(android.view.View v, android.graphics.Outline outline) {
+                int r = radiusDp >= 999 ? v.getHeight() / 2 : dp(radiusDp);
+                outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), r);
+            }
+        });
+        view.setClipToOutline(true);
+    }
+
     GradientDrawable rounded(int color, int radiusDp) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
@@ -87,7 +102,7 @@ final class ModuleWidgets implements PageWidgets {
         view.setTextSize(14);
         view.setGravity(Gravity.CENTER);
         view.setPadding(dp(14), dp(8), dp(14), dp(8));
-        view.setBackground(rounded(chip, 999));
+        view.setBackground(rounded(chip, 999)); smooth(view, 999);
         view.setSingleLine(true);
         if (click != null) view.setOnClickListener(v -> click.run());
         return view;
@@ -122,13 +137,13 @@ final class ModuleWidgets implements PageWidgets {
         view.setTextSize(15);
         view.setSingleLine(true);
         view.setPadding(dp(16), dp(12), dp(16), dp(12));
-        view.setBackground(rounded(card, 999));
+        view.setBackground(rounded(card, 999)); smooth(view, 999);
         return view;
     }
 
     @Override
     public void surface(View view) {
-        if (view != null) view.setBackground(rounded(card, 14));
+        if (view != null) view.setBackground(rounded(card, 14)); smooth(view, 14);
     }
 
     @Override
@@ -176,7 +191,7 @@ final class ModuleWidgets implements PageWidgets {
                 TextView item = chip(labels.get(i),
                         selected == null ? null : () -> selected.accept(index));
                 if (i == current) {
-                    item.setBackground(rounded(RED, 999));
+                    item.setBackground(rounded(RED, 999)); smooth(item, 999);
                     item.setTextColor(Color.WHITE);
                 }
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
@@ -222,10 +237,10 @@ final class ModuleWidgets implements PageWidgets {
     private View recommendationCard(String title, String poster, String remarks) {
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(rounded(card, 12));
+        root.setBackground(rounded(card, 12)); smooth(root, 12);
         ImageView image = new ImageView(ctx);
         image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        image.setBackground(rounded(chip, 12));
+        image.setBackground(rounded(chip, 12)); smooth(image, 12);
         root.addView(image, new LinearLayout.LayoutParams(-1, dp(140)));
         if (!poster.isEmpty()) ImgUtil.load("", poster, image);
         TextView titleView = text(title, Text.BODY);
@@ -256,13 +271,13 @@ final class ModuleWidgets implements PageWidgets {
 
     @Override
     public void mediaSurface(View view) {
-        if (view != null) view.setBackground(rounded(chip, 12));
+        if (view != null) view.setBackground(rounded(chip, 12)); smooth(view, 12);
     }
 
     @Override
     public void floatingAction(TextView action) {
         if (action == null) return;
-        action.setBackground(rounded(RED, 999));
+        action.setBackground(rounded(RED, 999)); smooth(action, 999);
         action.setTextColor(Color.WHITE);
         action.setPadding(dp(18), dp(12), dp(18), dp(12));
     }
@@ -282,7 +297,7 @@ final class ModuleWidgets implements PageWidgets {
         Card(int widthDp, int imageHeightDp) {
             root = new LinearLayout(ctx);
             root.setOrientation(LinearLayout.VERTICAL);
-            root.setBackground(rounded(card, 12));
+            root.setBackground(rounded(card, 12)); smooth(root, 12);
             root.setLayoutParams(new LinearLayout.LayoutParams(
                     dp(Math.max(72, widthDp)), -2));
             FrameLayout frame = new FrameLayout(ctx);
@@ -291,7 +306,7 @@ final class ModuleWidgets implements PageWidgets {
             frame.addView(image, new FrameLayout.LayoutParams(-1, dp(Math.max(72, imageHeightDp))));
             badge = text("", Text.CAPTION);
             badge.setTextColor(Color.WHITE);
-            badge.setBackground(rounded(0xAA000000, 6));
+            badge.setBackground(rounded(0xAA000000, 6)); smooth(badge, 6);
             badge.setPadding(dp(6), dp(2), dp(6), dp(2));
             FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, -2);
             badgeLp.gravity = Gravity.TOP | Gravity.END;
