@@ -58,7 +58,7 @@ public final class TyModuleActivity extends Activity {
                 "模块没有下载成功或没有通过校验，未安装。可以检查网络后在仓库里重新点安装。",ex));}
         }).start();
     }
-    @Override protected void onResume(){super.onResume();if(list!=null)render();}
+    @Override protected void onResume(){super.onResume();if(list!=null){renderChips();render();}}
     private void palette(){boolean light=getSharedPreferences("ty_app_theme",0).getBoolean("light",true);
         if(light){BG=0xFFF7F7F9;CARD=Color.WHITE;FG=0xFF222222;FG2=0xFF777777;CHIP=0xFFF0F0F2;STROKE=0xFFE3E3E8;}
         else{BG=0xFF23232E;CARD=0xFF33333F;FG=Color.WHITE;FG2=0xFFAAAAAA;CHIP=0xFF3D3D4A;STROKE=0xFF444452;}}
@@ -91,18 +91,75 @@ public final class TyModuleActivity extends Activity {
         LinearLayout.LayoutParams llp=new LinearLayout.LayoutParams(-1,-2);llp.topMargin=dp(16);root.addView(list,llp);
         setContentView(scroll);render();
     }
-    private String categoryOf(ModuleRegistry.Item item){
-        String k=item.kind==null?"":item.kind;
-        if(item.skinExclusive||k.contains("skin"))return "皮肤";
-        if(k.contains("engine"))return "内容源·爬虫";
-        if(k.contains("ui"))return "界面";
-        return "工具";
+    /** 第一百零五刀：标签跟随模块——按已装模块 manifest 声明的
+     *  kind（逗号多值）+ categories/tags 动态生成，装什么种类出什么
+     *  标签、没模块的标签不显示；已知声明映射中文，未知原样显示。 */
+    private static final String[] LABEL_ORDER={"内容源","爬虫","皮肤","界面","工具","系统",
+        "处理器","音乐","影视","直播","字幕","弹幕","小说","漫画","游戏","壁纸","字体",
+        "浏览器","播放器","下载","搜索","仓库","AI","VPN","代理","原生","其他"};
+    private String labelOf(String raw){
+        switch(raw.trim().toLowerCase(java.util.Locale.ROOT)){
+            case "engine":case "source":case "vod":return "内容源";
+            case "crawler":case "spider":return "爬虫";
+            case "skin":case "theme":return "皮肤";
+            case "ui":case "page":return "界面";
+            case "tool":case "tools":case "utility":return "工具";
+            case "system":return "系统";
+            case "handler":return "处理器";
+            case "music":case "audio":return "音乐";
+            case "video":case "movie":return "影视";
+            case "live":return "直播";
+            case "subtitle":case "subtitles":return "字幕";
+            case "danmaku":return "弹幕";
+            case "book":case "novel":return "小说";
+            case "comic":case "manga":return "漫画";
+            case "game":return "游戏";
+            case "wallpaper":return "壁纸";
+            case "font":return "字体";
+            case "browser":return "浏览器";
+            case "player":return "播放器";
+            case "download":return "下载";
+            case "search":return "搜索";
+            case "repo":case "market":case "store":return "仓库";
+            case "ai":return "AI";
+            case "vpn":return "VPN";
+            case "proxy":return "代理";
+            case "native":return "原生";
+            default:String t=raw.trim();return t.length()>12?t.substring(0,12):t;
+        }
+    }
+    private java.util.List<String> labelsOf(ModuleRegistry.Item item){
+        java.util.LinkedHashSet<String> out=new java.util.LinkedHashSet<>();
+        if(item.skinExclusive)out.add("皮肤");
+        for(String src:new String[]{item.kind,item.categories}){
+            if(src==null)continue;
+            for(String part:src.split(",")){
+                if(part.trim().isEmpty())continue;
+                String label=labelOf(part);
+                if(!label.isEmpty())out.add(label);
+            }
+        }
+        if(out.isEmpty())out.add("其他");
+        return new ArrayList<>(out);
+    }
+    private java.util.List<String> allLabels(){
+        java.util.LinkedHashSet<String> found=new java.util.LinkedHashSet<>();
+        for(ModuleRegistry.Item item:reg.items())found.addAll(labelsOf(item));
+        java.util.List<String> out=new ArrayList<>();
+        for(String known:LABEL_ORDER)if(found.remove(known))out.add(known);
+        out.addAll(found);
+        return out;
     }
     private void renderChips(){
         if(chips==null)return;chips.removeAllViews();
-        for(String c:new String[]{"全部","内容源·爬虫","皮肤","界面","工具"}){
+        java.util.List<String> labels=allLabels();
+        if(!"全部".equals(category)&&!labels.contains(category))category="全部";
+        java.util.List<String> all=new ArrayList<>();
+        all.add("全部");all.addAll(labels);
+        for(String c:all){
             boolean sel=c.equals(category);
             Button b=btn(c,sel?RED:CHIP,sel?Color.WHITE:FG);
+            b.setSingleLine(true);b.setMaxLines(1);
             b.setOnClickListener(v->{category=c;renderChips();render();});
             LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,dp(40));
             lp.rightMargin=dp(8);chips.addView(b,lp);
@@ -135,9 +192,10 @@ public final class TyModuleActivity extends Activity {
         list.removeAllViews();
         java.util.List<ModuleRegistry.Item> shown=new ArrayList<>();
         for(ModuleRegistry.Item item:reg.items()){
-            if(!"全部".equals(category)&&!category.equals(categoryOf(item)))continue;
+            if(!"全部".equals(category)&&!labelsOf(item).contains(category))continue;
             if(!query.isEmpty()){
-                String hay=(item.name+" "+item.id+" "+item.developer).toLowerCase();
+                String hay=(item.name+" "+item.id+" "+item.developer+" "+item.kind
+                    +" "+item.categories+" "+labelsOf(item)).toLowerCase();
                 if(!hay.contains(query.toLowerCase()))continue;
             }
             shown.add(item);
@@ -157,10 +215,11 @@ public final class TyModuleActivity extends Activity {
             TextView name=text(item.name,16,FG,true);
             name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(name);
-            String mark=item.skinExclusive?" · 皮肤":"";
-            if(item.id.equals(ModuleHost103.defaultHomeId(this)))mark+=" · 默认首页";
+            String mark=item.id.equals(ModuleHost103.defaultHomeId(this))?" · 默认首页":"";
+            java.util.List<String> labels=labelsOf(item);
+            String labelText=labels.get(0)+(labels.size()>1?" · "+labels.get(1):"");
             TextView sub=text("版本 "+item.version+" · "+(item.enabled?"已启用":"已停用")
-                +" · "+categoryOf(item)+mark,12,FG2,false);
+                +" · "+labelText+mark,12,FG2,false);
             sub.setSingleLine(true);sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(sub);
             Button more=btn("⋮",CARD,FG2);more.setTextSize(20);
@@ -373,7 +432,7 @@ public final class TyModuleActivity extends Activity {
                     ModuleRuntime.evict(item.id);ModuleSources.removeModule(this,item.id);
                     ModuleHost103.refreshShortcuts(this);
                     reg.remove(item);ModuleSources.syncSites(this);Throwable shown=error;
-                    runOnUiThread(()->{render();if(shown!=null)ModuleErrors.show(this,"卸载回调失败",
+                    runOnUiThread(()->{renderChips();render();if(shown!=null)ModuleErrors.show(this,"卸载回调失败",
                         "模块「"+item.name+"」已卸载并删除数据，但它的卸载回调执行失败。",shown);});}).start();
             }).show();
     }
@@ -421,6 +480,7 @@ public final class TyModuleActivity extends Activity {
             item.source=old!=null&&old.source!=null&&!old.source.isEmpty()?old.source:pendingSource;
             item.entryPos=old==null?"":old.entryPos;
             item.tabsKnown=old!=null&&old.tabsKnown;item.host104=true;
+            item.categories=categoriesOf(m);item.host105=true;
             item.tabsJson=old==null?"":old.tabsJson;
             // 新安装的第二套完整皮肤保持停用，用户启用时再确认切换。
             boolean skinHeld=false;
@@ -463,7 +523,7 @@ public final class TyModuleActivity extends Activity {
                 boolean held=skinHeld;
                 runOnUiThread(()->{setResult(RESULT_OK);
                     toast(held?"已安装 "+m.name+"（已有皮肤在用，新皮肤先停用，启用时确认切换）"
-                        :"已安装 "+m.name);render();});
+                        :"已安装 "+m.name);renderChips();render();});
             }catch(Exception|LinkageError ex){
                 ModuleRuntime.evict(item.id);
                 // 回滚注册表：全新安装移除条目，换版恢复旧条目，站表随之同步。
@@ -484,6 +544,21 @@ public final class TyModuleActivity extends Activity {
     }
     /** 第一百零二刀：把清单 detailSlots+handlers 数组拼成 JSON 存注册表，
      *  内容分发/详情插槽直接读声明，不必每次打开 .vpm。无声明存空数组。 */
+    /** 第一百零五刀：manifest categories/tags 数组拼逗号串落盘，标签动态生成用。 */
+    private static String categoriesOf(ModuleManifest m){
+        StringBuilder out=new StringBuilder();
+        for(String field:new String[]{"categories","tags"}){
+            org.json.JSONArray arr=m.json.optJSONArray(field);
+            if(arr==null)continue;
+            for(int i=0;i<arr.length();i++){
+                String v=arr.optString(i,"").trim();
+                if(v.isEmpty())continue;
+                if(out.length()>0)out.append(",");
+                out.append(v);
+            }
+        }
+        return out.toString();
+    }
     private static String declarationsOf(ModuleManifest m){
         try{org.json.JSONObject o=new org.json.JSONObject();
             org.json.JSONArray slots=m.json.optJSONArray("detailSlots");

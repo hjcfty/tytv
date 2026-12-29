@@ -65,7 +65,7 @@ public final class ModuleHost103 {
     static void ensure(Context context, ModuleRegistry reg) {
         boolean changed = false;
         for (ModuleRegistry.Item item : reg.items()) {
-            if (item.host103 && item.host104) continue;
+            if (item.host103 && item.host104 && item.host105) continue;
             if (!BACKFILLED.add(item.id + ":" + item.digest)) continue;
             try {
                 File archive = reg.archive(item);
@@ -96,6 +96,20 @@ public final class ModuleHost103 {
                                 item.developer = json.optString("developer", "").trim();
                                 item.abi = json.optString("abi", "").trim();
                                 item.website = json.optString("website", "").trim();
+                                // 第一百零五刀：categories/tags 声明回填，标签动态生成用。
+                                StringBuilder cats = new StringBuilder();
+                                for (String field : new String[]{"categories", "tags"}) {
+                                    JSONArray arr = json.optJSONArray(field);
+                                    if (arr == null) continue;
+                                    for (int i = 0; i < arr.length(); i++) {
+                                        String v = arr.optString(i, "").trim();
+                                        if (!v.isEmpty()) {
+                                            if (cats.length() > 0) cats.append(",");
+                                            cats.append(v);
+                                        }
+                                    }
+                                }
+                                item.categories = cats.toString();
                             }
                         }
                     }
@@ -105,6 +119,7 @@ public final class ModuleHost103 {
             }
             item.host103 = true;
             item.host104 = true;
+            item.host105 = true;
             changed = true;
         }
         if (changed) reg.save();

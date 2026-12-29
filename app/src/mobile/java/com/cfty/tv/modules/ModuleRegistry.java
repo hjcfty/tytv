@@ -34,6 +34,10 @@ final class ModuleRegistry {
         String description = "", developer = "", abi = "", website = "", source = "";
         String entryPos = "";
         boolean tabsKnown, host104;
+        /** 第一百零五刀：manifest categories/tags 原始声明（逗号拼接），
+         *  分类标签跟随已装模块动态生成；旧装由 ensure 读包回填。 */
+        String categories = "";
+        boolean host105;
         String effectiveEntryPos() {
             if (entryPos != null && !entryPos.isEmpty()) return entryPos;
             if (tabsEnabled) return "bottom";
@@ -71,6 +75,8 @@ final class ModuleRegistry {
             o.put("entryPos", entryPos == null ? "" : entryPos);
             o.put("tabsKnown", tabsKnown);
             o.put("host104", host104);
+            o.put("categories", categories == null ? "" : categories);
+            o.put("host105", host105);
             return o;
         }
 
@@ -98,6 +104,8 @@ final class ModuleRegistry {
             i.entryPos = o.optString("entryPos");
             i.tabsKnown = o.optBoolean("tabsKnown", false);
             i.host104 = o.optBoolean("host104", false);
+            i.categories = o.optString("categories");
+            i.host105 = o.optBoolean("host105", false);
             return i;
         }
     }
