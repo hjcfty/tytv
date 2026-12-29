@@ -65,7 +65,7 @@ public final class ModuleHost103 {
     static void ensure(Context context, ModuleRegistry reg) {
         boolean changed = false;
         for (ModuleRegistry.Item item : reg.items()) {
-            if (item.host103) continue;
+            if (item.host103 && item.host104) continue;
             if (!BACKFILLED.add(item.id + ":" + item.digest)) continue;
             try {
                 File archive = reg.archive(item);
@@ -92,6 +92,10 @@ public final class ModuleHost103 {
                                 item.skinExclusive = item.sdk >= 10
                                         && item.entry != null && !item.entry.isEmpty()
                                         && !item.homeRoute.isEmpty();
+                                item.description = json.optString("description", "").trim();
+                                item.developer = json.optString("developer", "").trim();
+                                item.abi = json.optString("abi", "").trim();
+                                item.website = json.optString("website", "").trim();
                             }
                         }
                     }
@@ -100,6 +104,7 @@ public final class ModuleHost103 {
                 android.util.Log.w("TyModule", item.id + " backfill failed", e);
             }
             item.host103 = true;
+            item.host104 = true;
             changed = true;
         }
         if (changed) reg.save();
@@ -120,8 +125,9 @@ public final class ModuleHost103 {
                 array.put(o);
             }
             String json = array.toString();
-            if (!json.equals(item.tabsJson)) {
+            if (!json.equals(item.tabsJson) || !item.tabsKnown) {
                 item.tabsJson = json;
+                item.tabsKnown = true;
                 reg.save();
             }
         } catch (Throwable e) {
@@ -214,11 +220,14 @@ public final class ModuleHost103 {
         ModuleRegistry reg = new ModuleRegistry(activity);
         ensure(activity, reg);
         List<ModuleRegistry.Item> candidates = new ArrayList<>();
-        for (ModuleRegistry.Item item : reg.items())
-            if (item.enabled && item.tabsEnabled) candidates.add(item);
+        for (ModuleRegistry.Item item : reg.items()) {
+            if (!item.enabled) continue;
+            String pos = item.effectiveEntryPos();
+            if ("bottom".equals(pos) || "more".equals(pos)) candidates.add(item);
+        }
         if (candidates.isEmpty()) {
             Toast.makeText(activity,
-                    "还没有开启模块标签。在应用页「模块插件」长按模块，打开「底栏标签」开关后，长按底栏「应用」就能在这里打开。",
+                    "还没有模块入口。在应用页「模块插件」长按模块，把入口位置设为「更多菜单」或「底栏标签」后，长按底栏「应用」就能在这里打开。",
                     Toast.LENGTH_LONG).show();
             return;
         }
@@ -227,6 +236,15 @@ public final class ModuleHost103 {
             List<String> labels = new ArrayList<>();
             List<Intent> intents = new ArrayList<>();
             for (ModuleRegistry.Item item : candidates) {
+                if ("more".equals(item.effectiveEntryPos())) {
+                    labels.add(item.name);
+                    Intent page = new Intent(activity, TyModulePageActivity.class);
+                    page.putExtra("id", item.id);
+                    page.putExtra("route", item.desktopRoute == null ? "" : item.desktopRoute);
+                    page.putExtra("instance", "");
+                    intents.add(page);
+                    continue;
+                }
                 if (tabsOf(item).isEmpty()) {
                     try {
                         ModuleRuntime.load(activity, reg, item);
@@ -245,12 +263,12 @@ public final class ModuleHost103 {
             activity.runOnUiThread(() -> {
                 if (activity.isFinishing() || activity.isDestroyed()) return;
                 if (labels.isEmpty()) {
-                    Toast.makeText(activity, "已开启标签的模块没有声明底栏标签",
+                    Toast.makeText(activity, "这些模块没有可打开的入口",
                             Toast.LENGTH_LONG).show();
                     return;
                 }
                 new AlertDialog.Builder(activity)
-                        .setTitle("模块标签")
+                        .setTitle("模块入口")
                         .setItems(labels.toArray(new String[0]),
                                 (dialog, which) -> activity.startActivity(intents.get(which)))
                         .setNegativeButton("取消", null)
@@ -279,7 +297,7 @@ public final class ModuleHost103 {
                 ModuleRegistry reg = new ModuleRegistry(activity);
                 ensure(activity, reg);
                 for (ModuleRegistry.Item item : reg.items()) {
-                    if (!item.enabled || !item.tabsEnabled) continue;
+                    if (!item.enabled || !"bottom".equals(item.effectiveEntryPos())) continue;
                     for (ModuleTab tab : tabsOf(item)) {
                         boolean selected = item.id.equals(current.id)
                                 && tab.route.equals(currentRoute);

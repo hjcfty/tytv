@@ -69,7 +69,7 @@ final class ModuleSources {
         List<Site> out = new ArrayList<>();
         for (ModuleSource source : load(ctx)) {
             ModuleRegistry.Item item = reg.find(source.moduleId);
-            if (item == null || !item.enabled) continue;
+            if (item == null || !item.enabled || !"vod".equals(item.effectiveEntryPos())) continue;
             Site site = new Site();
             site.setKey(key(source));
             site.setName(empty(source.name) ? source.instanceId : source.name);

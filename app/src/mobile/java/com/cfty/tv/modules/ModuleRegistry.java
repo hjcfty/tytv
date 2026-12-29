@@ -29,6 +29,16 @@ final class ModuleRegistry {
         String tabsJson = "";
         /** 第一百零三刀字段是否已回填/写入，旧注册表为 false 触发兜底。 */
         boolean host103;
+        /** 第一百零四刀：详情展示字段与入口位置。entryPos 空=自动
+         *  （引擎进点播站源、其余进更多菜单），显式值 hidden/more/vod/bottom。 */
+        String description = "", developer = "", abi = "", website = "", source = "";
+        String entryPos = "";
+        boolean tabsKnown, host104;
+        String effectiveEntryPos() {
+            if (entryPos != null && !entryPos.isEmpty()) return entryPos;
+            if (tabsEnabled) return "bottom";
+            return isEngine() ? "vod" : "more";
+        }
         int versionCode;
         boolean enabled = true;
         boolean lifecycle;
@@ -53,6 +63,14 @@ final class ModuleRegistry {
             o.put("tabsEnabled", tabsEnabled);
             o.put("tabsJson", tabsJson == null ? "" : tabsJson);
             o.put("host103", host103);
+            o.put("description", description == null ? "" : description);
+            o.put("developer", developer == null ? "" : developer);
+            o.put("abi", abi == null ? "" : abi);
+            o.put("website", website == null ? "" : website);
+            o.put("source", source == null ? "" : source);
+            o.put("entryPos", entryPos == null ? "" : entryPos);
+            o.put("tabsKnown", tabsKnown);
+            o.put("host104", host104);
             return o;
         }
 
@@ -72,6 +90,14 @@ final class ModuleRegistry {
             i.tabsEnabled = o.optBoolean("tabsEnabled", false);
             i.tabsJson = o.optString("tabsJson");
             i.host103 = o.optBoolean("host103", false);
+            i.description = o.optString("description");
+            i.developer = o.optString("developer");
+            i.abi = o.optString("abi");
+            i.website = o.optString("website");
+            i.source = o.optString("source");
+            i.entryPos = o.optString("entryPos");
+            i.tabsKnown = o.optBoolean("tabsKnown", false);
+            i.host104 = o.optBoolean("host104", false);
             return i;
         }
     }
