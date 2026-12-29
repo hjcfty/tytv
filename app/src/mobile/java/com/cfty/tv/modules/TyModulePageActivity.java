@@ -117,6 +117,7 @@ public final class TyModulePageActivity extends Activity {
                 entry = loaded.entry;
                 env = loaded.env;
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     // 内容会话已由 onContentOpen 给出页面，直接以它为根会话，
                     // 不再走 provider.create(route, instance) 重建。
                     if (pending != null) pushPage(pending.page, pending.instance, state);
@@ -124,7 +125,7 @@ public final class TyModulePageActivity extends Activity {
                             instance == null ? "" : instance, sheet, state);
                 });
             } catch (Exception | LinkageError e) {
-                runOnUiThread(() -> fail(e));
+                runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) fail(e); });
             }
         }).start();
     }
@@ -266,7 +267,7 @@ public final class TyModulePageActivity extends Activity {
     }
 
     private void fail(Throwable e) {
-        if (failed || isFinishing()) return;
+        if (failed || isFinishing() || isDestroyed()) return;
         failed = true;
         ModuleErrors.show(this, "模块打开失败",
                 ModuleErrors.describe(
@@ -445,7 +446,7 @@ public final class TyModulePageActivity extends Activity {
          */
         @Override
         public void openContent(JSONObject item) {
-            if (item == null || destroyed) return;
+            if (item == null || !alive()) return;
             try {
                 if (ModuleContent.dispatchItem(TyModulePageActivity.this, item)) return;
             } catch (Throwable e) {
@@ -494,12 +495,12 @@ public final class TyModulePageActivity extends Activity {
 
         @Override
         public void openPage(String route, String instanceId) {
-            if (!destroyed) push(route == null ? "" : route, instanceId, false, null);
+            if (alive()) push(route == null ? "" : route, instanceId, false, null);
         }
 
         @Override
         public void openSheet(String route, String instanceId) {
-            if (!destroyed) push(route == null ? "" : route, instanceId, true, null);
+            if (alive()) push(route == null ? "" : route, instanceId, true, null);
         }
 
         @Override
@@ -511,12 +512,14 @@ public final class TyModulePageActivity extends Activity {
         /** 直达宿主详情/播放页；sourceKey 为站 key（含 module: 键）。 */
         @Override
         public void openDetail(String sourceKey, String mediaId, String title, String poster) {
+            if (!alive()) return;
             VideoActivity.start(TyModulePageActivity.this, sourceKey, mediaId, title, poster);
         }
 
         /** 直接链接走宿主推送播放（标题由链接解析，宿主推送入口不单独收标题）。 */
         @Override
         public void play(String url, String title) {
+            if (!alive()) return;
             if (TextUtils.isEmpty(url)) {
                 message("播放地址为空");
                 return;
@@ -538,9 +541,14 @@ public final class TyModulePageActivity extends Activity {
             return true;
         }
 
+        /** 第一百零六刀：会话与页面双守卫，异步回调后不弹 Dialog/Toast、不启动页面。 */
+        private boolean alive() {
+            return !destroyed && !isFinishing() && !isDestroyed();
+        }
+
         @Override
         public void message(String text) {
-            if (!destroyed && text != null)
+            if (alive() && text != null)
                 Toast.makeText(TyModulePageActivity.this, text, Toast.LENGTH_SHORT).show();
         }
 
@@ -591,6 +599,7 @@ public final class TyModulePageActivity extends Activity {
         /** 第一百零三刀：桌面快捷，route 取 desktopRoute/tabs 首个/空。 */
         @Override
         public void requestDesktopShortcut() {
+            if (!alive()) return;
             ModuleHost103.requestDesktopShortcut(TyModulePageActivity.this, reg, item);
         }
 
@@ -650,6 +659,7 @@ public final class TyModulePageActivity extends Activity {
 
         @Override
         public void launch(Intent intent, Consumer<ExternalResult> result) {
+            if (!alive()) return;
             // 第一百刀：仓库模块把安装拼成 vodplus://module?url=… 隐式 VIEW 交给宿主，
             // 设计上假设当前宿主就是该 scheme 注册者。天扬不拦截时系统解析给唯一注册者
             // 影视➕，模块就装去了影视➕。这里确定性接回天扬自己的安装流程
@@ -663,7 +673,7 @@ public final class TyModulePageActivity extends Activity {
             }
             int code = nextRequestCode++;
             pendingLaunch.put(code, value -> {
-                if (!destroyed && result != null) result.accept(value);
+                if (alive() && result != null) result.accept(value);
             });
             try {
                 startActivityForResult(intent, code);
@@ -676,15 +686,17 @@ public final class TyModulePageActivity extends Activity {
 
         @Override
         public void permissions(String[] permissions, Consumer<Map<String, Boolean>> result) {
+            if (!alive()) return;
             int code = nextRequestCode++;
             pendingPerm.put(code, value -> {
-                if (!destroyed && result != null) result.accept(value);
+                if (alive() && result != null) result.accept(value);
             });
             requestPermissions(permissions, code);
         }
 
         @Override
         public void dialog(String title, View content, String action, Runnable confirm) {
+            if (!alive()) return;
             AlertDialog.Builder builder = new AlertDialog.Builder(TyModulePageActivity.this)
                     .setTitle(title);
             if (content != null) {
@@ -703,6 +715,7 @@ public final class TyModulePageActivity extends Activity {
 
         @Override
         public void choose(String title, String[] items, IntConsumer result) {
+            if (!alive()) return;
             new AlertDialog.Builder(TyModulePageActivity.this)
                     .setTitle(title)
                     .setItems(items, (d, w) -> {
@@ -713,6 +726,7 @@ public final class TyModulePageActivity extends Activity {
 
         @Override
         public void actions(String title, String[] items, Drawable[] icons, IntConsumer result) {
+            if (!alive()) return;
             // 图标菜单用列表行呈现，顺序与回调下标一致；无图标时等同 choose。
             if (icons == null) {
                 choose(title, items, result);
@@ -732,16 +746,16 @@ public final class TyModulePageActivity extends Activity {
         @Override
         public <T> void request(Callable<T> action, Consumer<T> success,
                                 Consumer<Throwable> failure) {
-            if (destroyed) return;
+            if (!alive()) return;
             executor.execute(() -> {
                 try {
                     T value = action.call();
                     runOnUiThread(() -> {
-                        if (!destroyed && success != null) success.accept(value);
+                        if (alive() && success != null) success.accept(value);
                     });
                 } catch (Throwable e) {
                     runOnUiThread(() -> {
-                        if (!destroyed && failure != null) failure.accept(e);
+                        if (alive() && failure != null) failure.accept(e);
                     });
                 }
             });

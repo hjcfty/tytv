@@ -232,6 +232,7 @@ public final class ModuleHost103 {
 
     /** 长按底栏「应用」：列出已启用且开关打开的模块标签，点开对应 route。 */
     public static void showModuleTabs(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         ModuleRegistry reg = new ModuleRegistry(activity);
         ensure(activity, reg);
         List<ModuleRegistry.Item> candidates = new ArrayList<>();
@@ -422,6 +423,8 @@ public final class ModuleHost103 {
      */
     static void requestDesktopShortcut(Activity activity, ModuleRegistry reg,
                                        ModuleRegistry.Item item) {
+        // 第一百零六刀：添加桌面常在后台加载后回调，页面已销毁不再 Toast。
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         ensure(activity, reg);
         String route = item.desktopRoute == null ? "" : item.desktopRoute;
         if (route.isEmpty()) {

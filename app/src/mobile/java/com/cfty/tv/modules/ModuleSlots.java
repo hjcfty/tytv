@@ -295,7 +295,8 @@ public final class ModuleSlots {
     }
 
     private static void openAction(Mount mount, Decl decl, boolean sheet) {
-        if (mount.destroyed) return;
+        if (mount.destroyed || mount.activity.isFinishing()
+                || mount.activity.isDestroyed()) return;
         try {
             // selection 静态注入：TyModulePageActivity.onCreate 取走，
             // 页面经 PageHost.selection() 读 site/id/title/poster/doubanId/detail。
@@ -414,7 +415,8 @@ public final class ModuleSlots {
     private static void finishInline(Mount mount) {
         try {
             mount.activity.runOnUiThread(() -> {
-                if (--mount.pendingInline > 0 || mount.destroyed || mount.hasButtons) return;
+                if (--mount.pendingInline > 0 || mount.destroyed || mount.hasButtons
+                        || mount.activity.isFinishing() || mount.activity.isDestroyed()) return;
                 for (InlineSlot slot : mount.slots)
                     if (slot.frame.getVisibility() == View.VISIBLE) return;
                 if (mount.container != null) mount.container.setVisibility(View.GONE);
@@ -572,7 +574,9 @@ public final class ModuleSlots {
         }
 
         private boolean alive() {
-            return !destroyed && !mount.destroyed;
+            // 第一百零六刀：宿主 Activity 已退出/销毁时同样不弹不跳。
+            return !destroyed && !mount.destroyed
+                    && !mount.activity.isFinishing() && !mount.activity.isDestroyed();
         }
 
         @Override

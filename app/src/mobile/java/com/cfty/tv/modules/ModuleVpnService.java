@@ -119,6 +119,11 @@ public final class ModuleVpnService extends VpnService {
         return new VpnControl() {
             @Override
             public void start(Bundle options, Consumer<Boolean> accepted) {
+                // 第一百零六刀：页面已退出/销毁时不弹 Toast、不拉系统授权页。
+                if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+                    if (accepted != null) accepted.accept(false);
+                    return;
+                }
                 if (!kindHasVpn(item)) {
                     Toast.makeText(activity, "模块未声明 VPN 能力", Toast.LENGTH_SHORT).show();
                     if (accepted != null) accepted.accept(false);
