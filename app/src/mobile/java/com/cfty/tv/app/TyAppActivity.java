@@ -1000,7 +1000,7 @@ public class TyAppActivity extends Activity {
         return e;
     }
 
-    private TextView tabButton(String label, boolean module) {
+    private TextView appTabButton(String label, boolean module) {
         TextView b = text(label, 16, FG, true);
         b.setGravity(Gravity.CENTER);
         b.setOnClickListener(v -> {
@@ -1058,8 +1058,8 @@ public class TyAppActivity extends Activity {
         tabRow.setBackground(rounded(CHIP_BG, 14));
         applyRoundedOutline(tabRow, 14);
         tabRow.setPadding(dp(4), dp(4), dp(4), dp(4));
-        tabLocalBtn = tabButton("本地源", false);
-        tabModuleBtn = tabButton("模块插件", true);
+        tabLocalBtn = appTabButton("本地源", false);
+        tabModuleBtn = appTabButton("模块插件", true);
         tabRow.addView(tabLocalBtn, new LinearLayout.LayoutParams(0, dp(44), 1));
         tabRow.addView(tabModuleBtn, new LinearLayout.LayoutParams(0, dp(44), 1));
         LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1327,7 +1327,7 @@ public class TyAppActivity extends Activity {
         return t;
     }
 
-    private TextView tabButton(String s, boolean selected) {
+    private TextView appTabButton(String s, boolean selected) {
         TextView t = text(s, 15, Color.WHITE, true);
         t.setGravity(Gravity.CENTER);
         paintTab(t, selected);
@@ -3804,7 +3804,7 @@ public class TyAppActivity extends Activity {
         TextView[] typeBtns = new TextView[typeNames.length];
         for (int i = 0; i < typeNames.length; i++) {
             String t = typeNames[i];
-            typeBtns[i] = tabButton(t, i == 0);
+            typeBtns[i] = appTabButton(t, i == 0);
             typeBtns[i].setOnClickListener(v -> {
                 pasteType[0] = t;
                 for (int j = 0; j < typeNames.length; j++) paintTab(typeBtns[j], typeNames[j].equals(t));

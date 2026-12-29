@@ -26,7 +26,7 @@ public final class TyModuleActivity extends Activity {
     @Override public void startActivityForResult(Intent intent,int requestCode){
         if(host!=null)host.startActivityForResult(intent,requestCode);
         else super.startActivityForResult(intent,requestCode);}
-    @Override public void runOnUiThread(Runnable r){
+    private void uiThread(Runnable r){
         if(host!=null)host.runOnUiThread(r);else super.runOnUiThread(r);}
     @Override public boolean isFinishing(){return host!=null?host.isFinishing():super.isFinishing();}
     @Override public boolean isDestroyed(){return host!=null?host.isDestroyed():super.isDestroyed();}
@@ -90,7 +90,7 @@ public final class TyModuleActivity extends Activity {
                         if(total>200L*1024*1024)throw new IOException("模块包超过 200MB，已停止下载");
                         out.write(b,0,n);}}
                 ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
-                runOnUiThread(()->{if(alive())trust(tmp,pack);else tmp.delete();});
+                uiThread(()->{if(alive())trust(tmp,pack);else tmp.delete();});
             }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"下载或验签失败",
                 "模块没有下载成功或没有通过校验，未安装。可以检查网络后在仓库里重新点安装。",ex));}
         }).start();
@@ -99,7 +99,7 @@ public final class TyModuleActivity extends Activity {
     /** 第一百零六刀：异步回调统一守卫——页面已退出/销毁时不再弹
      *  Dialog/Toast、不再启动页面，防 BadTokenException 崩溃。 */
     private boolean alive(){return !isFinishing()&&!isDestroyed();}
-    private void ui(Runnable r){runOnUiThread(()->{if(alive())r.run();});}
+    private void ui(Runnable r){uiThread(()->{if(alive())r.run();});}
     private void palette(){light=getSharedPreferences("ty_app_theme",0).getBoolean("light",true);
         if(light){BG=0xFFF7F7F9;CARD=Color.WHITE;FG=0xFF222222;FG2=0xFF777777;CHIP=0xFFF0F0F2;STROKE=0xFFE3E3E8;}
         else{BG=0xFF23232E;CARD=0xFF33333F;FG=Color.WHITE;FG2=0xFFAAAAAA;CHIP=0xFF3D3D4A;STROKE=0xFF444452;}}
@@ -565,7 +565,7 @@ public final class TyModuleActivity extends Activity {
                 try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
                     byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
                 ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
-                runOnUiThread(()->{if(alive())trust(tmp,pack);else tmp.delete();});
+                uiThread(()->{if(alive())trust(tmp,pack);else tmp.delete();});
             }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"验签失败",
                 "模块包没有通过校验，未安装。文件可能已损坏，或不是有效的 .vpm 模块包。",ex));}
         }).start();
