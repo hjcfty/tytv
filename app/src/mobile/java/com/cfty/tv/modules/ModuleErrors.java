@@ -24,7 +24,7 @@ final class ModuleErrors {
     }
 
     static void show(Activity activity, String title, String stage, Throwable error) {
-        show(activity, title, describe(stage, error), null);
+        show(activity, title, describe(stage, error), (Runnable) null);
     }
 
     static void show(Activity activity, String title, String message, Runnable onConfirm) {

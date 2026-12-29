@@ -84,7 +84,7 @@ public final class TyModuleActivity extends Activity {
         if(old!=null&&!old.signer.equals(pack.signer)&&!pack.signer.equals(pack.previousSigner))msg+="\n\n警告：与已安装版发布者不同！";
         if(old!=null&&m.versionCode<old.versionCode){tmp.delete();
             ModuleErrors.show(this,"拒绝降级安装","已安装版本 "+old.version+"（"+old.versionCode+"），"
-                +"导入版本 "+m.version+"（"+m.versionCode+"）更低，未安装。",null);return;}
+                +"导入版本 "+m.version+"（"+m.versionCode+"）更低，未安装。",(Runnable)null);return;}
         new AlertDialog.Builder(this).setTitle("确认安装模块").setMessage(msg)
             .setNegativeButton("取消",(d,w)->tmp.delete())
             .setPositiveButton("信任并安装",(d,w)->install(tmp,pack)).show();
