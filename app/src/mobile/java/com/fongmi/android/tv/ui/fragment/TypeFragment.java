@@ -226,7 +226,7 @@ public class TypeFragment extends BaseFragment implements CustomScroller.Callbac
                 item.setSite(getSite());
                 HistoryResumeCoordinator.openSelected(requireActivity(), getHistoryResumeCid(), getHistoryResumeKey(), getHistoryResumeTargetCid(), item);
             } else {
-                VideoActivity.start(requireActivity(), getKey(), item.getId(), item.getName(), item.getPic(), isFolder() ? item.getName() : null);
+                VideoActivity.startItem(requireActivity(), getKey(), item, false, null, null, isFolder() ? item.getName() : null);
             }
         }
     }

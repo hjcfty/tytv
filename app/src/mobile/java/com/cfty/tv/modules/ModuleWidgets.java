@@ -1,5 +1,6 @@
 package com.cfty.tv.modules;
 
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
@@ -17,17 +18,22 @@ import android.widget.TextView;
 
 import androidx.core.graphics.PathParser;
 
+import com.fongmi.android.tv.ui.activity.SearchActivity;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.vodplus.module.MediaCard;
 import com.fongmi.vodplus.module.PageWidgets;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.util.List;
 import java.util.function.IntConsumer;
 
 /**
  * 第九十九刀：PageHost.widgets() 真实现。配色跟随天扬应用红白/黑色主题，
- * 不复制点播页布局代码；recommendations 保持 SDK 默认 null（未接推荐网格，
- * 不假装）。分类栏为横滑标签，选中天扬红。
+ * 不复制点播页布局代码。分类栏为横滑标签，选中天扬红。
+ * 第一百零二刀：recommendations 横滑卡片（图/标题/remarks），
+ * 点击按片名走宿主搜索，空列表返回 null。
  */
 final class ModuleWidgets implements PageWidgets {
 
@@ -180,6 +186,72 @@ final class ModuleWidgets implements PageWidgets {
         }
         scroll.addView(row);
         return scroll;
+    }
+
+    /**
+     * 第一百零二刀：详情推荐横滑卡片。cards 每项取 title/poster/remarks
+     * （兼容 name/pic/remark 等别名），无标题的卡跳过；一张可用卡都没有
+     * 返回 null 让调用方隐藏整区。点击按片名启动宿主搜索
+     * （SearchActivity.start(Activity, String)），站外 id 不参与取址。
+     */
+    @Override
+    public View recommendations(JSONArray cards) {
+        if (cards == null || cards.length() == 0) return null;
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(4), dp(6), dp(4), dp(6));
+        for (int i = 0; i < cards.length(); i++) {
+            JSONObject card = cards.optJSONObject(i);
+            if (card == null) continue;
+            String title = first(card, "title", "name", "vod_name");
+            if (title.isEmpty()) continue;
+            String poster = first(card, "poster", "pic", "vod_pic");
+            String remarks = first(card, "remarks", "remark", "vod_remarks");
+            View item = recommendationCard(title, poster, remarks);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(104), -2);
+            lp.rightMargin = dp(10);
+            row.addView(item, lp);
+        }
+        if (row.getChildCount() == 0) return null;
+        HorizontalScrollView scroll = new HorizontalScrollView(ctx);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(row);
+        return scroll;
+    }
+
+    private View recommendationCard(String title, String poster, String remarks) {
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(rounded(card, 12));
+        ImageView image = new ImageView(ctx);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackground(rounded(chip, 12));
+        root.addView(image, new LinearLayout.LayoutParams(-1, dp(140)));
+        if (!poster.isEmpty()) ImgUtil.load("", poster, image);
+        TextView titleView = text(title, Text.BODY);
+        titleView.setTextSize(14);
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleView.setPadding(dp(8), dp(6), dp(8), 0);
+        root.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+        TextView remarksView = text(remarks, Text.CAPTION);
+        remarksView.setSingleLine(true);
+        remarksView.setEllipsize(TextUtils.TruncateAt.END);
+        remarksView.setPadding(dp(8), dp(2), dp(8), dp(8));
+        remarksView.setVisibility(remarks.isEmpty() ? View.GONE : View.VISIBLE);
+        root.addView(remarksView, new LinearLayout.LayoutParams(-1, -2));
+        root.setOnClickListener(v -> {
+            if (ctx instanceof Activity activity) SearchActivity.start(activity, title);
+        });
+        return root;
+    }
+
+    private static String first(JSONObject object, String... keys) {
+        for (String key : keys) {
+            String value = object.optString(key).trim();
+            if (!value.isEmpty() && !"null".equals(value)) return value;
+        }
+        return "";
     }
 
     @Override

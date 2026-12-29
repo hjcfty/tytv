@@ -28,6 +28,9 @@ import com.fongmi.vodplus.module.PageHost;
 import com.fongmi.vodplus.module.PageProvider;
 import com.fongmi.vodplus.module.PageWidgets;
 import com.fongmi.vodplus.module.VpnControl;
+import com.fongmi.vodplus.module.content.ContentHost;
+
+import org.json.JSONObject;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -47,12 +50,23 @@ import java.util.function.IntConsumer;
  * edgeToEdge 安全区与监听、systemBars、themeColors、widgets、
  * openDetail/play 直达宿主详情与推送播放、request 随页面销毁取消回调、
  * launch/permissions 多请求按请求码分发且销毁后不回调。
- * 未接：slots/navigation/content 会话/openMedia/listen/showDialog 面板/
+ * 第一百零二刀：selection 静态注入（详情插槽底板）、openContent 先问
+ * ModuleContent 分发未接住才降级详情、sheet/inline 由 intent extra 决定。
+ * 未接：slots/navigation/openMedia/listen/showDialog 面板/
  * showCategories/showFilters/musicPlayer/playTrailer/桌面快捷方式/VPN，
  * 保持 SDK 默认抛错或返回 false，不假装。
  */
 public final class TyModulePageActivity extends Activity {
 
+    /**
+     * 第一百零二刀静态注入：打开底板/页面前由 ModuleSlots 设置影片快照，
+     * onCreate 取走并清空，避免串到下一个页面；页面经 PageHost.selection() 读取。
+     * 内容会话注入走 ModuleContent.pendingContent，不在此重复。
+     */
+    public static JSONObject pendingSelection;
+
+    private JSONObject selection;
+    private boolean inline;
     private ModuleRegistry reg;
     private ModuleRegistry.Item item;
     private ModuleEntry entry;
@@ -63,6 +77,9 @@ public final class TyModulePageActivity extends Activity {
     private final Map<Integer, Consumer<Map<String, Boolean>>> pendingPerm = new HashMap<>();
     private int nextRequestCode = 9710;
     private boolean failed;
+    // 第一百零二刀：内容处理器注入的会话（ModuleContent.pendingContent 取走后持有）。
+    private ModuleContent.Pending pending;
+    private boolean contentClosed;
     private int defaultStatusColor;
     private int defaultNavColor;
     private int defaultUiVisibility;
@@ -70,6 +87,11 @@ public final class TyModulePageActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        selection = pendingSelection;
+        pendingSelection = null;
+        inline = getIntent().getBooleanExtra("inline", false);
+        boolean sheet = getIntent().getBooleanExtra("sheet", false)
+                || "sheet".equals(getIntent().getStringExtra("presentation"));
         reg = new ModuleRegistry(this);
         widgets = new ModuleWidgets(this);
         defaultStatusColor = getWindow().getStatusBarColor();
@@ -85,13 +107,19 @@ public final class TyModulePageActivity extends Activity {
         }
         String route = getIntent().getStringExtra("route");
         String instance = getIntent().getStringExtra("instance");
+        pending = ModuleContent.takePendingContent(item.id);
         new Thread(() -> {
             try {
                 ModuleRuntime.Loaded loaded = ModuleRuntime.loadFull(this, reg, item);
                 entry = loaded.entry;
                 env = loaded.env;
-                runOnUiThread(() -> push(route == null ? "" : route,
-                        instance == null ? "" : instance, false, state));
+                runOnUiThread(() -> {
+                    // 内容会话已由 onContentOpen 给出页面，直接以它为根会话，
+                    // 不再走 provider.create(route, instance) 重建。
+                    if (pending != null) pushPage(pending.page, pending.instance, state);
+                    else push(route == null ? "" : route,
+                            instance == null ? "" : instance, sheet, state);
+                });
             } catch (Exception | LinkageError e) {
                 runOnUiThread(() -> fail(e));
             }
@@ -105,16 +133,40 @@ public final class TyModulePageActivity extends Activity {
                 fail(new IllegalStateException("模块没有页面"));
                 return;
             }
-            Session current = stack.peek();
-            if (current != null) current.hide();
             ModulePage page = provider.create(route, instance == null ? "" : instance);
             if (page == null) throw new IllegalStateException("模块页面为空 route=" + route);
-            Session session = new Session(page, instance, sheet);
-            stack.push(session);
-            session.build(state);
-            session.show();
+            pushSession(page, instance, sheet, state);
         } catch (RuntimeException | LinkageError e) {
             fail(e);
+        }
+    }
+
+    /** 第一百零二刀：内容处理器页面为根会话，PageHost.content() 返回其会话。 */
+    private void pushPage(ModulePage page, String instance, Bundle state) {
+        try {
+            if (page == null) throw new IllegalStateException("模块内容页面为空");
+            pushSession(page, instance, false, state);
+        } catch (RuntimeException | LinkageError e) {
+            fail(e);
+        }
+    }
+
+    private void pushSession(ModulePage page, String instance, boolean sheet, Bundle state) {
+        Session current = stack.peek();
+        if (current != null) current.hide();
+        Session session = new Session(page, instance, sheet);
+        if (pending != null && page == pending.page) session.contentHost = pending.content;
+        stack.push(session);
+        session.build(state);
+        session.show();
+    }
+
+    private void closeContent() {
+        if (pending == null || contentClosed) return;
+        contentClosed = true;
+        try {
+            pending.entry.onContentClose(pending.content);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -160,6 +212,7 @@ public final class TyModulePageActivity extends Activity {
     @Override
     protected void onDestroy() {
         while (!stack.isEmpty()) stack.poll().destroy();
+        closeContent();
         pendingLaunch.clear();
         pendingPerm.clear();
         super.onDestroy();
@@ -219,6 +272,7 @@ public final class TyModulePageActivity extends Activity {
     private final class Session implements PageHost {
         final ModulePage page;
         final String instance;
+        ContentHost contentHost;
         final boolean sheet;
         final ExecutorService executor = Executors.newCachedThreadPool();
         final List<Consumer<Rect>> insetsListeners = new ArrayList<>();
@@ -354,7 +408,44 @@ public final class TyModulePageActivity extends Activity {
         }
 
         @Override public ModuleEnvironment environment() { return env; }
+
+        /** 第一百零二刀：仅内容路由打开的根页面拥有本次会话。 */
+        @Override public ContentHost content() { return contentHost; }
         @Override public String instanceId() { return instance; }
+
+        /** 第一百零二刀：详情插槽底板带入的影片快照，无注入返回空对象。 */
+        @Override
+        public JSONObject selection() {
+            if (selection == null) return new JSONObject();
+            try {
+                return new JSONObject(selection.toString());
+            } catch (Throwable e) {
+                return selection;
+            }
+        }
+
+        /** 第一百零二刀：按 intent extra inline 返回，内嵌布局页面据此收紧高度。 */
+        @Override
+        public boolean isInlineSlot() {
+            return inline;
+        }
+
+        /**
+         * 第一百零二刀：先问内容分发（handlers 命中则 ModuleContent 接管打开
+         * 处理器页面），返回 true 不再降级；未接住或分发抛错时降级宿主详情，
+         * 不让点击没反应。
+         */
+        @Override
+        public void openContent(JSONObject item) {
+            if (item == null || destroyed) return;
+            try {
+                if (ModuleContent.dispatchItem(TyModulePageActivity.this, item)) return;
+            } catch (Throwable e) {
+                android.util.Log.w("TyModule", "openContent dispatch failed", e);
+            }
+            openDetail(item.optString("site"), item.optString("id"),
+                    item.optString("title"), item.optString("poster"));
+        }
 
         @Override
         public Map<String, Integer> themeColors() {

@@ -70,6 +70,14 @@ public class Vod implements Parcelable, Diffable<Vod> {
     private String vodTag;
     @SerializedName("action")
     private String action;
+    // 第一百零二刀：内容处理器透传字段。vod_player 声明内容类型/处理器，
+    // vod_mime 声明媒体类型，vod_extra 为源透传的附加 JSON 字符串。
+    @SerializedName("vod_player")
+    private String vodPlayer;
+    @SerializedName("vod_mime")
+    private String vodMime;
+    @SerializedName("vod_extra")
+    private com.google.gson.JsonElement vodExtra;
     @SerializedName("tmdb")
     private TmdbSourcePayload tmdb;
     @SerializedName("cate")
@@ -113,6 +121,11 @@ public class Vod implements Parcelable, Diffable<Vod> {
         this.style = in.readParcelable(Style.class.getClassLoader());
         this.vodFlags = in.createTypedArrayList(Flag.CREATOR);
         this.site = in.readParcelable(Site.class.getClassLoader());
+        // 第一百零二刀追加，顺序与 writeToParcel 末尾一致。
+        this.vodPlayer = in.readString();
+        this.vodMime = in.readString();
+        String extra = in.readString();
+        this.vodExtra = extra == null ? null : com.google.gson.JsonParser.parseString(extra);
     }
 
     public static Vod objectFrom(String str) {
@@ -231,6 +244,55 @@ public class Vod implements Parcelable, Diffable<Vod> {
         if (!TextUtils.isEmpty(action)) return action;
         if ("action".equals(getTag()) && !TextUtils.isEmpty(getId()) && getId().trim().startsWith("{")) return getId();
         return "";
+    }
+
+    public String getPlayer() {
+        return TextUtils.isEmpty(vodPlayer) ? "" : vodPlayer.trim();
+    }
+
+    public void setPlayer(String vodPlayer) {
+        this.vodPlayer = vodPlayer;
+    }
+
+    public String getVodPlayer() {
+        return getPlayer();
+    }
+
+    public void setVodPlayer(String vodPlayer) {
+        this.vodPlayer = vodPlayer;
+    }
+
+    public String getMime() {
+        return TextUtils.isEmpty(vodMime) ? "" : vodMime.trim();
+    }
+
+    public void setMime(String vodMime) {
+        this.vodMime = vodMime;
+    }
+
+    public String getVodMime() {
+        return getMime();
+    }
+
+    public void setVodMime(String vodMime) {
+        this.vodMime = vodMime;
+    }
+
+    public String getExtra() {
+        return vodExtra == null || vodExtra.isJsonNull() ? "" : vodExtra.toString();
+    }
+
+    public void setExtra(String vodExtra) {
+        this.vodExtra = TextUtils.isEmpty(vodExtra) ? null
+                : com.google.gson.JsonParser.parseString(vodExtra);
+    }
+
+    public String getVodExtra() {
+        return getExtra();
+    }
+
+    public void setVodExtra(String vodExtra) {
+        setExtra(vodExtra);
     }
 
     public TmdbSourcePayload getTmdb() {
@@ -392,6 +454,9 @@ public class Vod implements Parcelable, Diffable<Vod> {
         dest.writeParcelable(this.style, flags);
         dest.writeTypedList(this.vodFlags);
         dest.writeParcelable(this.site, flags);
+        dest.writeString(this.vodPlayer);
+        dest.writeString(this.vodMime);
+        dest.writeString(getExtra());
     }
 
     @Override

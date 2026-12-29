@@ -727,6 +727,16 @@ private int mAudioBackgroundRandomNonce;
         start(activity, key, id, name, pic, null, true, (TmdbItem) null, wallPic, null, searchKeyword);
     }
 
+    /** 第102刀：分类/搜索点击带条目快照，显式 vod_player 先问模块内容处理器。 */
+    public static void startItem(Activity activity, String key, Vod item, boolean collect,
+                                 String wallPic, String searchKeyword, String mark) {
+        if (item != null && com.cfty.tv.modules.ModuleContent.dispatch(activity, key,
+                item.getId(), item.getName(), item.getPic(), item.getRemarks(),
+                item.getVodPlayer(), item.getVodExtra(), item.getVodMime())) return;
+        if (collect) collect(activity, key, item.getId(), item.getName(), item.getPic(), wallPic, searchKeyword);
+        else start(activity, key, item.getId(), item.getName(), item.getPic(), mark);
+    }
+
     private static boolean canOpenLegacyTmdbDetail(String key, String id) {
         if (TextUtils.isEmpty(key)) return false;
         if (SiteApi.PUSH.equals(key)) return TmdbSitePolicy.isEnabled(key, id);
@@ -780,7 +790,9 @@ private int mAudioBackgroundRandomNonce;
     }
 
     private static boolean dispatchToContentHandler(Activity activity, String url, String title) {
-        return com.fongmi.android.tv.content.ContentDispatcher.dispatchUrl(activity, url, title);
+        if (com.fongmi.android.tv.content.ContentDispatcher.dispatchUrl(activity, url, title)) return true;
+        // 第102刀：现有处理器都不接管时才问模块内容处理器（只认非视频文档后缀）。
+        return com.cfty.tv.modules.ModuleContent.dispatchUrl(activity, url, title);
     }
 
     public static void start(Activity activity, String key, String id, String name) {
@@ -841,6 +853,9 @@ private int mAudioBackgroundRandomNonce;
         ImgUtil.preload(activity, pic);
         if (Setting.isPlaybackArtworkWall() && !TextUtils.isEmpty(wallPic) && !TextUtils.equals(wallPic, pic)) ImgUtil.preload(activity, wallPic);
         if (dispatchToContentHandler(activity, key, id, name, pic, mark)) return;
+        // 第102刀：现有处理器之后才问模块内容处理器（站名标签/条目后缀匹配，
+        // 普通视频条目不命中、原链路不变；显式 vod_player 走 startItem）。
+        if (com.cfty.tv.modules.ModuleContent.dispatch(activity, key, id, name, pic, mark, null, null, null)) return;
         startSkippingDispatch(activity, key, id, name, pic, mark, collect, tmdbItem, wallPic, content, searchKeyword, keepKey);
     }
 
@@ -2647,6 +2662,47 @@ private int mAudioBackgroundRandomNonce;
         getDetail();
     }
 
+    private android.view.View mModuleSlotsView;
+
+    /** 第102刀：详情插槽挂滚动容器末尾；换片先销毁旧插槽，无插槽不占位。 */
+    private void mountModuleSlots(Vod item) {
+        try {
+            if (mModuleSlotsView != null) {
+                com.cfty.tv.modules.ModuleSlots.destroy(mModuleSlotsView);
+                if (mModuleSlotsView.getParent() instanceof ViewGroup parent) parent.removeView(mModuleSlotsView);
+                mModuleSlotsView = null;
+            }
+            org.json.JSONObject media = new org.json.JSONObject();
+            media.put("site", getKey());
+            media.put("id", getId());
+            media.put("title", item.getName());
+            media.put("poster", item.getPic());
+            media.put("year", item.getYear());
+            media.put("type", item.getTypeName());
+            media.put("director", item.getDirector());
+            media.put("actors", item.getActor());
+            media.put("description", item.getContent());
+            org.json.JSONArray lines = new org.json.JSONArray();
+            for (com.fongmi.android.tv.bean.Flag flag : item.getFlags()) {
+                org.json.JSONObject line = new org.json.JSONObject();
+                line.put("name", flag.getFlag());
+                org.json.JSONArray episodes = new org.json.JSONArray();
+                for (com.fongmi.android.tv.bean.Episode episode : flag.getEpisodes()) episodes.put(episode.getName());
+                line.put("episodes", episodes);
+                lines.put(line);
+            }
+            media.put("lines", lines);
+            android.view.View slots = com.cfty.tv.modules.ModuleSlots.mount(this, media);
+            if (slots != null && mBinding.scroll.getChildCount() > 0
+                    && mBinding.scroll.getChildAt(0) instanceof ViewGroup container) {
+                container.addView(slots, new ViewGroup.LayoutParams(-1, -2));
+                mModuleSlotsView = slots;
+            }
+        } catch (Throwable ignored) {
+            // 插槽失败绝不影响详情页本身。
+        }
+    }
+
     private void setDetail(Result result) {
         if (result == null || isFinishing() || isDestroyed()) return;
         long cost = System.currentTimeMillis() - detailStartTime;
@@ -2752,6 +2808,7 @@ private int mAudioBackgroundRandomNonce;
         updateTmdbKeepState();
         setText(item);
         updateKeep();
+        mountModuleSlots(item);
         if (tmdbMode) showDetailContent();
 
         // TMDB 增强：全局开关启用或 Intent 传入 TmdbItem 时触发
@@ -10156,6 +10213,10 @@ private void checkOrientation() {
 
     @Override
     protected void onDestroy() {
+        if (mModuleSlotsView != null) {
+            com.cfty.tv.modules.ModuleSlots.destroy(mModuleSlotsView);
+            mModuleSlotsView = null;
+        }
         mDanmakuRetired = true;
         invalidateAutoDanmaku();
         if (mCustomButtonPlayer != null) {

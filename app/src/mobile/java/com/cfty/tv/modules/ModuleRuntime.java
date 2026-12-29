@@ -8,6 +8,7 @@ import com.fongmi.vodplus.module.HostServices;
 import com.fongmi.vodplus.module.ModuleEntry;
 import com.fongmi.vodplus.module.ModuleEnvironment;
 import com.fongmi.vodplus.module.ModuleSource;
+import com.fongmi.vodplus.module.catalog.CatalogHost;
 
 import java.io.*;
 import java.net.HttpURLConnection;
@@ -130,9 +131,14 @@ final class ModuleRuntime {
         public File archive() { return archive; }
         public HostServices host() { return this; }
 
+        /** 第一百零二刀：内容目录只读（见 ModuleCatalog），写操作与直播未接入。 */
+        public CatalogHost catalog() { return new ModuleCatalog(); }
+
         /**
          * 只声明真做完的：lifecycle（启停/安装/卸载/hostReady）、engine 分发、
-         * page.toolbar、page.edgeToEdge、ui.themeColors。
+         * page.toolbar、page.edgeToEdge、ui.themeColors，
+         * 以及 catalog/history/favorites 只读（写操作与 catalog.live 未接，
+         * 对应方法抛 UnsupportedOperationException，不声明 catalog.live）。
          * tasks/network.events/vpn.restore/slots/content.handlers/dialogs/
          * skin.exclusive/ui.bundled/config.module/content.music/player.* 等未接，
          * 一律 false，对应 SDK 方法保持默认抛错/false，不假装。
@@ -141,7 +147,9 @@ final class ModuleRuntime {
             if (feature == null) return false;
             return switch (feature) {
                 case "lifecycle", "engine", "page.toolbar", "page.edgeToEdge",
-                        "ui.themeColors" -> true;
+                        "ui.themeColors", "catalog", "history", "favorites",
+                        "detail.slots", "detail.comment.actions",
+                        "detail.recommendations", "content.handlers" -> true;
                 default -> false;
             };
         }

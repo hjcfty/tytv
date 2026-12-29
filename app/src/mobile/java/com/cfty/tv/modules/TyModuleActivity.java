@@ -146,6 +146,7 @@ public final class TyModuleActivity extends Activity {
             item.id=m.id;item.name=m.name;item.version=m.version;item.versionCode=m.versionCode;item.kind=m.kind;
             item.entry=m.entry;item.desktopRoute=m.desktopRoute;item.signer=pack.signer;item.digest=pack.digest;
             item.enabled=old==null||old.enabled;item.lifecycle=m.lifecycle;
+            item.declarations=declarationsOf(m);
             File archive=reg.archive(item);File root=reg.root(item);
             try{
                 archive.getParentFile().mkdirs();
@@ -192,6 +193,17 @@ public final class TyModuleActivity extends Activity {
                 runOnUiThread(()->{render();ModuleErrors.show(this,"安装失败",stage,ex);});
             }finally{tmp.setWritable(true);tmp.delete();}
         }).start();
+    }
+    /** 第一百零二刀：把清单 detailSlots+handlers 数组拼成 JSON 存注册表，
+     *  内容分发/详情插槽直接读声明，不必每次打开 .vpm。无声明存空数组。 */
+    private static String declarationsOf(ModuleManifest m){
+        try{org.json.JSONObject o=new org.json.JSONObject();
+            org.json.JSONArray slots=m.json.optJSONArray("detailSlots");
+            org.json.JSONArray handlers=m.json.optJSONArray("handlers");
+            o.put("detailSlots",slots==null?new org.json.JSONArray():slots);
+            o.put("handlers",handlers==null?new org.json.JSONArray():handlers);
+            return o.toString();
+        }catch(Exception ex){return "";}
     }
     private void toast(String t){Toast.makeText(this,t,Toast.LENGTH_LONG).show();}
 }

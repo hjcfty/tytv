@@ -9,10 +9,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 /** 第九十七刀：模块注册表，已装索引/指纹/启停/数据目录，存应用私有目录。
- *  第九十九刀：持久化 lifecycle 声明；卸载连同隔离偏好一起删（数据语义不变）。 */
+ *  第九十九刀：持久化 lifecycle 声明；卸载连同隔离偏好一起删（数据语义不变）。
+ *  第一百零二刀：持久化 declarations（detailSlots+handlers），内容分发免读包。 */
 final class ModuleRegistry {
     static final class Item {
         String id, name, version, kind, entry, desktopRoute, signer, digest;
+        /** 第一百零二刀：清单 detailSlots+handlers 声明的 JSON 字符串，安装时写入。 */
+        String declarations = "";
         int versionCode;
         boolean enabled = true;
         boolean lifecycle;
@@ -29,6 +32,7 @@ final class ModuleRegistry {
             o.put("versionCode", versionCode); o.put("kind", kind); o.put("entry", entry);
             o.put("desktopRoute", desktopRoute); o.put("signer", signer);
             o.put("digest", digest); o.put("enabled", enabled); o.put("lifecycle", lifecycle);
+            o.put("declarations", declarations == null ? "" : declarations);
             return o;
         }
 
@@ -40,6 +44,7 @@ final class ModuleRegistry {
             i.desktopRoute = o.optString("desktopRoute"); i.signer = o.optString("signer");
             i.digest = o.optString("digest"); i.enabled = o.optBoolean("enabled", true);
             i.lifecycle = o.optBoolean("lifecycle", false);
+            i.declarations = o.optString("declarations");
             return i;
         }
     }

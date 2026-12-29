@@ -570,7 +570,7 @@ public class CollectFragment extends BaseFragment implements MenuProvider, Colle
         }
         String pic = item.getPic().isEmpty() ? getPic() : item.getPic();
         if (isHistoryResume()) HistoryResumeCoordinator.openSelected(requireActivity(), getHistoryResumeCid(), getHistoryResumeKey(), getHistoryResumeTargetCid(), item);
-        else VideoActivity.collect(requireActivity(), item.getSiteKey(), item.getId(), item.getName(), pic, getWallPic(), getKeyword());
+        else VideoActivity.startItem(requireActivity(), item.getSiteKey(), item, true, getWallPic(), getKeyword(), null);
     }
 
     /** 点开本地聚合结果：切当前站到该本地源并应用来源环境，详情/播放与应用页点开一致。 */
