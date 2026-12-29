@@ -484,6 +484,17 @@ public final class TyModulePageActivity extends Activity {
 
         @Override
         public void launch(Intent intent, Consumer<ExternalResult> result) {
+            // 第一百刀：仓库模块把安装拼成 vodplus://module?url=… 隐式 VIEW 交给宿主，
+            // 设计上假设当前宿主就是该 scheme 注册者。天扬不拦截时系统解析给唯一注册者
+            // 影视➕，模块就装去了影视➕。这里确定性接回天扬自己的安装流程
+            // （下载→验签→信任确认），不外发；其余 Intent 照常。
+            android.net.Uri data = intent == null ? null : intent.getData();
+            if (data != null && "vodplus".equals(data.getScheme())
+                    && "module".equals(data.getHost())) {
+                Intent install = new Intent(TyModulePageActivity.this, TyModuleActivity.class);
+                install.setData(data);
+                intent = install;
+            }
             int code = nextRequestCode++;
             pendingLaunch.put(code, value -> {
                 if (!destroyed && result != null) result.accept(value);

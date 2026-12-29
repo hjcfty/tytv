@@ -235,11 +235,22 @@
             android:stopWithTask="false" />
 
 
+        <!-- 第一百刀：接住 vodplus://module?url=… 安装交接（仓库模块经 PageHost.launch
+             发出，天扬未接时系统默认给了影视➕）。外部链接打开时与影视➕并列供用户选，
+             进来仍走下载→验签→信任确认，不绕过。 -->
         <activity
             android:name="com.cfty.tv.modules.TyModuleActivity"
-            android:exported="false"
+            android:exported="true"
+            android:launchMode="singleTop"
             android:label="模块插件"
-            android:parentActivityName="com.cfty.tv.app.TyAppActivity" />
+            android:parentActivityName="com.cfty.tv.app.TyAppActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="vodplus" android:host="module" />
+            </intent-filter>
+        </activity>
 
         <activity
             android:name="com.cfty.tv.modules.TyModulePageActivity"

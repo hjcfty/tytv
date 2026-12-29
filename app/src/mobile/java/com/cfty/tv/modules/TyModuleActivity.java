@@ -1,12 +1,44 @@
 package com.cfty.tv.modules;
 import android.app.Activity;import android.app.AlertDialog;import android.content.*;import android.graphics.Color;import android.graphics.drawable.GradientDrawable;import android.net.Uri;import android.os.Bundle;import android.view.*;import android.widget.*;
 import com.fongmi.vodplus.module.ModuleEntry;
-import java.io.*;import java.util.*;
+import java.io.*;import java.net.*;import java.util.*;
 /** 第九十七刀：模块插件页，红白/黑色跟随天扬应用主题。安装 .vpm 先验签再弹信任确认。 */
 public final class TyModuleActivity extends Activity {
     private static final int RED=0xFFEC4141;
     private int BG,CARD,FG,FG2,CHIP,STROKE;private ModuleRegistry reg;private LinearLayout list;
-    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);palette();build();}
+    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);palette();build();handleInstallIntent(getIntent());}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleInstallIntent(intent);}
+    /** 第一百刀：接 vodplus://module?url=… 交接。只认 http/https 下载地址，
+     *  下载到私有 cache 后走与手动导入同一条验签→信任确认→安装链，不绕过。 */
+    private void handleInstallIntent(Intent intent){
+        if(intent==null||intent.getData()==null)return;
+        Uri data=intent.getData();
+        if(!"vodplus".equals(data.getScheme())||!"module".equals(data.getHost()))return;
+        String url=data.getQueryParameter("url");
+        if(url==null||!(url.startsWith("https://")||url.startsWith("http://"))){
+            ModuleErrors.show(this,"安装链接无效","模块安装链接缺少有效的下载地址，未安装。",(Runnable)null);return;}
+        toast("正在下载模块…");
+        new Thread(()->{
+            File tmp=new File(getCacheDir(),"install-"+System.currentTimeMillis()+".vpm");
+            try{
+                HttpURLConnection conn=(HttpURLConnection)new URL(url).openConnection();
+                conn.setConnectTimeout(15000);conn.setReadTimeout(60000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent","okhttp/5.4.0");
+                int code=conn.getResponseCode();
+                if(code<200||code>=300)throw new IOException("下载失败，服务器返回 "+code);
+                long total=0;
+                try(InputStream in=conn.getInputStream();FileOutputStream out=new FileOutputStream(tmp)){
+                    byte[]b=new byte[8192];int n;
+                    while((n=in.read(b))>=0){total+=n;
+                        if(total>200L*1024*1024)throw new IOException("模块包超过 200MB，已停止下载");
+                        out.write(b,0,n);}}
+                ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
+                runOnUiThread(()->trust(tmp,pack));
+            }catch(Exception ex){tmp.delete();runOnUiThread(()->ModuleErrors.show(this,"下载或验签失败",
+                "模块没有下载成功或没有通过校验，未安装。可以检查网络后在仓库里重新点安装。",ex));}
+        }).start();
+    }
     @Override protected void onResume(){super.onResume();if(list!=null)render();}
     private void palette(){boolean light=getSharedPreferences("ty_app_theme",0).getBoolean("light",true);
         if(light){BG=0xFFF7F7F9;CARD=Color.WHITE;FG=0xFF222222;FG2=0xFF777777;CHIP=0xFFF0F0F2;STROKE=0xFFE3E3E8;}
@@ -133,7 +165,7 @@ public final class TyModuleActivity extends Activity {
                     if(item.enabled&&ModuleRuntime.markReady(item))e.onHostReady();
                 }
                 ModuleSources.syncSites(this);
-                runOnUiThread(()->{toast("已安装 "+m.name);render();});
+                runOnUiThread(()->{setResult(RESULT_OK);toast("已安装 "+m.name);render();});
             }catch(Exception|LinkageError ex){
                 ModuleRuntime.evict(item.id);
                 // 回滚注册表：全新安装移除条目，换版恢复旧条目，站表随之同步。
