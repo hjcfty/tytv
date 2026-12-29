@@ -249,7 +249,14 @@ public final class TyModulePageActivity extends Activity {
         handleBack();
     }
 
+    // 第一百一十刀：正在替模块点它自己的内部返回按钮时防重入。
+    private boolean clickingInternalBack;
+
     private void handleBack() {
+        if (clickingInternalBack) {
+            finish();
+            return;
+        }
         Session current = stack.peek();
         if (current != null && current.page != null) {
             try {
@@ -258,9 +265,68 @@ public final class TyModulePageActivity extends Activity {
                 fail(e);
                 return;
             }
+            // 第一百一十刀实证根因：仓库模块（org.vodplus.repohub 1.51.0）
+            // 详情不是 openPage 子页、也不重写 onBack，而是同一页面内
+            // installRoot GONE / installDetail VISIBLE 切换，宿主栈恒为
+            // 一层，第一百零九刀的 pop 永远轮不到，一按返回就 finish
+            // 回应用页。模块详情里自带可见的「‹ 返回」按钮（closeDetail），
+            // 只是没接 onBack。宿主在退栈/关页前，先替用户点当前页内容里
+            // 可见的内部返回按钮，走模块自己的返回动作；列表态详情已
+            // GONE、按钮不在可见子树里，不会误触，再按才关页回应用页。
+            // 另一个插件市场同为模块内换 View，同链覆盖。
+            View internalBack = findInternalBack(current.content);
+            if (internalBack != null) {
+                clickingInternalBack = true;
+                try {
+                    if (internalBack.performClick()) return;
+                } catch (Throwable ignored) {
+                } finally {
+                    clickingInternalBack = false;
+                }
+            }
         }
         if (stack.size() > 1) pop();
         else finish();
+    }
+
+    /**
+     * 在模块内容视图的可见子树里找内部返回按钮：可点击、文字或无障碍
+     * 描述是「‹ 返回 / 返回 / ‹ / Back」这类完整返回文案（「返回顶部」
+     * 等不算）。只搜模块 content，不碰宿主工具栏返回键；GONE/INVISIBLE
+     * 子树整棵跳过。多处命中取深度遍历最后一个——详情覆盖层通常挂在
+     * 视图树后部，优先于持久顶栏的返回。
+     */
+    private View findInternalBack(View root) {
+        View[] found = new View[1];
+        collectInternalBack(root, found);
+        return found[0];
+    }
+
+    private void collectInternalBack(View view, View[] found) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return;
+        if (view.isClickable() && isBackLabel(backLabel(view))) found[0] = view;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                collectInternalBack(group.getChildAt(i), found);
+            }
+        }
+    }
+
+    private String backLabel(View view) {
+        if (view instanceof TextView text && text.getText() != null
+                && text.getText().length() > 0) {
+            return text.getText().toString();
+        }
+        CharSequence description = view.getContentDescription();
+        return description == null ? "" : description.toString();
+    }
+
+    private boolean isBackLabel(String label) {
+        String value = label == null ? "" : label.trim();
+        return value.equals("‹") || value.equals("←")
+                || value.equals("返回") || value.equals("‹ 返回")
+                || value.equals("← 返回") || value.equals("< 返回")
+                || value.equalsIgnoreCase("back") || value.equalsIgnoreCase("‹ back");
     }
 
     @Override
