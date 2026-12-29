@@ -33,9 +33,15 @@ public final class TyModuleActivity extends Activity {
         if(intent==null||intent.getData()==null)return;
         Uri data=intent.getData();
         if(!"vodplus".equals(data.getScheme())||!"module".equals(data.getHost()))return;
-        String url=data.getQueryParameter("url");pendingSource="仓库下载";
+        String url=data.getQueryParameter("url");
         if(url==null||!(url.startsWith("https://")||url.startsWith("http://"))){
             ModuleErrors.show(this,"安装链接无效","模块安装链接缺少有效的下载地址，未安装。",(Runnable)null);return;}
+        downloadAndTrust(url,"仓库下载");
+    }
+    /** 第一百零五刀：下载链接与仓库交接共用——下载到私有 cache 后
+     *  走同一条验签→信任确认→安装链，不绕过。 */
+    private void downloadAndTrust(String url,String source){
+        pendingSource=source;
         toast("正在下载模块…");
         new Thread(()->{
             File tmp=new File(getCacheDir(),"install-"+System.currentTimeMillis()+".vpm");
@@ -83,7 +89,7 @@ public final class TyModuleActivity extends Activity {
         TextView sub=text("导入 .vpm 模块，验签通过后确认发布者指纹再安装。模块与应用同权限，只装可信来源。点模块打开，点 ⋮ 管理，长按看详情。",13,FG2,false);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);lp.bottomMargin=dp(16);root.addView(sub,lp);
         Button install=new Button(this);install.setText("导入模块 .vpm");install.setTextColor(Color.WHITE);install.setBackground(bg(RED,12));smooth(install,12);
-        install.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,9701);});
+        install.setOnClickListener(v->showInstallChoices());
         root.addView(install,new LinearLayout.LayoutParams(-1,dp(52)));
         EditText search=new EditText(this);search.setHint("搜索模块");search.setSingleLine(true);
         search.setTextColor(FG);search.setHintTextColor(FG2);search.setBackground(bg(CARD,12));smooth(search,12);
@@ -263,6 +269,114 @@ public final class TyModuleActivity extends Activity {
         addAction(box,"分享模块",()->{dialog.dismiss();share(item);});
         addAction(box,"卸载",()->{dialog.dismiss();confirmDelete(item);});
         dialog.show();
+    }
+
+    /** 第一百零五刀：安装三选一照影视➕——内置文件管理器（扫下载目录
+     *  .vpm）/系统文件管理器（原导入保留）/仓库或下载链接。 */
+    private void showInstallChoices(){
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("导入模块")
+            .setView(scroll).setNegativeButton("取消",null).create();
+        addAction(box,"内置文件管理器",()->{dialog.dismiss();showBuiltinFiles();});
+        addAction(box,"系统文件管理器",()->{dialog.dismiss();
+            Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");
+            i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,9701);});
+        addAction(box,"仓库或下载链接",()->{dialog.dismiss();showRepoOrLink();});
+        dialog.show();
+    }
+    private void showBuiltinFiles(){
+        toast("正在查找 .vpm 文件…");
+        new Thread(()->{
+            java.util.List<File> found=new ArrayList<>();
+            String root=android.os.Environment.getExternalStorageDirectory().getPath();
+            for(String dir:new String[]{root+"/Download",root+"/Documents",root+"/TV",root})
+                scanVpm(new File(dir),0,found);
+            runOnUiThread(()->{
+                if(found.isEmpty()){
+                    ModuleErrors.show(this,"没找到模块包",
+                        "下载目录里没有 .vpm 文件。可以用系统文件管理器选，或粘贴下载链接。",(Runnable)null);
+                    return;}
+                String[] names=new String[found.size()];
+                for(int i=0;i<found.size();i++)
+                    names[i]=found.get(i).getName()+"\n"+found.get(i).getParent();
+                new AlertDialog.Builder(this).setTitle("选择模块包")
+                    .setItems(names,(d,which)->importLocalFile(found.get(which)))
+                    .setNegativeButton("取消",null).show();
+            });
+        }).start();
+    }
+    private void scanVpm(File dir,int depth,java.util.List<File> out){
+        if(dir==null||depth>2||out.size()>=100)return;
+        File[] files=null;
+        try{files=dir.listFiles();}catch(Throwable ignored){}
+        if(files==null)return;
+        for(File f:files){
+            if(f.isDirectory()){if(depth<2)scanVpm(f,depth+1,out);}
+            else if(f.getName().toLowerCase(java.util.Locale.ROOT).endsWith(".vpm")
+                    &&!out.contains(f))out.add(f);
+            if(out.size()>=100)return;
+        }
+    }
+    private void importLocalFile(File file){
+        pendingSource="本地导入";
+        new Thread(()->{
+            File tmp=new File(getCacheDir(),"install-"+System.currentTimeMillis()+".vpm");
+            try{
+                try(InputStream in=new FileInputStream(file);FileOutputStream out=new FileOutputStream(tmp)){
+                    byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
+                ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
+                runOnUiThread(()->trust(tmp,pack));
+            }catch(Exception ex){tmp.delete();runOnUiThread(()->ModuleErrors.show(this,"验签失败",
+                "模块包没有通过校验，未安装。文件可能已损坏，或不是有效的 .vpm 模块包。",ex));}
+        }).start();
+    }
+    private void showRepoOrLink(){
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("仓库或下载链接")
+            .setView(scroll).setNegativeButton("取消",null).create();
+        addAction(box,"打开插件仓库",()->{dialog.dismiss();openRepoModule();});
+        addAction(box,"粘贴下载链接",()->{dialog.dismiss();showLinkInput();});
+        dialog.show();
+    }
+    private void openRepoModule(){
+        ModuleRegistry.Item repo=null;
+        for(ModuleRegistry.Item item:reg.items()){
+            String name=item.name==null?"":item.name;
+            if("org.vodplus.repohub".equals(item.id)||name.contains("插件仓库")
+                    ||name.contains("插件市场")){repo=item;break;}
+        }
+        if(repo==null){toast("还没装插件仓库模块，先导入仓库 .vpm 再用");return;}
+        openModule(repo);
+    }
+    private void showLinkInput(){
+        EditText input=new EditText(this);
+        input.setHint("粘贴 http/https .vpm 下载链接");
+        input.setSingleLine(false);input.setTextColor(FG);input.setHintTextColor(FG2);
+        input.setBackground(bg(CARD,12));smooth(input,12);
+        input.setPadding(dp(14),dp(12),dp(14),dp(12));
+        try{android.content.ClipboardManager cm=(android.content.ClipboardManager)
+                getSystemService(CLIPBOARD_SERVICE);
+            if(cm!=null&&cm.hasPrimaryClip()){
+                CharSequence clip=cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                if(clip!=null&&(clip.toString().trim().startsWith("http://")
+                        ||clip.toString().trim().startsWith("https://")))
+                    input.setText(clip.toString().trim());
+            }}catch(Throwable ignored){}
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20),dp(8),dp(20),dp(8));box.addView(input);
+        new AlertDialog.Builder(this).setTitle("下载链接").setView(box)
+            .setNegativeButton("取消",null)
+            .setPositiveButton("下载并安装",(d,w)->{
+                String url=input.getText().toString().trim();
+                if(!(url.startsWith("https://")||url.startsWith("http://"))){
+                    ModuleErrors.show(this,"链接无效",
+                        "只认 http/https 下载链接，未安装。",(Runnable)null);return;}
+                downloadAndTrust(url,"下载链接");
+            }).show();
     }
     private void addAction(LinearLayout box,String label,Runnable action){
         Button b=btn(label,CHIP,FG);
