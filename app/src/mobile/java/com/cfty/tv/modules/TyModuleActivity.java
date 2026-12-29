@@ -318,7 +318,7 @@ public final class TyModuleActivity extends Activity {
         addAction(box,"添加到桌面",()->{dialog.dismiss();addDesktop(item);});
         addAction(box,"分享模块",()->{dialog.dismiss();share(item);});
         addAction(box,"卸载",()->{dialog.dismiss();confirmDelete(item);});
-        dialog.show();
+        ModuleDialogs.show(dialog);
     }
 
     /** 第一百零六刀：安装二选一——系统文件管理器/仓库或下载链接。
@@ -334,7 +334,7 @@ public final class TyModuleActivity extends Activity {
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");
             i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,9701);});
         addAction(box,"仓库或下载链接",()->{dialog.dismiss();showRepoOrLink();});
-        dialog.show();
+        ModuleDialogs.show(dialog);
     }
     private void showRepoOrLink(){if(!alive())return;
         ScrollView scroll=new ScrollView(ctx());
@@ -344,7 +344,7 @@ public final class TyModuleActivity extends Activity {
             .setView(scroll).setNegativeButton("取消",null).create();
         addAction(box,"打开插件仓库",()->{dialog.dismiss();openRepoModule();});
         addAction(box,"粘贴下载链接",()->{dialog.dismiss();showLinkInput();});
-        dialog.show();
+        ModuleDialogs.show(dialog);
     }
     private void openRepoModule(){
         ModuleRegistry.Item repo=null;
@@ -372,7 +372,7 @@ public final class TyModuleActivity extends Activity {
             }}catch(Throwable ignored){}
         LinearLayout box=new LinearLayout(ctx());box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20),dp(8),dp(20),dp(8));box.addView(input);
-        new AlertDialog.Builder(ctx()).setTitle("下载链接").setView(box)
+        ModuleDialogs.show(new AlertDialog.Builder(ctx()).setTitle("下载链接").setView(box)
             .setNegativeButton("取消",null)
             .setPositiveButton("下载并安装",(d,w)->{
                 String url=input.getText().toString().trim();
@@ -380,7 +380,7 @@ public final class TyModuleActivity extends Activity {
                     ModuleErrors.show(ctx(),"链接无效",
                         "只认 http/https 下载链接，未安装。",(Runnable)null);return;}
                 downloadAndTrust(url,"下载链接",false);
-            }).show();
+            }));
     }
     private void addAction(LinearLayout box,String label,Runnable action){
         Button b=btn(label,CHIP,FG);
@@ -423,13 +423,13 @@ public final class TyModuleActivity extends Activity {
         String current=item.effectiveEntryPos();
         for(int i=0;i<labels.size();i++)
             if(values.get(i).equals(current))labels.set(i,"✓ "+labels.get(i));
-        new AlertDialog.Builder(ctx()).setTitle("入口位置")
+        ModuleDialogs.show(new AlertDialog.Builder(ctx()).setTitle("入口位置")
             .setItems(labels.toArray(new String[0]),(d,which)->{
                 item.entryPos=values.get(which);
                 item.tabsEnabled="bottom".equals(item.entryPos);
                 reg.save();ModuleSources.syncSites(ctx());
                 toast("入口位置："+entryLabel(item.entryPos));render();
-            }).setNegativeButton("取消",null).show();
+            }).setNegativeButton("取消",null));
     }
     private Button btn(String t,int color,int fg){Button b=new Button(ctx());b.setText(t);b.setTextColor(fg);
         b.setBackground(bg(color,10));b.setTextSize(14);b.setMaxLines(2);
@@ -485,10 +485,10 @@ public final class TyModuleActivity extends Activity {
         addAction(box,"技术信息",()->{
             String tech="模块 ID\n"+item.id+"\n\n类型\n"+item.kind
                 +"\n\n发布者指纹\n"+item.signer;
-            new AlertDialog.Builder(ctx()).setTitle("技术信息").setMessage(tech)
-                .setPositiveButton("关闭",null).show();
+            ModuleDialogs.show(new AlertDialog.Builder(ctx()).setTitle("技术信息").setMessage(tech)
+                .setPositiveButton("关闭",null));
         });
-        dialog.show();
+        ModuleDialogs.show(dialog);
     }
     private void toggleTabs(ModuleRegistry.Item item){
         if(item.tabsEnabled){item.tabsEnabled=false;if("bottom".equals(item.entryPos))item.entryPos="more";reg.save();toast("已关闭底栏标签");return;}
@@ -507,14 +507,14 @@ public final class TyModuleActivity extends Activity {
         if(!item.enabled&&item.skinExclusive){
             ModuleRegistry.Item other=ModuleHost103.enabledSkinOther(reg,item.id);
             if(other!=null){
-                new AlertDialog.Builder(ctx()).setTitle("切换皮肤")
+                ModuleDialogs.show(new AlertDialog.Builder(ctx()).setTitle("切换皮肤")
                     .setMessage("完整皮肤同时只能启用一套。启用「"+item.name
                         +"」将停用当前皮肤「"+other.name+"」"
                         +(other.id.equals(ModuleHost103.defaultHomeId(ctx()))
                             ?"，默认首页随之转移到新皮肤。":"，默认首页保持不变。"))
                     .setNegativeButton("取消",null)
                     .setPositiveButton("切换并启用",(d,w)->doToggle(item,other))
-                    .show();
+                    );
                 return;
             }
         }
@@ -548,7 +548,7 @@ public final class TyModuleActivity extends Activity {
                 "模块「"+item.name+"」"+(item.enabled?"停用":"启用")+"失败，状态未改变。",ex));}}).start();
     }
     private void confirmDelete(ModuleRegistry.Item item){if(!alive())return;
-        new AlertDialog.Builder(ctx()).setTitle("卸载模块").setMessage("卸载「"+item.name+"」并删除它的数据？")
+        ModuleDialogs.show(new AlertDialog.Builder(ctx()).setTitle("卸载模块").setMessage("卸载「"+item.name+"」并删除它的数据？")
             .setNegativeButton("取消",null).setPositiveButton("卸载",(d,w)->{
                 new Thread(()->{Throwable error=null;
                     try{ModuleEntry e=ModuleRuntime.load(ctx(),reg,item);
@@ -563,7 +563,7 @@ public final class TyModuleActivity extends Activity {
                     reg.remove(item);ModuleSources.syncSites(ctx());Throwable shown=error;
                     ui(()->{renderChips();render();if(shown!=null)ModuleErrors.show(ctx(),"卸载回调失败",
                         "模块「"+item.name+"」已卸载并删除数据，但它的卸载回调执行失败。",shown);});}).start();
-            }).show();
+            }));
     }
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
@@ -588,10 +588,10 @@ public final class TyModuleActivity extends Activity {
             ModuleErrors.show(ctx(),"拒绝降级安装","已安装版本 "+old.version+"（"+old.versionCode+"），"
                 +"导入版本 "+m.version+"（"+m.versionCode+"）更低，未安装。",
                 ()->closeRepoHandoff(repoHandoff));return;}
-        new AlertDialog.Builder(ctx()).setTitle("确认安装模块").setMessage(msg)
+        ModuleDialogs.show(new AlertDialog.Builder(ctx()).setTitle("确认安装模块").setMessage(msg)
             .setNegativeButton("取消",(d,w)->{tmp.delete();closeRepoHandoff(repoHandoff);})
             .setOnCancelListener(d->{tmp.delete();closeRepoHandoff(repoHandoff);})
-            .setPositiveButton("信任并安装",(d,w)->install(tmp,pack,repoHandoff)).show();
+            .setPositiveButton("信任并安装",(d,w)->install(tmp,pack,repoHandoff)));
     }
     private void install(File tmp,ModulePackage pack,boolean repoHandoff){
         new Thread(()->{

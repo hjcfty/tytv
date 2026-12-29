@@ -801,18 +801,18 @@ public final class TyModulePageActivity extends Activity {
                 builder.setPositiveButton(TextUtils.isEmpty(action) ? "确定" : action,
                         (d, w) -> confirm.run());
             }
-            builder.show();
+            ModuleDialogs.show(builder);
         }
 
         @Override
         public void choose(String title, String[] items, IntConsumer result) {
             if (!alive()) return;
-            new AlertDialog.Builder(TyModulePageActivity.this)
+            ModuleDialogs.show(new AlertDialog.Builder(TyModulePageActivity.this)
                     .setTitle(title)
                     .setItems(items, (d, w) -> {
                         if (result != null) result.accept(w);
                     })
-                    .show();
+                    );
         }
 
         @Override
@@ -826,12 +826,12 @@ public final class TyModulePageActivity extends Activity {
             android.widget.ArrayAdapter<String> adapter =
                     new android.widget.ArrayAdapter<>(TyModulePageActivity.this,
                             android.R.layout.simple_list_item_1, items);
-            new AlertDialog.Builder(TyModulePageActivity.this)
+            ModuleDialogs.show(new AlertDialog.Builder(TyModulePageActivity.this)
                     .setTitle(title)
                     .setAdapter(adapter, (d, w) -> {
                         if (result != null) result.accept(w);
                     })
-                    .show();
+                    );
         }
 
         @Override

@@ -283,12 +283,12 @@ public final class ModuleHost103 {
                             Toast.LENGTH_LONG).show();
                     return;
                 }
-                new AlertDialog.Builder(activity)
+                ModuleDialogs.show(new AlertDialog.Builder(activity)
                         .setTitle("模块入口")
                         .setItems(labels.toArray(new String[0]),
                                 (dialog, which) -> activity.startActivity(intents.get(which)))
                         .setNegativeButton("取消", null)
-                        .show();
+                        );
             });
         }).start();
     }

@@ -32,7 +32,7 @@ final class ModuleErrors {
             if (onConfirm != null) onConfirm.run();
             return;
         }
-        new AlertDialog.Builder(activity)
+        ModuleDialogs.show(new AlertDialog.Builder(activity)
                 .setTitle(title)
                 .setMessage(message)
                 .setPositiveButton("知道了", (dialog, which) -> {
@@ -41,6 +41,6 @@ final class ModuleErrors {
                 .setOnCancelListener(dialog -> {
                     if (onConfirm != null) onConfirm.run();
                 })
-                .show();
+                );
     }
 }

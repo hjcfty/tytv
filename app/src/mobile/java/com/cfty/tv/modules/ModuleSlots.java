@@ -782,7 +782,7 @@ public final class ModuleSlots {
                     builder.setPositiveButton(TextUtils.isEmpty(action) ? "确定" : action,
                             (d, w) -> confirm.run());
                 }
-                builder.show();
+                ModuleDialogs.show(builder);
             });
         }
 
@@ -791,12 +791,12 @@ public final class ModuleSlots {
             if (!alive()) return;
             mount.activity.runOnUiThread(() -> {
                 if (!alive()) return;
-                new AlertDialog.Builder(mount.activity)
+                ModuleDialogs.show(new AlertDialog.Builder(mount.activity)
                         .setTitle(title)
                         .setItems(items, (d, w) -> {
                             if (result != null) result.accept(w);
                         })
-                        .show();
+                        );
             });
         }
 
