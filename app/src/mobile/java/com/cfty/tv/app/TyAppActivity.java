@@ -98,6 +98,11 @@ public class TyAppActivity extends Activity {
     // 天扬应用主题：红白（默认，网易云式白底白卡黑字+天扬红）/ 黑色（原深色）。
     // 首次进入（含老用户）默认红白，右上角月亮/太阳切换，选了记住不再强切。
     private boolean lightTheme = true;
+    // 第一百零七刀：应用页 tab（本地源/模块插件）记住上次选择。
+    private boolean moduleTab = false;
+    private com.cfty.tv.modules.TyModuleActivity embeddedModule;
+    private LinearLayout localPageView, modulePageView;
+    private TextView tabLocalBtn, tabModuleBtn;
     private int BG = 0xFFF7F7F9;
     private int CARD = 0xFFFFFFFF;
     private int DIALOG_BG = 0xFFFFFFFF;
@@ -787,6 +792,7 @@ public class TyAppActivity extends Activity {
     protected void onResume() {
         super.onResume();
         registerActive();
+        if (embeddedModule != null && moduleTab) embeddedModule.refreshEmbedded();
         refreshList();
         renderDownloadBar();
         showPendingDownloadMsg();
@@ -994,6 +1000,36 @@ public class TyAppActivity extends Activity {
         return e;
     }
 
+    private TextView tabButton(String label, boolean module) {
+        TextView b = text(label, 16, FG, true);
+        b.setGravity(Gravity.CENTER);
+        b.setOnClickListener(v -> {
+            if (moduleTab == module) return;
+            moduleTab = module;
+            getSharedPreferences("ty_app_theme", MODE_PRIVATE).edit().putBoolean("module_tab", module).apply();
+            applyTab();
+        });
+        return b;
+    }
+
+    private void applyTab() {
+        if (tabLocalBtn == null || tabModuleBtn == null) return;
+        tabLocalBtn.setBackground(moduleTab ? null : rounded(RED, 11));
+        tabLocalBtn.setTextColor(moduleTab ? FG2 : Color.WHITE);
+        tabModuleBtn.setBackground(moduleTab ? rounded(RED, 11) : null);
+        tabModuleBtn.setTextColor(moduleTab ? Color.WHITE : FG2);
+        if (localPageView != null) localPageView.setVisibility(moduleTab ? View.GONE : View.VISIBLE);
+        if (modulePageView != null) {
+            modulePageView.setVisibility(moduleTab ? View.VISIBLE : View.GONE);
+            if (moduleTab && embeddedModule == null) {
+                embeddedModule = com.cfty.tv.modules.TyModuleActivity.embed(this);
+                modulePageView.addView(embeddedModule.embeddedView());
+            } else if (moduleTab) {
+                embeddedModule.refreshEmbedded();
+            }
+        }
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
         pageScroll = scroll;
@@ -1014,30 +1050,31 @@ public class TyAppActivity extends Activity {
         titleLp.bottomMargin = dp(16);
         root.addView(titleRow, titleLp);
 
-        // 第九十七刀：模块插件入口，本地源现状不动。
-        LinearLayout moduleCard = new LinearLayout(this);
-        moduleCard.setOrientation(LinearLayout.HORIZONTAL);
-        moduleCard.setGravity(Gravity.CENTER_VERTICAL);
-        moduleCard.setBackground(cardBg(14));
-        applyRoundedOutline(moduleCard, 14);
-        moduleCard.setPadding(dp(16), dp(14), dp(16), dp(14));
-        LinearLayout moduleText = new LinearLayout(this);
-        moduleText.setOrientation(LinearLayout.VERTICAL);
-        moduleText.addView(text("模块插件", 18, FG, true));
-        moduleText.addView(text("导入 .vpm 模块，验签确认后安装", 13, FG2, false));
-        moduleCard.addView(moduleText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView moduleOpen = text("打开", 15, RED, true);
-        moduleOpen.setPadding(dp(14), dp(8), dp(6), dp(8));
-        moduleCard.addView(moduleOpen);
-        moduleCard.setOnClickListener(v -> startActivity(new Intent(this, com.cfty.tv.modules.TyModuleActivity.class)));
-        LinearLayout.LayoutParams moduleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        moduleLp.bottomMargin = dp(14);
-        root.addView(moduleCard, moduleLp);
+        // 第一百零七刀：顶部 tab 横排本地源/模块插件直接切换，去掉点卡片
+        // 进二级菜单的一级入口；记住上次 tab。模块页直接嵌入本页。
+        moduleTab = getSharedPreferences("ty_app_theme", MODE_PRIVATE).getBoolean("module_tab", false);
+        LinearLayout tabRow = new LinearLayout(this);
+        tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        tabRow.setBackground(rounded(CHIP_BG, 14));
+        applyRoundedOutline(tabRow, 14);
+        tabRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+        tabLocalBtn = tabButton("本地源", false);
+        tabModuleBtn = tabButton("模块插件", true);
+        tabRow.addView(tabLocalBtn, new LinearLayout.LayoutParams(0, dp(44), 1));
+        tabRow.addView(tabModuleBtn, new LinearLayout.LayoutParams(0, dp(44), 1));
+        LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tabLp.bottomMargin = dp(14);
+        root.addView(tabRow, tabLp);
 
-        // 暂无其他功能，不摆空的「更多功能」标签；以后加新功能再恢复顶部横向标签。
         final LinearLayout localPage = new LinearLayout(this);
         localPage.setOrientation(LinearLayout.VERTICAL);
+        localPageView = localPage;
         root.addView(localPage);
+        modulePageView = new LinearLayout(this);
+        modulePageView.setOrientation(LinearLayout.VERTICAL);
+        root.addView(modulePageView);
+        embeddedModule = null;
+        applyTab();
 
         // 下载进度条（应用页顶部）：后台单线程下载时显示第几个/共几个/源名，可取消。
         downloadBar = new LinearLayout(this);
@@ -2114,6 +2151,11 @@ public class TyAppActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // 第一百零七刀：嵌入模块页的系统文件选择结果转发给模块页处理。
+        if (requestCode == 9701 && embeddedModule != null) {
+            embeddedModule.forwardActivityResult(requestCode, resultCode, data);
+            return;
+        }
         if (resultCode != RESULT_OK || data == null) return;
         if (requestCode == REQ_PICK_FILE) {
             List<Uri> uris = new ArrayList<>();

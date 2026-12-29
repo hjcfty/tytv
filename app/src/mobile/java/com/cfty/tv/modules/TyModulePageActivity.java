@@ -97,9 +97,16 @@ public final class TyModulePageActivity extends Activity {
         reg = new ModuleRegistry(this);
         ModuleHost103.ensure(this, reg);
         widgets = new ModuleWidgets(this);
-        defaultStatusColor = getWindow().getStatusBarColor();
-        defaultNavColor = getWindow().getNavigationBarColor();
+        // 第一百零七刀：状态栏/导航键栏默认与本地源同色（随红白/黑色主题），
+        // 模块 systemBars 改过后恢复也回主题色，不再回系统白。
+        boolean light = getSharedPreferences("ty_app_theme", 0).getBoolean("light", true);
+        defaultStatusColor = defaultNavColor = light ? 0xFFF7F7F9 : 0xFF23232E;
         defaultUiVisibility = getWindow().getDecorView().getSystemUiVisibility();
+        if (light) defaultUiVisibility |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        else defaultUiVisibility &= ~(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        restoreSystemBars();
         item = reg.find(getIntent().getStringExtra("id"));
         if (item == null || !item.enabled) {
             ModuleErrors.show(this, "模块打开失败",

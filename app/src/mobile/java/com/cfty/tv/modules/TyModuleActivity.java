@@ -6,9 +6,40 @@ import java.io.*;import java.net.*;import java.util.*;
 public final class TyModuleActivity extends Activity {
     private static final int RED=0xFFEC4141;
     private int BG,CARD,FG,FG2,CHIP,STROKE;private ModuleRegistry reg;private LinearLayout list,chips;
+    private Activity host;private boolean light=true;
     private String query="",category="全部",pendingSource="本地导入";
     private final java.util.Map<String,Bitmap> icons=new java.util.HashMap<>();
-    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);ModuleHost103.ensure(this,reg);palette();build();if(handleOpenModule(getIntent()))return;handleInstallIntent(getIntent());}
+    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);ModuleHost103.ensure(ctx(),reg);palette();applyBarColors();build();if(handleOpenModule(getIntent()))return;handleInstallIntent(getIntent());}
+    /** 第一百零七刀：嵌入天扬应用页 tab 直接显示，不再点卡片进二级页。
+     *  本类仍是独立 Activity（vodplus 交接/桌面快捷中转照旧），嵌入时
+     *  attachBaseContext 借宿主 Context，文件选择/回调/存活判断委托宿主。 */
+    public static TyModuleActivity embed(Activity host){
+        TyModuleActivity m=new TyModuleActivity();
+        m.host=host;m.attachBaseContext(host);
+        m.reg=new ModuleRegistry(host);ModuleHost103.ensure(host,m.reg);m.palette();
+        return m;
+    }
+    private Activity ctx(){return host!=null?host:this;}
+    public View embeddedView(){return buildRoot(true);}
+    public void refreshEmbedded(){if(list!=null){renderChips();render();}}
+    public void forwardActivityResult(int req,int res,Intent data){onActivityResult(req,res,data);}
+    @Override public void startActivityForResult(Intent intent,int requestCode){
+        if(host!=null)host.startActivityForResult(intent,requestCode);
+        else super.startActivityForResult(intent,requestCode);}
+    @Override public void runOnUiThread(Runnable r){
+        if(host!=null)host.runOnUiThread(r);else super.runOnUiThread(r);}
+    @Override public boolean isFinishing(){return host!=null?host.isFinishing():super.isFinishing();}
+    @Override public boolean isDestroyed(){return host!=null?host.isDestroyed():super.isDestroyed();}
+    @Override public void finish(){if(host==null)super.finish();}
+    /** 第一百零七刀：状态栏/导航键栏与本地源同色，图标明暗随主题。 */
+    private void applyBarColors(){
+        Window window=getWindow();if(window==null)return;
+        window.setStatusBarColor(BG);window.setNavigationBarColor(BG);
+        View decor=window.getDecorView();int flags=decor.getSystemUiVisibility();
+        if(light){flags|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;}
+        else{flags&=~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;flags&=~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;}
+        decor.setSystemUiVisibility(flags);
+    }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(handleOpenModule(intent))return;handleInstallIntent(intent);}
     /** 第一百零三刀：桌面快捷中转。页面 Activity 不对外导出，快捷方式先到这里，
      *  模块已卸载/停用提示不崩，正常则直达对应 route 后退出中转页。 */
@@ -19,7 +50,7 @@ public final class TyModuleActivity extends Activity {
         intent.removeExtra("open_module_id");intent.removeExtra("open_module_route");
         ModuleRegistry.Item item=reg.find(id);
         if(item==null||!item.enabled){
-            ModuleErrors.show(this,"模块打开失败",
+            ModuleErrors.show(ctx(),"模块打开失败",
                 item==null?"这个模块已卸载，桌面快捷方式已失效，可以长按删除它。"
                     :"模块「"+item.name+"」已停用，先在模块插件页启用。",this::finish);
             return true;}
@@ -35,7 +66,7 @@ public final class TyModuleActivity extends Activity {
         if(!"vodplus".equals(data.getScheme())||!"module".equals(data.getHost()))return;
         String url=data.getQueryParameter("url");
         if(url==null||!(url.startsWith("https://")||url.startsWith("http://"))){
-            ModuleErrors.show(this,"安装链接无效","模块安装链接缺少有效的下载地址，未安装。",(Runnable)null);return;}
+            ModuleErrors.show(ctx(),"安装链接无效","模块安装链接缺少有效的下载地址，未安装。",(Runnable)null);return;}
         downloadAndTrust(url,"仓库下载");
     }
     /** 第一百零五刀：下载链接与仓库交接共用——下载到私有 cache 后
@@ -60,7 +91,7 @@ public final class TyModuleActivity extends Activity {
                         out.write(b,0,n);}}
                 ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
                 runOnUiThread(()->{if(alive())trust(tmp,pack);else tmp.delete();});
-            }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(this,"下载或验签失败",
+            }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"下载或验签失败",
                 "模块没有下载成功或没有通过校验，未安装。可以检查网络后在仓库里重新点安装。",ex));}
         }).start();
     }
@@ -69,11 +100,11 @@ public final class TyModuleActivity extends Activity {
      *  Dialog/Toast、不再启动页面，防 BadTokenException 崩溃。 */
     private boolean alive(){return !isFinishing()&&!isDestroyed();}
     private void ui(Runnable r){runOnUiThread(()->{if(alive())r.run();});}
-    private void palette(){boolean light=getSharedPreferences("ty_app_theme",0).getBoolean("light",true);
+    private void palette(){light=getSharedPreferences("ty_app_theme",0).getBoolean("light",true);
         if(light){BG=0xFFF7F7F9;CARD=Color.WHITE;FG=0xFF222222;FG2=0xFF777777;CHIP=0xFFF0F0F2;STROKE=0xFFE3E3E8;}
         else{BG=0xFF23232E;CARD=0xFF33333F;FG=Color.WHITE;FG2=0xFFAAAAAA;CHIP=0xFF3D3D4A;STROKE=0xFF444452;}}
     private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
-    private TextView text(String t,int sp,int color,boolean bold){TextView v=new TextView(this);v.setText(t);v.setTextSize(sp);v.setTextColor(color);if(bold)v.setTypeface(null,android.graphics.Typeface.BOLD);return v;}
+    private TextView text(String t,int sp,int color,boolean bold){TextView v=new TextView(ctx());v.setText(t);v.setTextSize(sp);v.setTextColor(color);if(bold)v.setTypeface(null,android.graphics.Typeface.BOLD);return v;}
     private GradientDrawable bg(int color,int r){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(r));d.setStroke(dp(1),STROKE);return d;}
     /** 第一百零五刀：按钮边角圆滑——默认 Button 自带 elevation 与
      *  stateListAnimator，阴影是方角月牙、压在圆角背景上显粗糙。
@@ -87,15 +118,20 @@ public final class TyModuleActivity extends Activity {
         v.setClipToOutline(true);
     }
     private void build(){
-        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);
-        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(36),dp(18),dp(28));scroll.addView(root);
-        TextView title=text("模块插件",26,FG,true);title.setGravity(Gravity.CENTER);root.addView(title);
+        ScrollView scroll=new ScrollView(ctx());scroll.setBackgroundColor(BG);
+        scroll.addView(buildRoot(false));
+        setContentView(scroll);render();
+    }
+    private LinearLayout buildRoot(boolean embedded){
+        LinearLayout root=new LinearLayout(ctx());root.setOrientation(LinearLayout.VERTICAL);
+        if(!embedded)root.setPadding(dp(18),dp(36),dp(18),dp(28));
+        if(!embedded){TextView title=text("模块插件",26,FG,true);title.setGravity(Gravity.CENTER);root.addView(title);}
         TextView sub=text("导入 .vpm 模块，验签通过后确认发布者指纹再安装。模块与应用同权限，只装可信来源。点模块打开，点 ⋮ 管理，长按看详情。",13,FG2,false);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);lp.bottomMargin=dp(16);root.addView(sub,lp);
-        Button install=new Button(this);install.setText("导入模块 .vpm");install.setTextColor(Color.WHITE);install.setBackground(bg(RED,12));smooth(install,12);
+        Button install=new Button(ctx());install.setText("导入模块 .vpm");install.setTextColor(Color.WHITE);install.setBackground(bg(RED,12));smooth(install,12);
         install.setOnClickListener(v->showInstallChoices());
         root.addView(install,new LinearLayout.LayoutParams(-1,dp(52)));
-        EditText search=new EditText(this);search.setHint("搜索模块");search.setSingleLine(true);
+        EditText search=new EditText(ctx());search.setHint("搜索模块");search.setSingleLine(true);
         search.setTextColor(FG);search.setHintTextColor(FG2);search.setBackground(bg(CARD,12));smooth(search,12);
         search.setPadding(dp(14),0,dp(14),0);
         search.addTextChangedListener(new android.text.TextWatcher(){
@@ -104,13 +140,13 @@ public final class TyModuleActivity extends Activity {
             public void afterTextChanged(android.text.Editable e){}});
         LinearLayout.LayoutParams slp=new LinearLayout.LayoutParams(-1,dp(48));slp.topMargin=dp(12);
         root.addView(search,slp);
-        HorizontalScrollView hsv=new HorizontalScrollView(this);hsv.setHorizontalScrollBarEnabled(false);
-        chips=new LinearLayout(this);chips.setOrientation(LinearLayout.HORIZONTAL);hsv.addView(chips);
+        HorizontalScrollView hsv=new HorizontalScrollView(ctx());hsv.setHorizontalScrollBarEnabled(false);
+        chips=new LinearLayout(ctx());chips.setOrientation(LinearLayout.HORIZONTAL);hsv.addView(chips);
         LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,-2);hlp.topMargin=dp(10);
         root.addView(hsv,hlp);renderChips();
-        list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);
+        list=new LinearLayout(ctx());list.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams llp=new LinearLayout.LayoutParams(-1,-2);llp.topMargin=dp(16);root.addView(list,llp);
-        setContentView(scroll);render();
+        render();return root;
     }
     /** 第一百零五刀：标签跟随模块——按已装模块 manifest 声明的
      *  kind（逗号多值）+ categories/tags 动态生成，装什么种类出什么
@@ -195,7 +231,7 @@ public final class TyModuleActivity extends Activity {
                 if(f.isFile())bmp=BitmapFactory.decodeFile(f.getPath());}catch(Throwable ignored){}
             if(bmp!=null)icons.put(item.id,bmp);
         }
-        if(bmp!=null){ImageView iv=new ImageView(this);iv.setImageBitmap(bmp);smooth(iv,12);
+        if(bmp!=null){ImageView iv=new ImageView(ctx());iv.setImageBitmap(bmp);smooth(iv,12);
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
             iv.setLayoutParams(new LinearLayout.LayoutParams(size,size));return iv;}
         TextView tv=text(item.name==null||item.name.isEmpty()?"模":item.name.substring(0,1),20,Color.WHITE,true);
@@ -226,17 +262,17 @@ public final class TyModuleActivity extends Activity {
             return;
         }
         for(ModuleRegistry.Item item:shown){
-            LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout card=new LinearLayout(ctx());card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
             card.setBackground(bg(CARD,14));smooth(card,14);card.setPadding(dp(14),dp(12),dp(8),dp(12));
             card.addView(iconView(item));
-            LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout col=new LinearLayout(ctx());col.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams colLp=new LinearLayout.LayoutParams(0,-2,1);
             colLp.leftMargin=dp(12);card.addView(col,colLp);
             TextView name=text(item.name,16,FG,true);
             name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(name);
-            String mark=item.id.equals(ModuleHost103.defaultHomeId(this))?" · 默认首页":"";
+            String mark=item.id.equals(ModuleHost103.defaultHomeId(ctx()))?" · 默认首页":"";
             java.util.List<String> labels=labelsOf(item);
             String labelText=labels.get(0)+(labels.size()>1?" · "+labels.get(1):"");
             TextView sub=text("版本 "+item.version+" · "+(item.enabled?"已启用":"已停用")
@@ -254,17 +290,17 @@ public final class TyModuleActivity extends Activity {
     }
     /** 第一百零四刀：⋮ 菜单收开关与操作，列表行保持简洁。 */
     private void showMenu(ModuleRegistry.Item item){if(!alive())return;
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll=new ScrollView(ctx());
+        LinearLayout box=new LinearLayout(ctx());box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
-        LinearLayout switchRow=new LinearLayout(this);switchRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout switchRow=new LinearLayout(ctx());switchRow.setOrientation(LinearLayout.HORIZONTAL);
         switchRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView label=text(item.enabled?"已启用":"已停用",15,FG,false);
         switchRow.addView(label,new LinearLayout.LayoutParams(0,-2,1));
-        Switch sw=new Switch(this);sw.setChecked(item.enabled);
+        Switch sw=new Switch(ctx());sw.setChecked(item.enabled);
         switchRow.addView(sw);
         box.addView(switchRow,new LinearLayout.LayoutParams(-1,dp(48)));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(item.name).setView(scroll)
+        AlertDialog dialog=new AlertDialog.Builder(ctx()).setTitle(item.name).setView(scroll)
             .setPositiveButton("关闭",null).create();
         sw.setOnCheckedChangeListener((v,checked)->{dialog.dismiss();toggle(item);});
         addAction(box,"打开",()->{dialog.dismiss();openModule(item);});
@@ -279,10 +315,10 @@ public final class TyModuleActivity extends Activity {
      *  内置文件管理器已去掉（异步扫描后页面销毁弹 Dialog 崩溃，
      *  且与系统选择器重复）。 */
     private void showInstallChoices(){if(!alive())return;
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll=new ScrollView(ctx());
+        LinearLayout box=new LinearLayout(ctx());box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("导入模块")
+        AlertDialog dialog=new AlertDialog.Builder(ctx()).setTitle("导入模块")
             .setView(scroll).setNegativeButton("取消",null).create();
         addAction(box,"系统文件管理器",()->{dialog.dismiss();
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");
@@ -291,10 +327,10 @@ public final class TyModuleActivity extends Activity {
         dialog.show();
     }
     private void showRepoOrLink(){if(!alive())return;
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll=new ScrollView(ctx());
+        LinearLayout box=new LinearLayout(ctx());box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("仓库或下载链接")
+        AlertDialog dialog=new AlertDialog.Builder(ctx()).setTitle("仓库或下载链接")
             .setView(scroll).setNegativeButton("取消",null).create();
         addAction(box,"打开插件仓库",()->{dialog.dismiss();openRepoModule();});
         addAction(box,"粘贴下载链接",()->{dialog.dismiss();showLinkInput();});
@@ -311,7 +347,7 @@ public final class TyModuleActivity extends Activity {
         openModule(repo);
     }
     private void showLinkInput(){if(!alive())return;
-        EditText input=new EditText(this);
+        EditText input=new EditText(ctx());
         input.setHint("粘贴 http/https .vpm 下载链接");
         input.setSingleLine(false);input.setTextColor(FG);input.setHintTextColor(FG2);
         input.setBackground(bg(CARD,12));smooth(input,12);
@@ -324,14 +360,14 @@ public final class TyModuleActivity extends Activity {
                         ||clip.toString().trim().startsWith("https://")))
                     input.setText(clip.toString().trim());
             }}catch(Throwable ignored){}
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout box=new LinearLayout(ctx());box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20),dp(8),dp(20),dp(8));box.addView(input);
-        new AlertDialog.Builder(this).setTitle("下载链接").setView(box)
+        new AlertDialog.Builder(ctx()).setTitle("下载链接").setView(box)
             .setNegativeButton("取消",null)
             .setPositiveButton("下载并安装",(d,w)->{
                 String url=input.getText().toString().trim();
                 if(!(url.startsWith("https://")||url.startsWith("http://"))){
-                    ModuleErrors.show(this,"链接无效",
+                    ModuleErrors.show(ctx(),"链接无效",
                         "只认 http/https 下载链接，未安装。",(Runnable)null);return;}
                 downloadAndTrust(url,"下载链接");
             }).show();
@@ -344,8 +380,8 @@ public final class TyModuleActivity extends Activity {
     }
     private void addDesktop(ModuleRegistry.Item item){
         new Thread(()->{if(ModuleHost103.tabsOf(item).isEmpty()&&item.enabled){
-                try{ModuleRuntime.load(this,reg,item);}catch(Exception|LinkageError ignored){}}
-            ui(()->ModuleHost103.requestDesktopShortcut(this,reg,item));}).start();
+                try{ModuleRuntime.load(ctx(),reg,item);}catch(Exception|LinkageError ignored){}}
+            ui(()->ModuleHost103.requestDesktopShortcut(ctx(),reg,item));}).start();
     }
     private void share(ModuleRegistry.Item item){if(!alive())return;
         try{
@@ -358,7 +394,7 @@ public final class TyModuleActivity extends Activity {
             send.putExtra(Intent.EXTRA_SUBJECT,item.name+" "+item.version);
             send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivity(Intent.createChooser(send,"分享模块"));
-        }catch(Exception ex){ModuleErrors.show(this,"分享失败","模块包分享不出去。",ex);}
+        }catch(Exception ex){ModuleErrors.show(ctx(),"分享失败","模块包分享不出去。",ex);}
     }
     private String entryLabel(String pos){
         switch(pos==null?"":pos){
@@ -377,15 +413,15 @@ public final class TyModuleActivity extends Activity {
         String current=item.effectiveEntryPos();
         for(int i=0;i<labels.size();i++)
             if(values.get(i).equals(current))labels.set(i,"✓ "+labels.get(i));
-        new AlertDialog.Builder(this).setTitle("入口位置")
+        new AlertDialog.Builder(ctx()).setTitle("入口位置")
             .setItems(labels.toArray(new String[0]),(d,which)->{
                 item.entryPos=values.get(which);
                 item.tabsEnabled="bottom".equals(item.entryPos);
-                reg.save();ModuleSources.syncSites(this);
+                reg.save();ModuleSources.syncSites(ctx());
                 toast("入口位置："+entryLabel(item.entryPos));render();
             }).setNegativeButton("取消",null).show();
     }
-    private Button btn(String t,int color,int fg){Button b=new Button(this);b.setText(t);b.setTextColor(fg);
+    private Button btn(String t,int color,int fg){Button b=new Button(ctx());b.setText(t);b.setTextColor(fg);
         b.setBackground(bg(color,10));b.setTextSize(14);b.setMaxLines(2);
         b.setPadding(dp(12),dp(6),dp(12),dp(6));b.setAllCaps(false);smooth(b,10);return b;}
     /** 第一百零三刀：长按详情加操作——皮肤设/取消默认首页、添加到桌面、
@@ -393,7 +429,7 @@ public final class TyModuleActivity extends Activity {
     /** 第一百零四刀：详情照影视➕信息层级——简介/开发者/版本/架构/来源，
      *  id 与指纹收进「技术信息」二级；没声明底栏标签的模块不显示开关。 */
     private void showDetail(ModuleRegistry.Item item){if(!alive())return;
-        ModuleHost103.ensure(this,reg);
+        ModuleHost103.ensure(ctx(),reg);
         StringBuilder msg=new StringBuilder();
         msg.append(item.description==null||item.description.isEmpty()?"暂无简介":item.description);
         msg.append("\n\n开发者\n").append(item.developer==null||item.developer.isEmpty()?"未知":item.developer);
@@ -402,19 +438,19 @@ public final class TyModuleActivity extends Activity {
         msg.append("\n\n来源\n").append(item.source==null||item.source.isEmpty()?"本地导入":item.source);
         if(item.website!=null&&!item.website.isEmpty())
             msg.append("\n\n主页\n").append(item.website);
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        ScrollView scroll=new ScrollView(ctx());
+        LinearLayout box=new LinearLayout(ctx());box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
         box.addView(text(msg.toString(),14,FG,false));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(item.name).setView(scroll)
+        AlertDialog dialog=new AlertDialog.Builder(ctx()).setTitle(item.name).setView(scroll)
             .setPositiveButton("关闭",null).create();
         addAction(box,"入口位置："+entryLabel(item.effectiveEntryPos()),
             ()->{dialog.dismiss();chooseEntry(item);});
         if(item.skinExclusive){
-            boolean isDefault=item.id.equals(ModuleHost103.defaultHomeId(this));
+            boolean isDefault=item.id.equals(ModuleHost103.defaultHomeId(ctx()));
             Button home=btn(isDefault?"取消默认首页":"设为默认首页",CHIP,FG);
             home.setEnabled(item.enabled||isDefault);
-            home.setOnClickListener(v->{ModuleHost103.setDefaultHomeId(this,isDefault?"":item.id);
+            home.setOnClickListener(v->{ModuleHost103.setDefaultHomeId(ctx(),isDefault?"":item.id);
                 toast(isDefault?"已恢复官方首页":"已设为默认首页");
                 dialog.dismiss();render();});
             LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,dp(48));hlp.topMargin=dp(10);
@@ -430,7 +466,7 @@ public final class TyModuleActivity extends Activity {
             box.addView(tabs,tlp);
             box.addView(text("开启后长按底栏「应用」打开。",12,FG2,false));
         }else if(item.enabled&&!item.tabsKnown){
-            new Thread(()->{try{ModuleRuntime.load(this,reg,item);}catch(Exception|LinkageError ignored){}
+            new Thread(()->{try{ModuleRuntime.load(ctx(),reg,item);}catch(Exception|LinkageError ignored){}
                 ui(()->{if(dialog.isShowing()&&!ModuleHost103.tabsOf(item).isEmpty()){
                     dialog.dismiss();showDetail(item);}});}).start();
         }
@@ -439,7 +475,7 @@ public final class TyModuleActivity extends Activity {
         addAction(box,"技术信息",()->{
             String tech="模块 ID\n"+item.id+"\n\n类型\n"+item.kind
                 +"\n\n发布者指纹\n"+item.signer;
-            new AlertDialog.Builder(this).setTitle("技术信息").setMessage(tech)
+            new AlertDialog.Builder(ctx()).setTitle("技术信息").setMessage(tech)
                 .setPositiveButton("关闭",null).show();
         });
         dialog.show();
@@ -447,24 +483,24 @@ public final class TyModuleActivity extends Activity {
     private void toggleTabs(ModuleRegistry.Item item){
         if(item.tabsEnabled){item.tabsEnabled=false;if("bottom".equals(item.entryPos))item.entryPos="more";reg.save();toast("已关闭底栏标签");return;}
         if(!item.enabled){toast("模块已停用，先启用再开底栏标签");return;}
-        new Thread(()->{try{ModuleRuntime.load(this,reg,item);
+        new Thread(()->{try{ModuleRuntime.load(ctx(),reg,item);
                 if(ModuleHost103.tabsOf(item).isEmpty()){
                     ui(()->render());return;}
                 item.tabsEnabled=true;item.entryPos="bottom";reg.save();
                 ui(()->toast("已开启底栏标签，长按底栏「应用」打开"));}
-            catch(Exception|LinkageError ex){ui(()->ModuleErrors.show(this,"开启失败",
+            catch(Exception|LinkageError ex){ui(()->ModuleErrors.show(ctx(),"开启失败",
                 "模块「"+item.name+"」加载失败，底栏标签未开启。",ex));}}).start();
     }
     private void toggle(ModuleRegistry.Item item){if(!alive())return;
-        ModuleHost103.ensure(this,reg);
+        ModuleHost103.ensure(ctx(),reg);
         // 第一百零三刀皮肤互斥：启用第二套皮肤先确认切换并停用旧皮肤。
         if(!item.enabled&&item.skinExclusive){
             ModuleRegistry.Item other=ModuleHost103.enabledSkinOther(reg,item.id);
             if(other!=null){
-                new AlertDialog.Builder(this).setTitle("切换皮肤")
+                new AlertDialog.Builder(ctx()).setTitle("切换皮肤")
                     .setMessage("完整皮肤同时只能启用一套。启用「"+item.name
                         +"」将停用当前皮肤「"+other.name+"」"
-                        +(other.id.equals(ModuleHost103.defaultHomeId(this))
+                        +(other.id.equals(ModuleHost103.defaultHomeId(ctx()))
                             ?"，默认首页随之转移到新皮肤。":"，默认首页保持不变。"))
                     .setNegativeButton("取消",null)
                     .setPositiveButton("切换并启用",(d,w)->doToggle(item,other))
@@ -477,45 +513,45 @@ public final class TyModuleActivity extends Activity {
     private void doToggle(ModuleRegistry.Item item,ModuleRegistry.Item disableOther){
         new Thread(()->{try{
             if(disableOther!=null){
-                try{ModuleRuntime.load(this,reg,disableOther).onDisable();}
+                try{ModuleRuntime.load(ctx(),reg,disableOther).onDisable();}
                 catch(Exception|LinkageError ignored){}
                 disableOther.enabled=false;
-                ModuleVpnService.stopIfOwner(this,disableOther.id);
+                ModuleVpnService.stopIfOwner(ctx(),disableOther.id);
                 ModuleProxy.clearIfOwner(disableOther.id);
                 ModuleRuntime.clearReady(disableOther.id);ModuleEngines.evictModule(disableOther.id);
-                if(disableOther.id.equals(ModuleHost103.defaultHomeId(this)))
-                    ModuleHost103.setDefaultHomeId(this,item.id);
+                if(disableOther.id.equals(ModuleHost103.defaultHomeId(ctx())))
+                    ModuleHost103.setDefaultHomeId(ctx(),item.id);
             }
-            ModuleEntry e=ModuleRuntime.load(this,reg,item);
+            ModuleEntry e=ModuleRuntime.load(ctx(),reg,item);
             if(item.enabled){try{e.stopProxy();}catch(Throwable ignored){}
                 e.onDisable();item.enabled=false;reg.save();
-                ModuleVpnService.stopIfOwner(this,item.id);
+                ModuleVpnService.stopIfOwner(ctx(),item.id);
                 ModuleProxy.clearIfOwner(item.id);
                 ModuleRuntime.clearReady(item.id);ModuleEngines.evictModule(item.id);
-                ModuleSources.syncSites(this);}
-            else{e.onEnable();item.enabled=true;reg.save();ModuleSources.syncSites(this);
+                ModuleSources.syncSites(ctx());}
+            else{e.onEnable();item.enabled=true;reg.save();ModuleSources.syncSites(ctx());
                 try{e.onProxyEnabled();}catch(Throwable ignored){}
                 if(ModuleRuntime.markReady(item))e.onHostReady();}
-            ModuleHost103.refreshShortcuts(this);
+            ModuleHost103.refreshShortcuts(ctx());
             ui(this::render);}
-            catch(Exception|LinkageError ex){ui(()->ModuleErrors.show(this,"启停失败",
+            catch(Exception|LinkageError ex){ui(()->ModuleErrors.show(ctx(),"启停失败",
                 "模块「"+item.name+"」"+(item.enabled?"停用":"启用")+"失败，状态未改变。",ex));}}).start();
     }
     private void confirmDelete(ModuleRegistry.Item item){if(!alive())return;
-        new AlertDialog.Builder(this).setTitle("卸载模块").setMessage("卸载「"+item.name+"」并删除它的数据？")
+        new AlertDialog.Builder(ctx()).setTitle("卸载模块").setMessage("卸载「"+item.name+"」并删除它的数据？")
             .setNegativeButton("取消",null).setPositiveButton("卸载",(d,w)->{
                 new Thread(()->{Throwable error=null;
-                    try{ModuleEntry e=ModuleRuntime.load(this,reg,item);
+                    try{ModuleEntry e=ModuleRuntime.load(ctx(),reg,item);
                         if(item.enabled)e.onDisable();e.onUninstall();e.close();}
                     catch(Exception|LinkageError ex){error=ex;}
-                    ModuleVpnService.stopIfOwner(this,item.id);
+                    ModuleVpnService.stopIfOwner(ctx(),item.id);
                     ModuleProxy.clearIfOwner(item.id);
-                    if(item.id.equals(ModuleHost103.defaultHomeId(this)))
-                        ModuleHost103.setDefaultHomeId(this,"");
-                    ModuleRuntime.evict(item.id);ModuleSources.removeModule(this,item.id);
-                    ModuleHost103.refreshShortcuts(this);
-                    reg.remove(item);ModuleSources.syncSites(this);Throwable shown=error;
-                    ui(()->{renderChips();render();if(shown!=null)ModuleErrors.show(this,"卸载回调失败",
+                    if(item.id.equals(ModuleHost103.defaultHomeId(ctx())))
+                        ModuleHost103.setDefaultHomeId(ctx(),"");
+                    ModuleRuntime.evict(item.id);ModuleSources.removeModule(ctx(),item.id);
+                    ModuleHost103.refreshShortcuts(ctx());
+                    reg.remove(item);ModuleSources.syncSites(ctx());Throwable shown=error;
+                    ui(()->{renderChips();render();if(shown!=null)ModuleErrors.show(ctx(),"卸载回调失败",
                         "模块「"+item.name+"」已卸载并删除数据，但它的卸载回调执行失败。",shown);});}).start();
             }).show();
     }
@@ -530,7 +566,7 @@ public final class TyModuleActivity extends Activity {
                     byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
                 ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
                 runOnUiThread(()->{if(alive())trust(tmp,pack);else tmp.delete();});
-            }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(this,"验签失败",
+            }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"验签失败",
                 "模块包没有通过校验，未安装。文件可能已损坏，或不是有效的 .vpm 模块包。",ex));}
         }).start();
     }
@@ -539,9 +575,9 @@ public final class TyModuleActivity extends Activity {
         String msg=m.name+" "+m.version+"\n"+m.id+" · "+m.kind+"\n发布者指纹\n"+pack.signer+"\n\n模块与应用同权限运行，只装可信来源。";
         if(old!=null&&!old.signer.equals(pack.signer)&&!pack.signer.equals(pack.previousSigner))msg+="\n\n警告：与已安装版发布者不同！";
         if(old!=null&&m.versionCode<old.versionCode){tmp.delete();
-            ModuleErrors.show(this,"拒绝降级安装","已安装版本 "+old.version+"（"+old.versionCode+"），"
+            ModuleErrors.show(ctx(),"拒绝降级安装","已安装版本 "+old.version+"（"+old.versionCode+"），"
                 +"导入版本 "+m.version+"（"+m.versionCode+"）更低，未安装。",(Runnable)null);return;}
-        new AlertDialog.Builder(this).setTitle("确认安装模块").setMessage(msg)
+        new AlertDialog.Builder(ctx()).setTitle("确认安装模块").setMessage(msg)
             .setNegativeButton("取消",(d,w)->tmp.delete())
             .setPositiveButton("信任并安装",(d,w)->install(tmp,pack)).show();
     }
@@ -568,7 +604,7 @@ public final class TyModuleActivity extends Activity {
             // 新安装的第二套完整皮肤保持停用，用户启用时再确认切换。
             boolean skinHeld=false;
             if(item.enabled&&item.skinExclusive){
-                ModuleHost103.ensure(this,reg);
+                ModuleHost103.ensure(ctx(),reg);
                 ModuleRegistry.Item other=ModuleHost103.enabledSkinOther(reg,item.id);
                 if(other!=null){item.enabled=false;skinHeld=true;}
             }
@@ -589,20 +625,20 @@ public final class TyModuleActivity extends Activity {
                     throw new SecurityException("模块包复制后校验不一致");
                 // 每次安装都解包覆盖，不因 classes.dex 存在跳过，半成品重装能修回。
                 installed.extract(root);
-                ModuleVpnService.stopIfOwner(this,item.id);
+                ModuleVpnService.stopIfOwner(ctx(),item.id);
                 ModuleProxy.clearIfOwner(item.id);
                 ModuleRuntime.evict(item.id);
                 // 第九十九刀：先注册再回调，attach 里 registerSource 同步站表时
                 // 能查到本模块启停状态；回调失败在 catch 回滚注册表。
                 reg.put(item);
                 if(m.entry!=null&&!m.entry.isEmpty()){
-                    ModuleEntry e=ModuleRuntime.load(this,reg,item);
+                    ModuleEntry e=ModuleRuntime.load(ctx(),reg,item);
                     if(old==null){e.onInstall();e.onEnable();}
                     else if(old.versionCode!=m.versionCode)e.onUpdate(old.versionCode);
                     if(item.enabled&&ModuleRuntime.markReady(item))e.onHostReady();
                 }
-                ModuleSources.syncSites(this);
-                ModuleHost103.refreshShortcuts(this);
+                ModuleSources.syncSites(ctx());
+                ModuleHost103.refreshShortcuts(ctx());
                 boolean held=skinHeld;
                 ui(()->{setResult(RESULT_OK);
                     toast(held?"已安装 "+m.name+"（已有皮肤在用，新皮肤先停用，启用时确认切换）"
@@ -611,9 +647,9 @@ public final class TyModuleActivity extends Activity {
                 ModuleRuntime.evict(item.id);
                 // 回滚注册表：全新安装移除条目，换版恢复旧条目，站表随之同步。
                 if(old==null){reg.items().removeIf(i->i.id.equals(item.id));reg.save();
-                    ModuleSources.removeModule(this,item.id);}
+                    ModuleSources.removeModule(ctx(),item.id);}
                 else reg.put(old);
-                ModuleSources.syncSites(this);
+                ModuleSources.syncSites(ctx());
                 // 清理半成品但保留可重试：全新安装删整个模块目录；换版失败只删新包，
                 // 旧版注册表与数据不动；同 digest 重装 archive/root 已完整，保留待重试。
                 if(old==null)ModuleRegistry.delete(reg.moduleDir(item.id));
@@ -621,7 +657,7 @@ public final class TyModuleActivity extends Activity {
                 String stage=sameDigest?"模块「"+m.name+"」重装失败。重新导入同一个 .vpm 即可重试。"
                     :old!=null?"模块「"+m.name+"」安装失败，已保留原来的版本。可以重新导入重试。"
                     :"模块「"+m.name+"」安装失败，未留下半成品。可以重新导入重试。";
-                ui(()->{render();ModuleErrors.show(this,"安装失败",stage,ex);});
+                ui(()->{render();ModuleErrors.show(ctx(),"安装失败",stage,ex);});
             }finally{tmp.setWritable(true);tmp.delete();}
         }).start();
     }
@@ -651,5 +687,5 @@ public final class TyModuleActivity extends Activity {
             return o.toString();
         }catch(Exception ex){return "";}
     }
-    private void toast(String t){if(alive())Toast.makeText(this,t,Toast.LENGTH_LONG).show();}
+    private void toast(String t){if(alive())Toast.makeText(ctx(),t,Toast.LENGTH_LONG).show();}
 }
