@@ -173,7 +173,7 @@ final class ModuleContext extends ContextWrapper {
     public SQLiteDatabase openOrCreateDatabase(String name, int mode,
                                                SQLiteDatabase.CursorFactory factory,
                                                DatabaseErrorHandler errorHandler) {
-        return SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name), factory, errorHandler);
+        return SQLiteDatabase.openOrCreateDatabase(getDatabasePath(name).getPath(), factory, errorHandler);
     }
 
     @Override
