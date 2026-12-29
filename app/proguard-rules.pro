@@ -165,3 +165,8 @@
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn kotlin.**
+
+# 第九十七刀：VodPlus 模块 SDK 公开面保名，模块按类名反射入口。
+-keep class com.fongmi.vodplus.module.** { public protected *; }
+-keep class com.fongmi.legado.LegadoInteraction** { *; }
+-keep class com.fongmi.legado.LegadoImageRequest { *; }

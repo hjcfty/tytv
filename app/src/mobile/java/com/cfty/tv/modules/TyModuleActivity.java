@@ -1,0 +1,106 @@
+package com.cfty.tv.modules;
+import android.app.Activity;import android.app.AlertDialog;import android.content.*;import android.graphics.Color;import android.graphics.drawable.GradientDrawable;import android.net.Uri;import android.os.Bundle;import android.view.*;import android.widget.*;
+import com.fongmi.vodplus.module.ModuleEntry;
+import java.io.*;import java.util.*;
+/** 第九十七刀：模块插件页，红白/黑色跟随天扬应用主题。安装 .vpm 先验签再弹信任确认。 */
+public final class TyModuleActivity extends Activity {
+    private static final int RED=0xFFEC4141;
+    private int BG,CARD,FG,FG2,CHIP,STROKE;private ModuleRegistry reg;private LinearLayout list;
+    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);palette();build();}
+    @Override protected void onResume(){super.onResume();if(list!=null)render();}
+    private void palette(){boolean light=getSharedPreferences("ty_app_theme",0).getBoolean("light",true);
+        if(light){BG=0xFFF7F7F9;CARD=Color.WHITE;FG=0xFF222222;FG2=0xFF777777;CHIP=0xFFF0F0F2;STROKE=0xFFE3E3E8;}
+        else{BG=0xFF23232E;CARD=0xFF33333F;FG=Color.WHITE;FG2=0xFFAAAAAA;CHIP=0xFF3D3D4A;STROKE=0xFF444452;}}
+    private int dp(int v){return (int)(v*getResources().getDisplayMetrics().density+0.5f);}
+    private TextView text(String t,int sp,int color,boolean bold){TextView v=new TextView(this);v.setText(t);v.setTextSize(sp);v.setTextColor(color);if(bold)v.setTypeface(null,android.graphics.Typeface.BOLD);return v;}
+    private GradientDrawable bg(int color,int r){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(r));d.setStroke(dp(1),STROKE);return d;}
+    private void build(){
+        ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);
+        LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(36),dp(18),dp(28));scroll.addView(root);
+        TextView title=text("模块插件",26,FG,true);title.setGravity(Gravity.CENTER);root.addView(title);
+        TextView sub=text("导入 .vpm 模块，验签通过后确认发布者指纹再安装。模块与应用同权限，只装可信来源。",13,FG2,false);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);lp.bottomMargin=dp(16);root.addView(sub,lp);
+        Button install=new Button(this);install.setText("导入模块 .vpm");install.setTextColor(Color.WHITE);install.setBackground(bg(RED,12));
+        install.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,9701);});
+        root.addView(install,new LinearLayout.LayoutParams(-1,dp(52)));
+        list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams llp=new LinearLayout.LayoutParams(-1,-2);llp.topMargin=dp(16);root.addView(list,llp);
+        setContentView(scroll);render();
+    }
+    private void render(){
+        list.removeAllViews();
+        if(reg.items().isEmpty()){list.addView(text("还没有安装模块",15,FG2,false));return;}
+        for(ModuleRegistry.Item item:new ArrayList<>(reg.items())){
+            LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setBackground(bg(CARD,14));card.setPadding(dp(16),dp(14),dp(16),dp(14));
+            card.addView(text(item.name+"  "+item.version,17,FG,true));
+            card.addView(text(item.id+" · "+item.kind+(item.enabled?" · 已启用":" · 已停用"),13,FG2,false));
+            card.addView(text("发布者 "+item.signer.substring(0,Math.min(16,item.signer.length()))+"…",12,FG2,false));
+            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
+            Button open=btn("打开",RED,Color.WHITE);open.setEnabled(item.enabled);
+            open.setOnClickListener(v->{Intent i=new Intent(this,TyModulePageActivity.class);i.putExtra("id",item.id);i.putExtra("route",item.desktopRoute==null?"":item.desktopRoute);startActivity(i);});
+            Button toggle=btn(item.enabled?"停用":"启用",CHIP,FG);
+            toggle.setOnClickListener(v->toggle(item));
+            Button del=btn("卸载",CHIP,RED);del.setOnClickListener(v->confirmDelete(item));
+            row.addView(open,new LinearLayout.LayoutParams(0,dp(44),1));row.addView(toggle,new LinearLayout.LayoutParams(0,dp(44),1));row.addView(del,new LinearLayout.LayoutParams(0,dp(44),1));
+            LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(-1,-2);rlp.topMargin=dp(10);card.addView(row,rlp);
+            LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-1,-2);clp.bottomMargin=dp(12);list.addView(card,clp);
+        }
+    }
+    private Button btn(String t,int color,int fg){Button b=new Button(this);b.setText(t);b.setTextColor(fg);b.setBackground(bg(color,10));return b;}
+    private void toggle(ModuleRegistry.Item item){
+        new Thread(()->{try{ModuleEntry e=ModuleRuntime.load(this,reg,item);if(item.enabled)e.onDisable();else e.onEnable();
+            item.enabled=!item.enabled;reg.save();runOnUiThread(this::render);}
+            catch(Exception ex){runOnUiThread(()->toast("启停失败："+ex.getMessage()));}}).start();
+    }
+    private void confirmDelete(ModuleRegistry.Item item){
+        new AlertDialog.Builder(this).setTitle("卸载模块").setMessage("卸载「"+item.name+"」并删除它的数据？")
+            .setNegativeButton("取消",null).setPositiveButton("卸载",(d,w)->{
+                new Thread(()->{try{ModuleRuntime.load(this,reg,item).onUninstall();}catch(Exception ignored){}
+                    ModuleRuntime.evict(item.id);reg.remove(item);runOnUiThread(this::render);}).start();
+            }).show();
+    }
+    @Override protected void onActivityResult(int req,int res,Intent data){
+        super.onActivityResult(req,res,data);
+        if(req!=9701||res!=RESULT_OK||data==null||data.getData()==null)return;
+        Uri uri=data.getData();
+        new Thread(()->{
+            try{
+                File tmp=new File(getCacheDir(),"install-"+System.currentTimeMillis()+".vpm");
+                try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
+                    byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
+                ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
+                runOnUiThread(()->trust(tmp,pack));
+            }catch(Exception ex){runOnUiThread(()->toast("验签失败："+ex.getMessage()));}
+        }).start();
+    }
+    private void trust(File tmp,ModulePackage pack){
+        ModuleManifest m=pack.manifest;ModuleRegistry.Item old=reg.find(m.id);
+        String msg=m.name+" "+m.version+"\n"+m.id+" · "+m.kind+"\n发布者指纹\n"+pack.signer+"\n\n模块与应用同权限运行，只装可信来源。";
+        if(old!=null&&!old.signer.equals(pack.signer)&&!pack.signer.equals(pack.previousSigner))msg+="\n\n警告：与已安装版发布者不同！";
+        if(old!=null&&m.versionCode<old.versionCode){toast("拒绝降级安装");tmp.delete();return;}
+        new AlertDialog.Builder(this).setTitle("确认安装模块").setMessage(msg)
+            .setNegativeButton("取消",(d,w)->tmp.delete())
+            .setPositiveButton("信任并安装",(d,w)->install(tmp,pack)).show();
+    }
+    private void install(File tmp,ModulePackage pack){
+        new Thread(()->{try{
+            ModuleManifest m=pack.manifest;ModuleRegistry.Item old=reg.find(m.id);
+            ModuleRegistry.Item item=new ModuleRegistry.Item();
+            item.id=m.id;item.name=m.name;item.version=m.version;item.versionCode=m.versionCode;item.kind=m.kind;
+            item.entry=m.entry;item.desktopRoute=m.desktopRoute;item.signer=pack.signer;item.digest=pack.digest;item.enabled=true;
+            File archive=reg.archive(item);archive.getParentFile().mkdirs();
+            try(InputStream in=new FileInputStream(tmp);FileOutputStream out=new FileOutputStream(archive)){
+                byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
+            archive.setReadOnly();tmp.delete();
+            File root=reg.root(item);if(!new File(root,"classes.dex").isFile())pack.extract(root);
+            reg.put(item);ModuleRuntime.evict(item.id);
+            if(m.entry!=null&&!m.entry.isEmpty()){
+                ModuleEntry e=ModuleRuntime.load(this,reg,item);
+                if(old==null){e.onInstall();e.onEnable();}else if(old.versionCode!=m.versionCode)e.onUpdate(old.versionCode);
+                e.onHostReady();
+            }
+            runOnUiThread(()->{toast("已安装 "+m.name);render();});
+        }catch(Exception ex){runOnUiThread(()->toast("安装失败："+ex.getMessage()));}}).start();
+    }
+    private void toast(String t){Toast.makeText(this,t,Toast.LENGTH_LONG).show();}
+}

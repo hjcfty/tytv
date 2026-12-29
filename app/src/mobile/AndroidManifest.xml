@@ -236,6 +236,18 @@
 
 
         <activity
+            android:name="com.cfty.tv.modules.TyModuleActivity"
+            android:exported="false"
+            android:label="模块插件"
+            android:parentActivityName="com.cfty.tv.app.TyAppActivity" />
+
+        <activity
+            android:name="com.cfty.tv.modules.TyModulePageActivity"
+            android:exported="false"
+            android:label="模块"
+            android:parentActivityName="com.cfty.tv.modules.TyModuleActivity" />
+
+        <activity
             android:name="com.cfty.tv.app.TyAppActivity"
             android:exported="false"
             android:launchMode="singleTask"

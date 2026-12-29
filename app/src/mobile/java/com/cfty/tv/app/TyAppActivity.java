@@ -1014,6 +1014,26 @@ public class TyAppActivity extends Activity {
         titleLp.bottomMargin = dp(16);
         root.addView(titleRow, titleLp);
 
+        // 第九十七刀：模块插件入口，本地源现状不动。
+        LinearLayout moduleCard = new LinearLayout(this);
+        moduleCard.setOrientation(LinearLayout.HORIZONTAL);
+        moduleCard.setGravity(Gravity.CENTER_VERTICAL);
+        moduleCard.setBackground(cardBg(14));
+        applyRoundedOutline(moduleCard, 14);
+        moduleCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout moduleText = new LinearLayout(this);
+        moduleText.setOrientation(LinearLayout.VERTICAL);
+        moduleText.addView(text("模块插件", 18, FG, true));
+        moduleText.addView(text("导入 .vpm 模块，验签确认后安装", 13, FG2, false));
+        moduleCard.addView(moduleText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView moduleOpen = text("打开", 15, RED, true);
+        moduleOpen.setPadding(dp(14), dp(8), dp(6), dp(8));
+        moduleCard.addView(moduleOpen);
+        moduleCard.setOnClickListener(v -> startActivity(new Intent(this, com.cfty.tv.modules.TyModuleActivity.class)));
+        LinearLayout.LayoutParams moduleLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        moduleLp.bottomMargin = dp(14);
+        root.addView(moduleCard, moduleLp);
+
         // 暂无其他功能，不摆空的「更多功能」标签；以后加新功能再恢复顶部横向标签。
         final LinearLayout localPage = new LinearLayout(this);
         localPage.setOrientation(LinearLayout.VERTICAL);
