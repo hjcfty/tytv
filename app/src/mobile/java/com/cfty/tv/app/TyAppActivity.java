@@ -1000,7 +1000,7 @@ public class TyAppActivity extends Activity {
         return e;
     }
 
-    private TextView appTabButton(String label, boolean module) {
+    private TextView tyMainTabButton(String label, boolean module) {
         TextView b = text(label, 16, FG, true);
         b.setGravity(Gravity.CENTER);
         b.setOnClickListener(v -> {
@@ -1058,8 +1058,8 @@ public class TyAppActivity extends Activity {
         tabRow.setBackground(rounded(CHIP_BG, 14));
         applyRoundedOutline(tabRow, 14);
         tabRow.setPadding(dp(4), dp(4), dp(4), dp(4));
-        tabLocalBtn = appTabButton("本地源", false);
-        tabModuleBtn = appTabButton("模块插件", true);
+        tabLocalBtn = tyMainTabButton("本地源", false);
+        tabModuleBtn = tyMainTabButton("模块插件", true);
         tabRow.addView(tabLocalBtn, new LinearLayout.LayoutParams(0, dp(44), 1));
         tabRow.addView(tabModuleBtn, new LinearLayout.LayoutParams(0, dp(44), 1));
         LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
