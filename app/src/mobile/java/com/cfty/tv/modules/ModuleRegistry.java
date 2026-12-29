@@ -23,5 +23,5 @@ final class ModuleRegistry {
     void put(Item i){Item old=find(i.id);if(old!=null)items.remove(old);items.add(i);save();}
     void remove(Item i){items.remove(i);save();delete(moduleDir(i.id));}
     static byte[] read(File f)throws Exception{try(FileInputStream in=new FileInputStream(f);ByteArrayOutputStream o=new ByteArrayOutputStream()){byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)o.write(b,0,n);return o.toByteArray();}}
-    static void delete(File f){if(f.isDirectory()){File[]c=f.listFiles();if(c!=null)for(File x:c)delete(x);}f.delete();}
+    static void delete(File f){if(f.isDirectory()){File[]c=f.listFiles();if(c!=null)for(File x:c)delete(x);}f.setWritable(true);f.delete();}
 }

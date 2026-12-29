@@ -1,6 +1,5 @@
 package com.cfty.tv.modules;
-import android.app.Activity;import android.content.*;import android.os.Bundle;import android.widget.TextView;import android.widget.Toast;
-import com.fongmi.vodplus.module.*;
+import android.app.Activity;import android.content.*;import android.os.Bundle;import com.fongmi.vodplus.module.*;
 import java.util.*;import java.util.function.Consumer;
 /** 第九十七刀：模块页面容器，路由栈在 Activity 内逐级返回。 */
 public final class TyModulePageActivity extends Activity {
@@ -9,7 +8,8 @@ public final class TyModulePageActivity extends Activity {
     private Consumer<Map<String,Boolean>> pendingPerm;
     @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);
         item=reg.find(getIntent().getStringExtra("id"));
-        if(item==null||!item.enabled){toast("模块未启用");finish();return;}
+        if(item==null||!item.enabled){ModuleErrors.show(this,"模块打开失败",
+            item==null?"找不到这个模块，可能已卸载。":"模块「"+item.name+"」已停用，先在模块插件页启用。",this::finish);return;}
         String route=getIntent().getStringExtra("route");
         new Thread(()->{try{entry=ModuleRuntime.load(this,reg,item);
             runOnUiThread(()->show(route==null?"":route,"",s));}
@@ -39,6 +39,8 @@ public final class TyModulePageActivity extends Activity {
         if(req==9703&&pendingPerm!=null){Map<String,Boolean> m=new HashMap<>();
             for(int i=0;i<p.length;i++)m.put(p[i],g.length>i&&g[i]==android.content.pm.PackageManager.PERMISSION_GRANTED);
             Consumer<Map<String,Boolean>> r=pendingPerm;pendingPerm=null;r.accept(m);}}
-    private void fail(Throwable e){TextView t=new TextView(this);t.setText("模块打开失败："+e.getMessage());t.setPadding(48,96,48,48);setContentView(t);}
-    private void toast(String t){Toast.makeText(this,t,Toast.LENGTH_LONG).show();}
+    private boolean failed;
+    private void fail(Throwable e){if(failed)return;failed=true;
+        ModuleErrors.show(this,"模块打开失败",
+            ModuleErrors.describe("模块页面没有打开。返回后可以重试，或在模块插件页停用/卸载这个模块。",e),this::finish);}
 }

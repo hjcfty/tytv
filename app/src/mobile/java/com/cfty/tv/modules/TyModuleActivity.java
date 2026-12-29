@@ -50,13 +50,17 @@ public final class TyModuleActivity extends Activity {
     private void toggle(ModuleRegistry.Item item){
         new Thread(()->{try{ModuleEntry e=ModuleRuntime.load(this,reg,item);if(item.enabled)e.onDisable();else e.onEnable();
             item.enabled=!item.enabled;reg.save();runOnUiThread(this::render);}
-            catch(Exception ex){runOnUiThread(()->toast("启停失败："+ex.getMessage()));}}).start();
+            catch(Exception|LinkageError ex){runOnUiThread(()->ModuleErrors.show(this,"启停失败",
+                "模块「"+item.name+"」"+(item.enabled?"停用":"启用")+"失败，状态未改变。",ex));}}).start();
     }
     private void confirmDelete(ModuleRegistry.Item item){
         new AlertDialog.Builder(this).setTitle("卸载模块").setMessage("卸载「"+item.name+"」并删除它的数据？")
             .setNegativeButton("取消",null).setPositiveButton("卸载",(d,w)->{
-                new Thread(()->{try{ModuleRuntime.load(this,reg,item).onUninstall();}catch(Exception ignored){}
-                    ModuleRuntime.evict(item.id);reg.remove(item);runOnUiThread(this::render);}).start();
+                new Thread(()->{Throwable error=null;
+                    try{ModuleRuntime.load(this,reg,item).onUninstall();}catch(Exception|LinkageError ex){error=ex;}
+                    ModuleRuntime.evict(item.id);reg.remove(item);Throwable shown=error;
+                    runOnUiThread(()->{render();if(shown!=null)ModuleErrors.show(this,"卸载回调失败",
+                        "模块「"+item.name+"」已卸载并删除数据，但它的卸载回调执行失败。",shown);});}).start();
             }).show();
     }
     @Override protected void onActivityResult(int req,int res,Intent data){
@@ -64,43 +68,73 @@ public final class TyModuleActivity extends Activity {
         if(req!=9701||res!=RESULT_OK||data==null||data.getData()==null)return;
         Uri uri=data.getData();
         new Thread(()->{
+            File tmp=new File(getCacheDir(),"install-"+System.currentTimeMillis()+".vpm");
             try{
-                File tmp=new File(getCacheDir(),"install-"+System.currentTimeMillis()+".vpm");
                 try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
                     byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
                 ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
                 runOnUiThread(()->trust(tmp,pack));
-            }catch(Exception ex){runOnUiThread(()->toast("验签失败："+ex.getMessage()));}
+            }catch(Exception ex){tmp.delete();runOnUiThread(()->ModuleErrors.show(this,"验签失败",
+                "模块包没有通过校验，未安装。文件可能已损坏，或不是有效的 .vpm 模块包。",ex));}
         }).start();
     }
     private void trust(File tmp,ModulePackage pack){
         ModuleManifest m=pack.manifest;ModuleRegistry.Item old=reg.find(m.id);
         String msg=m.name+" "+m.version+"\n"+m.id+" · "+m.kind+"\n发布者指纹\n"+pack.signer+"\n\n模块与应用同权限运行，只装可信来源。";
         if(old!=null&&!old.signer.equals(pack.signer)&&!pack.signer.equals(pack.previousSigner))msg+="\n\n警告：与已安装版发布者不同！";
-        if(old!=null&&m.versionCode<old.versionCode){toast("拒绝降级安装");tmp.delete();return;}
+        if(old!=null&&m.versionCode<old.versionCode){tmp.delete();
+            ModuleErrors.show(this,"拒绝降级安装","已安装版本 "+old.version+"（"+old.versionCode+"），"
+                +"导入版本 "+m.version+"（"+m.versionCode+"）更低，未安装。",null);return;}
         new AlertDialog.Builder(this).setTitle("确认安装模块").setMessage(msg)
             .setNegativeButton("取消",(d,w)->tmp.delete())
             .setPositiveButton("信任并安装",(d,w)->install(tmp,pack)).show();
     }
     private void install(File tmp,ModulePackage pack){
-        new Thread(()->{try{
+        new Thread(()->{
             ModuleManifest m=pack.manifest;ModuleRegistry.Item old=reg.find(m.id);
+            boolean sameDigest=old!=null&&pack.digest.equals(old.digest);
             ModuleRegistry.Item item=new ModuleRegistry.Item();
             item.id=m.id;item.name=m.name;item.version=m.version;item.versionCode=m.versionCode;item.kind=m.kind;
-            item.entry=m.entry;item.desktopRoute=m.desktopRoute;item.signer=pack.signer;item.digest=pack.digest;item.enabled=true;
-            File archive=reg.archive(item);archive.getParentFile().mkdirs();
-            try(InputStream in=new FileInputStream(tmp);FileOutputStream out=new FileOutputStream(archive)){
-                byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
-            archive.setReadOnly();tmp.delete();
-            File root=reg.root(item);if(!new File(root,"classes.dex").isFile())pack.extract(root);
-            reg.put(item);ModuleRuntime.evict(item.id);
-            if(m.entry!=null&&!m.entry.isEmpty()){
-                ModuleEntry e=ModuleRuntime.load(this,reg,item);
-                if(old==null){e.onInstall();e.onEnable();}else if(old.versionCode!=m.versionCode)e.onUpdate(old.versionCode);
-                e.onHostReady();
-            }
-            runOnUiThread(()->{toast("已安装 "+m.name);render();});
-        }catch(Exception ex){runOnUiThread(()->toast("安装失败："+ex.getMessage()));}}).start();
+            item.entry=m.entry;item.desktopRoute=m.desktopRoute;item.signer=pack.signer;item.digest=pack.digest;
+            item.enabled=old==null||old.enabled;
+            File archive=reg.archive(item);File root=reg.root(item);
+            try{
+                archive.getParentFile().mkdirs();
+                // 第九十八刀：上次失败/已装的 archive 是只读的，复制前先恢复可写并删掉，
+                // 否则同 digest 重试 FileOutputStream 直接 Permission denied。
+                if(archive.exists()){archive.setWritable(true);
+                    if(!archive.delete()&&archive.exists())throw new IOException("无法覆盖旧模块包，请重新导入重试");}
+                try(InputStream in=new FileInputStream(tmp);FileOutputStream out=new FileOutputStream(archive)){
+                    byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
+                archive.setReadOnly();
+                // 用 archive 重新构造再解包。旧代码 pack 指向 tmp、删 tmp 后才解包，
+                // ZipFile(tmp) 必抛 FileNotFoundException。tmp 最后在 finally 删。
+                ModulePackage installed=new ModulePackage(archive);
+                if(!installed.digest.equals(pack.digest)||!installed.signer.equals(pack.signer))
+                    throw new SecurityException("模块包复制后校验不一致");
+                // 每次安装都解包覆盖，不因 classes.dex 存在跳过，半成品重装能修回。
+                installed.extract(root);
+                ModuleRuntime.evict(item.id);
+                if(m.entry!=null&&!m.entry.isEmpty()){
+                    ModuleEntry e=ModuleRuntime.load(this,reg,item);
+                    if(old==null){e.onInstall();e.onEnable();}
+                    else if(old.versionCode!=m.versionCode)e.onUpdate(old.versionCode);
+                    e.onHostReady();
+                }
+                reg.put(item);
+                runOnUiThread(()->{toast("已安装 "+m.name);render();});
+            }catch(Exception|LinkageError ex){
+                ModuleRuntime.evict(item.id);
+                // 清理半成品但保留可重试：全新安装删整个模块目录；换版失败只删新包，
+                // 旧版注册表与数据不动；同 digest 重装 archive/root 已完整，保留待重试。
+                if(old==null)ModuleRegistry.delete(reg.moduleDir(item.id));
+                else if(!sameDigest){ModuleRegistry.delete(archive);ModuleRegistry.delete(root);}
+                String stage=sameDigest?"模块「"+m.name+"」重装失败。重新导入同一个 .vpm 即可重试。"
+                    :old!=null?"模块「"+m.name+"」安装失败，已保留原来的版本。可以重新导入重试。"
+                    :"模块「"+m.name+"」安装失败，未留下半成品。可以重新导入重试。";
+                runOnUiThread(()->{render();ModuleErrors.show(this,"安装失败",stage,ex);});
+            }finally{tmp.setWritable(true);tmp.delete();}
+        }).start();
     }
     private void toast(String t){Toast.makeText(this,t,Toast.LENGTH_LONG).show();}
 }

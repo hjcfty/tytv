@@ -9,7 +9,12 @@ final class ModuleRuntime {
         ModuleEntry e=CACHE.get(item.id+":"+item.digest);if(e!=null)return e;
         File archive=reg.archive(item);ModulePackage pack=new ModulePackage(archive);
         if(!pack.signer.equals(item.signer)||!pack.digest.equals(item.digest))throw new SecurityException("模块包与注册表不一致");
-        File root=reg.root(item);if(!new File(root,"classes.dex").isFile())pack.extract(root);
+        File root=reg.root(item);
+        // 第九十八刀：不只看 classes.dex，任一文件缺失（半成品）就重新解包覆盖修复。
+        boolean complete=true;for(String path:pack.manifest.files.keySet())if(!new File(root,path).isFile()){complete=false;break;}
+        if(!complete)pack.extract(root);
+        // DexClassLoader 加载前 archive 必须只读（较高 targetSdk 规则），兜底再标一次。
+        archive.setReadOnly();
         ModuleClassLoader loader=new ModuleClassLoader(archive.getPath(),ctx.getCodeCacheDir().getPath(),new File(root,"lib/"+android.os.Build.SUPPORTED_ABIS[0]).getPath(),ModuleEntry.class.getClassLoader());
         e=(ModuleEntry)loader.loadClass(item.entry).getDeclaredConstructor().newInstance();
         e.attach(new Env(ctx.getApplicationContext(),reg,item,root,archive));

@@ -100,15 +100,28 @@ public final class ModulePackage {
                     throw new IOException("模块路径越界");
                 File parent = file.getParentFile();
                 if (!parent.mkdirs() && !parent.isDirectory()) throw new IOException("模块目录不可写");
-                try (InputStream input = zip.getInputStream(zip.getEntry(path));
-                        FileOutputStream output = new FileOutputStream(file)) {
-                    // 动态代码在写入开始时即标为只读，兼容较高 targetSdk 的加载规则。
-                    if (path.endsWith(".dex") || path.endsWith(".so") || path.endsWith(".jar") || path.endsWith(".apk"))
-                        file.setReadOnly();
-                    byte[] buffer = new byte[32768];
-                    for (int count; (count = input.read(buffer)) != -1; )
-                        output.write(buffer, 0, count);
+                // 第九十八刀：同 digest 重装时旧 dex/so/jar/apk 是只读的，直接
+                // FileOutputStream 覆盖会 Permission denied。先恢复可写并删旧文件再写新文件。
+                if (file.exists()) {
+                    file.setWritable(true);
+                    if (!file.delete() && file.exists())
+                        throw new IOException("无法覆盖旧模块文件：" + path);
                 }
+                ZipEntry entry = zip.getEntry(path);
+                long written = 0;
+                try (InputStream input = zip.getInputStream(entry);
+                        FileOutputStream output = new FileOutputStream(file)) {
+                    byte[] buffer = new byte[32768];
+                    for (int count; (count = input.read(buffer)) != -1; ) {
+                        output.write(buffer, 0, count);
+                        written += count;
+                    }
+                }
+                if (entry.getSize() >= 0 && written != entry.getSize())
+                    throw new IOException("模块文件解包不完整：" + path);
+                // 动态代码写完再标只读，DexClassLoader 加载前必须只读（较高 targetSdk 规则）。
+                if (path.endsWith(".dex") || path.endsWith(".so") || path.endsWith(".jar") || path.endsWith(".apk"))
+                    file.setReadOnly();
             }
         }
     }
