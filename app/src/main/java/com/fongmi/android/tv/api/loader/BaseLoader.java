@@ -76,6 +76,11 @@ public class BaseLoader {
         return api.startsWith("csp_");
     }
 
+    private static boolean isHtml(String api) {
+        String value = api == null ? "" : api.toLowerCase(java.util.Locale.ROOT);
+        return value.contains(".html") || value.contains(".htm");
+    }
+
     public Future<?> clear() {
         return clear("unknown");
     }
@@ -127,6 +132,7 @@ public class BaseLoader {
             }
         }
         clear("cat", catSpiders::clear);
+        clear("module-engine", ModuleBridge::clearEngines);
         SpiderDebug.log("base-loader", "clear done id=%d reason=%s", id, reason);
     }
 
@@ -179,7 +185,13 @@ public class BaseLoader {
         if (isPy(api)) return pyLoader.getSpider(namespace, key, api, ext);
         else if (isJs(api)) return jsLoader.getSpider(namespace, key, api, ext, jar);
         else if (isCsp(api)) return jarLoader.getSpider(namespace, key, api, ext, jar);
-        else return new SpiderNull();
+        // 第九十九刀：现有类型优先且不变；都不命中才问模块引擎（html 源走 WebHome，
+        // 不问引擎，行为与改前一致）。引擎 supports/create 返回 null 或抛错时
+        // ModuleEngines 内部已逐个回退，这里最终回退 SpiderNull，原错误流程不变。
+        else if (!isHtml(api)) {
+            Spider spider = ModuleBridge.createSpider(namespace, key, api, ext, jar);
+            return spider != null ? spider : new SpiderNull();
+        } else return new SpiderNull();
     }
 
     public Spider getSpider(String key) {
@@ -210,6 +222,7 @@ public class BaseLoader {
         if (isJs(api)) jsLoader.setRecent(namespace, key);
         else if (isPy(api)) pyLoader.setRecent(namespace, key);
         else if (isCsp(api)) jarLoader.setRecent(Util.md5(jar));
+        else if (!isHtml(api)) ModuleBridge.recent(key);
     }
 
     public Object[] proxy(Map<String, String> params) throws Exception {

@@ -62,6 +62,20 @@ public abstract class Spider {
         return "";
     }
 
+    // 第九十九刀：补齐 VodPlus spider-api 契约的三个方法（逐签名比对发现天扬缺失）。
+    // 模块 Spider 可覆写；宿主暂未接评论/推荐界面，默认空结果不影响现有源。
+    public String commentContent(List<String> ids, String page) throws Exception {
+        return "";
+    }
+
+    public String recommendContent(List<String> ids, String page) throws Exception {
+        return "";
+    }
+
+    public String getLogo() throws Exception {
+        return "";
+    }
+
     public boolean manualVideoCheck() throws Exception {
         return false;
     }

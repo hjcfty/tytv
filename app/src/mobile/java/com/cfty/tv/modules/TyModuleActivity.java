@@ -48,8 +48,13 @@ public final class TyModuleActivity extends Activity {
     }
     private Button btn(String t,int color,int fg){Button b=new Button(this);b.setText(t);b.setTextColor(fg);b.setBackground(bg(color,10));return b;}
     private void toggle(ModuleRegistry.Item item){
-        new Thread(()->{try{ModuleEntry e=ModuleRuntime.load(this,reg,item);if(item.enabled)e.onDisable();else e.onEnable();
-            item.enabled=!item.enabled;reg.save();runOnUiThread(this::render);}
+        new Thread(()->{try{ModuleEntry e=ModuleRuntime.load(this,reg,item);
+            if(item.enabled){e.onDisable();item.enabled=false;reg.save();
+                ModuleRuntime.clearReady(item.id);ModuleEngines.evictModule(item.id);
+                ModuleSources.syncSites(this);}
+            else{e.onEnable();item.enabled=true;reg.save();ModuleSources.syncSites(this);
+                if(ModuleRuntime.markReady(item))e.onHostReady();}
+            runOnUiThread(this::render);}
             catch(Exception|LinkageError ex){runOnUiThread(()->ModuleErrors.show(this,"启停失败",
                 "模块「"+item.name+"」"+(item.enabled?"停用":"启用")+"失败，状态未改变。",ex));}}).start();
     }
@@ -57,8 +62,11 @@ public final class TyModuleActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("卸载模块").setMessage("卸载「"+item.name+"」并删除它的数据？")
             .setNegativeButton("取消",null).setPositiveButton("卸载",(d,w)->{
                 new Thread(()->{Throwable error=null;
-                    try{ModuleRuntime.load(this,reg,item).onUninstall();}catch(Exception|LinkageError ex){error=ex;}
-                    ModuleRuntime.evict(item.id);reg.remove(item);Throwable shown=error;
+                    try{ModuleEntry e=ModuleRuntime.load(this,reg,item);
+                        if(item.enabled)e.onDisable();e.onUninstall();e.close();}
+                    catch(Exception|LinkageError ex){error=ex;}
+                    ModuleRuntime.evict(item.id);ModuleSources.removeModule(this,item.id);
+                    reg.remove(item);ModuleSources.syncSites(this);Throwable shown=error;
                     runOnUiThread(()->{render();if(shown!=null)ModuleErrors.show(this,"卸载回调失败",
                         "模块「"+item.name+"」已卸载并删除数据，但它的卸载回调执行失败。",shown);});}).start();
             }).show();
@@ -96,7 +104,7 @@ public final class TyModuleActivity extends Activity {
             ModuleRegistry.Item item=new ModuleRegistry.Item();
             item.id=m.id;item.name=m.name;item.version=m.version;item.versionCode=m.versionCode;item.kind=m.kind;
             item.entry=m.entry;item.desktopRoute=m.desktopRoute;item.signer=pack.signer;item.digest=pack.digest;
-            item.enabled=old==null||old.enabled;
+            item.enabled=old==null||old.enabled;item.lifecycle=m.lifecycle;
             File archive=reg.archive(item);File root=reg.root(item);
             try{
                 archive.getParentFile().mkdirs();
@@ -115,16 +123,24 @@ public final class TyModuleActivity extends Activity {
                 // 每次安装都解包覆盖，不因 classes.dex 存在跳过，半成品重装能修回。
                 installed.extract(root);
                 ModuleRuntime.evict(item.id);
+                // 第九十九刀：先注册再回调，attach 里 registerSource 同步站表时
+                // 能查到本模块启停状态；回调失败在 catch 回滚注册表。
+                reg.put(item);
                 if(m.entry!=null&&!m.entry.isEmpty()){
                     ModuleEntry e=ModuleRuntime.load(this,reg,item);
                     if(old==null){e.onInstall();e.onEnable();}
                     else if(old.versionCode!=m.versionCode)e.onUpdate(old.versionCode);
-                    e.onHostReady();
+                    if(item.enabled&&ModuleRuntime.markReady(item))e.onHostReady();
                 }
-                reg.put(item);
+                ModuleSources.syncSites(this);
                 runOnUiThread(()->{toast("已安装 "+m.name);render();});
             }catch(Exception|LinkageError ex){
                 ModuleRuntime.evict(item.id);
+                // 回滚注册表：全新安装移除条目，换版恢复旧条目，站表随之同步。
+                if(old==null){reg.items().removeIf(i->i.id.equals(item.id));reg.save();
+                    ModuleSources.removeModule(this,item.id);}
+                else reg.put(old);
+                ModuleSources.syncSites(this);
                 // 清理半成品但保留可重试：全新安装删整个模块目录；换版失败只删新包，
                 // 旧版注册表与数据不动；同 digest 重装 archive/root 已完整，保留待重试。
                 if(old==null)ModuleRegistry.delete(reg.moduleDir(item.id));

@@ -12,6 +12,7 @@ import com.fongmi.android.tv.api.CspWarmup;
 import com.fongmi.android.tv.api.Decoder;
 import com.fongmi.android.tv.api.TmdbSourceCredentialIngress;
 import com.fongmi.android.tv.api.loader.BaseLoader;
+import com.fongmi.android.tv.api.loader.ModuleBridge;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Depot;
 import com.fongmi.android.tv.bean.GroupRule;
@@ -287,8 +288,19 @@ public class VodConfig extends BaseConfig {
         }
         TmdbSourceCredentialIngress.Ingress ingress = TmdbSourceCredentialIngress.extractRootAndStrip(json);
         String sanitized = ingress.getSanitizedJson();
-        JsonObject object = CatSource.normalize(url, Json.parse(sanitized));
-        validateObject(object);
+        JsonObject object;
+        try {
+            object = CatSource.normalize(url, Json.parse(sanitized));
+            validateObject(object);
+        } catch (Throwable parseFailure) {
+            // 第九十九刀：现有解析能处理的一律不问引擎；解析/校验失败才给模块引擎
+            // normalizeConfig 一次机会，引擎不接管或结果仍无效就抛原错误，旧站保留。
+            String normalized = ModuleBridge.normalizeConfig(sanitized, url);
+            if (normalized == null) throw parseFailure;
+            object = CatSource.normalize(url, Json.parse(normalized));
+            validateObject(object);
+            sanitized = normalized;
+        }
         // 内容与上次解析的一模一样：不清站、不重解析（本地源 home 也不被顶掉）。
         if (hasSites(object) && !getSites().isEmpty() && config.getUrl().equals(lastLoadedUrl) && sanitized.equals(lastLoadedJson)) {
             if (cacheable && hasSites(object)) ConfigCache.write(VOD, config.getUrl(), sanitized);
@@ -306,6 +318,7 @@ public class VodConfig extends BaseConfig {
         lastLoadedJson = sanitized;
         if (cacheable && hasSites(object)) ConfigCache.write(VOD, config.getUrl(), sanitized);
         acceptSubscriptionCredential(ingress.getCandidateKey(), config);
+        ModuleBridge.hostReady();
     }
 
     private static boolean hasSites(JsonObject object) {
@@ -362,6 +375,7 @@ public class VodConfig extends BaseConfig {
             checkJson(config, object);
             if (!isLoaded()) throw new Exception("VOD sites is empty");
             acceptSubscriptionCredential(ingress.getCandidateKey(), config);
+            ModuleBridge.hostReady();
         } catch (Throwable e) {
             clearBeforeParse = false;
             throw e;
@@ -760,6 +774,9 @@ public class VodConfig extends BaseConfig {
         String spider = Json.safeString(object, "spider");
         BaseLoader.get().parseJar(spider, true);
         setSites(Json.safeListElement(object, "sites").stream().map(e -> Site.objectFrom(e, spider)).distinct().collect(Collectors.toCollection(ArrayList::new)));
+        // 第九十九刀：模块注册站源追加在接口站之后（接口站优先、同 key 接口站赢），
+        // 只读持久化清单不加载模块代码；home 选择在追加之后，上次停在模块站能恢复。
+        appendModuleSites();
         Map<String, Site> items = Site.findAll().stream().collect(Collectors.toMap(Site::getKey, Function.identity()));
         getSites().forEach(site -> site.sync(items.get(site.getKey())));
         CustomCspSetting.Result custom = CustomCspSetting.inject(getSites());
@@ -784,6 +801,39 @@ public class VodConfig extends BaseConfig {
 
     private void setSites(List<Site> sites) {
         this.sites = sites;
+    }
+
+    /** 模块站追加到站表尾部；与已有站同 key 时已有站优先，模块站跳过。 */
+    private void appendModuleSites() {
+        List<Site> module = ModuleBridge.moduleSites();
+        if (module.isEmpty() || sites == null) return;
+        Set<String> keys = sites.stream().map(Site::getKey).collect(Collectors.toSet());
+        for (Site site : module) if (keys.add(site.getKey())) sites.add(site);
+    }
+
+    /**
+     * 第九十九刀：模块注册/移除/启停/卸载后同步站表。整表替换引用，
+     * 正在迭代旧表的搜索/分类不受影响；home 是被移除的模块站时回退第一个站。
+     * 站表尚未加载（配置未解析）时不做事，initSite 时会追加。
+     */
+    public synchronized void syncModuleSites() {
+        if (sites == null || sites.isEmpty()) return;
+        List<Site> next = sites.stream()
+                .filter(site -> !site.getKey().startsWith("module:"))
+                .collect(Collectors.toCollection(ArrayList::new));
+        Set<String> keys = next.stream().map(Site::getKey).collect(Collectors.toSet());
+        for (Site site : ModuleBridge.moduleSites()) if (keys.add(site.getKey())) next.add(site);
+        sites = next;
+        if (home != null && home.getKey().startsWith("module:")) {
+            Site current = next.stream().filter(site -> site.getKey().equals(home.getKey()))
+                    .findFirst().orElse(null);
+            if (current != null) {
+                home = current;
+                home.setSelected(true);
+            } else if (!next.isEmpty()) {
+                setHome(getConfig(), next.get(0), false);
+            }
+        }
     }
 
     /** 按 TV/TyLocalPy/registry.json 重建本地源临时站（与应用页点行同一工厂），找不到返回 null。 */
@@ -952,6 +1002,12 @@ public class VodConfig extends BaseConfig {
         Site exact = getSites().stream().filter(item -> item.getKey().equals(key)).findFirst().orElse(null);
         if (exact != null) return exact;
         if (home != null && home.getKey().equals(key)) return home;
+        // 第九十九刀：模块站不在当前站表时（配置未加载/刚注册）按持久化清单兜底，
+        // 历史/详情按 module: 键也能找到站；接口站同 key 已在上面优先命中。
+        if (key != null && key.startsWith("module:")) {
+            Site module = ModuleBridge.moduleSite(key);
+            if (module != null) return module;
+        }
         // History identities intentionally normalize source keys to lowercase. Preserve
         // compatibility with saved routes when a current configuration changes only key case.
         return getSites().stream().filter(item -> item.getKey().equalsIgnoreCase(key)).findFirst().orElse(new Site());

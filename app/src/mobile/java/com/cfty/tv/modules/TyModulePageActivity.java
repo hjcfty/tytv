@@ -1,46 +1,573 @@
 package com.cfty.tv.modules;
-import android.app.Activity;import android.content.*;import android.os.Bundle;import com.fongmi.vodplus.module.*;
-import java.util.*;import java.util.function.Consumer;
-/** 第九十七刀：模块页面容器，路由栈在 Activity 内逐级返回。 */
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.fongmi.android.tv.ui.activity.VideoActivity;
+import com.fongmi.android.tv.utils.ImgUtil;
+import com.fongmi.vodplus.module.ExternalResult;
+import com.fongmi.vodplus.module.ModuleEntry;
+import com.fongmi.vodplus.module.ModuleEnvironment;
+import com.fongmi.vodplus.module.ModulePage;
+import com.fongmi.vodplus.module.PageHost;
+import com.fongmi.vodplus.module.PageProvider;
+import com.fongmi.vodplus.module.PageWidgets;
+import com.fongmi.vodplus.module.VpnControl;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+
+/**
+ * 第九十七刀页面容器，第九十九刀完善为 PageSession：
+ * openPage 压栈逐级返回、openSheet 底部面板、showHostToolbar 工具栏、
+ * edgeToEdge 安全区与监听、systemBars、themeColors、widgets、
+ * openDetail/play 直达宿主详情与推送播放、request 随页面销毁取消回调、
+ * launch/permissions 多请求按请求码分发且销毁后不回调。
+ * 未接：slots/navigation/content 会话/openMedia/listen/showDialog 面板/
+ * showCategories/showFilters/musicPlayer/playTrailer/桌面快捷方式/VPN，
+ * 保持 SDK 默认抛错或返回 false，不假装。
+ */
 public final class TyModulePageActivity extends Activity {
-    private ModuleRegistry reg;private ModuleRegistry.Item item;private ModuleEntry entry;
-    private ModulePage page;private boolean shown;private Consumer<ExternalResult> pending;
-    private Consumer<Map<String,Boolean>> pendingPerm;
-    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);
-        item=reg.find(getIntent().getStringExtra("id"));
-        if(item==null||!item.enabled){ModuleErrors.show(this,"模块打开失败",
-            item==null?"找不到这个模块，可能已卸载。":"模块「"+item.name+"」已停用，先在模块插件页启用。",this::finish);return;}
-        String route=getIntent().getStringExtra("route");
-        new Thread(()->{try{entry=ModuleRuntime.load(this,reg,item);
-            runOnUiThread(()->show(route==null?"":route,"",s));}
-            catch(Exception|LinkageError e){runOnUiThread(()->fail(e));}}).start();
-    }
-    void openRoute(String route,String inst){show(route,inst,null);}
-    private void show(String route,String inst,Bundle state){
-        try{PageProvider p=entry.pages();if(p==null){fail(new IllegalStateException("模块没有页面"));return;}
-            if(page!=null)page.destroy();
-            page=p.create(route,inst==null?"":inst);
-            ModuleRuntime.Env env=new ModuleRuntime.Env(getApplicationContext(),reg,item,reg.root(item),reg.archive(item));
-            setContentView(page.createView(new ModuleRuntime.Host(this,env,inst),state));
-            shown=false;showPage();
-        }catch(RuntimeException|LinkageError e){fail(e);}
-    }
-    private void showPage(){if(page!=null&&!shown){shown=true;page.onVisible();}}
-    @Override protected void onResume(){super.onResume();showPage();}
-    @Override protected void onPause(){if(shown){shown=false;page.onHidden();}super.onPause();}
-    @Override protected void onSaveInstanceState(Bundle s){if(page!=null)page.saveState(s);super.onSaveInstanceState(s);}
-    @Override protected void onDestroy(){if(page!=null)page.destroy();super.onDestroy();}
-    @Override public void onBackPressed(){if(page==null||!page.onBack())super.onBackPressed();}
-    void launchFor(Intent intent,Consumer<ExternalResult> r){pending=r;startActivityForResult(intent,9702);}
-    void askPermissions(String[] p,Consumer<Map<String,Boolean>> r){pendingPerm=r;requestPermissions(p,9703);}
-    @Override protected void onActivityResult(int req,int res,Intent data){super.onActivityResult(req,res,data);
-        if(req==9702&&pending!=null){Consumer<ExternalResult> r=pending;pending=null;r.accept(new ExternalResult(res,data));}}
-    @Override public void onRequestPermissionsResult(int req,String[] p,int[] g){super.onRequestPermissionsResult(req,p,g);
-        if(req==9703&&pendingPerm!=null){Map<String,Boolean> m=new HashMap<>();
-            for(int i=0;i<p.length;i++)m.put(p[i],g.length>i&&g[i]==android.content.pm.PackageManager.PERMISSION_GRANTED);
-            Consumer<Map<String,Boolean>> r=pendingPerm;pendingPerm=null;r.accept(m);}}
+
+    private ModuleRegistry reg;
+    private ModuleRegistry.Item item;
+    private ModuleEntry entry;
+    private ModuleRuntime.Env env;
+    private ModuleWidgets widgets;
+    private final Deque<Session> stack = new ArrayDeque<>();
+    private final Map<Integer, Consumer<ExternalResult>> pendingLaunch = new HashMap<>();
+    private final Map<Integer, Consumer<Map<String, Boolean>>> pendingPerm = new HashMap<>();
+    private int nextRequestCode = 9710;
     private boolean failed;
-    private void fail(Throwable e){if(failed)return;failed=true;
-        ModuleErrors.show(this,"模块打开失败",
-            ModuleErrors.describe("模块页面没有打开。返回后可以重试，或在模块插件页停用/卸载这个模块。",e),this::finish);}
+    private int defaultStatusColor;
+    private int defaultNavColor;
+    private int defaultUiVisibility;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        reg = new ModuleRegistry(this);
+        widgets = new ModuleWidgets(this);
+        defaultStatusColor = getWindow().getStatusBarColor();
+        defaultNavColor = getWindow().getNavigationBarColor();
+        defaultUiVisibility = getWindow().getDecorView().getSystemUiVisibility();
+        item = reg.find(getIntent().getStringExtra("id"));
+        if (item == null || !item.enabled) {
+            ModuleErrors.show(this, "模块打开失败",
+                    item == null ? "找不到这个模块，可能已卸载。"
+                            : "模块「" + item.name + "」已停用，先在模块插件页启用。",
+                    this::finish);
+            return;
+        }
+        String route = getIntent().getStringExtra("route");
+        String instance = getIntent().getStringExtra("instance");
+        new Thread(() -> {
+            try {
+                ModuleRuntime.Loaded loaded = ModuleRuntime.loadFull(this, reg, item);
+                entry = loaded.entry;
+                env = loaded.env;
+                runOnUiThread(() -> push(route == null ? "" : route,
+                        instance == null ? "" : instance, false, state));
+            } catch (Exception | LinkageError e) {
+                runOnUiThread(() -> fail(e));
+            }
+        }).start();
+    }
+
+    private void push(String route, String instance, boolean sheet, Bundle state) {
+        try {
+            PageProvider provider = entry.pages();
+            if (provider == null) {
+                fail(new IllegalStateException("模块没有页面"));
+                return;
+            }
+            Session current = stack.peek();
+            if (current != null) current.hide();
+            ModulePage page = provider.create(route, instance == null ? "" : instance);
+            if (page == null) throw new IllegalStateException("模块页面为空 route=" + route);
+            Session session = new Session(page, instance, sheet);
+            stack.push(session);
+            session.build(state);
+            session.show();
+        } catch (RuntimeException | LinkageError e) {
+            fail(e);
+        }
+    }
+
+    private void pop() {
+        Session current = stack.poll();
+        if (current != null) current.destroy();
+        restoreSystemBars();
+        Session next = stack.peek();
+        if (next == null) {
+            finish();
+            return;
+        }
+        next.restore();
+        next.show();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Session current = stack.peek();
+        if (current != null && current.built) current.show();
+    }
+
+    @Override
+    protected void onPause() {
+        Session current = stack.peek();
+        if (current != null) current.hide();
+        super.onPause();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        Session current = stack.peek();
+        if (current != null && current.page != null) {
+            try {
+                current.page.saveState(state);
+            } catch (Throwable ignored) {
+            }
+        }
+        super.onSaveInstanceState(state);
+    }
+
+    @Override
+    protected void onDestroy() {
+        while (!stack.isEmpty()) stack.poll().destroy();
+        pendingLaunch.clear();
+        pendingPerm.clear();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        Session current = stack.peek();
+        if (current != null && current.page != null) {
+            try {
+                if (current.page.onBack()) return;
+            } catch (Throwable e) {
+                fail(e);
+                return;
+            }
+        }
+        if (stack.size() > 1) pop();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        Consumer<ExternalResult> callback = pendingLaunch.remove(requestCode);
+        if (callback != null) callback.accept(new ExternalResult(resultCode, data));
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grants) {
+        super.onRequestPermissionsResult(requestCode, permissions, grants);
+        Consumer<Map<String, Boolean>> callback = pendingPerm.remove(requestCode);
+        if (callback == null) return;
+        Map<String, Boolean> result = new HashMap<>();
+        for (int i = 0; i < permissions.length; i++) {
+            result.put(permissions[i], grants.length > i
+                    && grants[i] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        }
+        callback.accept(result);
+    }
+
+    private void restoreSystemBars() {
+        getWindow().setStatusBarColor(defaultStatusColor);
+        getWindow().setNavigationBarColor(defaultNavColor);
+        getWindow().getDecorView().setSystemUiVisibility(defaultUiVisibility);
+    }
+
+    private void fail(Throwable e) {
+        if (failed || isFinishing()) return;
+        failed = true;
+        ModuleErrors.show(this, "模块打开失败",
+                ModuleErrors.describe(
+                        "模块页面没有打开。返回后可以重试，或在模块插件页停用/卸载这个模块。", e),
+                this::finish);
+    }
+
+    /** 一个页面会话：视图、工具栏、安全区、请求与回调随页面销毁一起释放。 */
+    private final class Session implements PageHost {
+        final ModulePage page;
+        final String instance;
+        final boolean sheet;
+        final ExecutorService executor = Executors.newCachedThreadPool();
+        final List<Consumer<Rect>> insetsListeners = new ArrayList<>();
+        View content;
+        View root;
+        LinearLayout toolbarActions;
+        boolean built;
+        boolean shown;
+        boolean destroyed;
+        Rect insets = new Rect();
+
+        Session(ModulePage page, String instance, boolean sheet) {
+            this.page = page;
+            this.instance = instance == null ? "" : instance;
+            this.sheet = sheet;
+        }
+
+        void build(Bundle state) {
+            content = page.createView(this, state);
+            if (content == null) content = new View(TyModulePageActivity.this);
+            root = wrap(content);
+            root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                if (page.edgeToEdge()) {
+                    insets = new Rect(
+                            windowInsets.getSystemWindowInsetLeft(),
+                            windowInsets.getSystemWindowInsetTop(),
+                            windowInsets.getSystemWindowInsetRight(),
+                            windowInsets.getSystemWindowInsetBottom());
+                } else {
+                    insets = new Rect();
+                }
+                for (Consumer<Rect> listener : new ArrayList<>(insetsListeners)) {
+                    listener.accept(new Rect(insets));
+                }
+                return windowInsets;
+            });
+            getWindow().getDecorView().setFitsSystemWindows(!page.edgeToEdge());
+            setContentView(root);
+            built = true;
+        }
+
+        private View wrap(View pageView) {
+            LinearLayout column = new LinearLayout(TyModulePageActivity.this);
+            column.setOrientation(LinearLayout.VERTICAL);
+            column.setBackgroundColor(widgets.bg);
+            if (!sheet && page.showHostToolbar()) column.addView(toolbar());
+            if (sheet) {
+                FrameLayout overlay = new FrameLayout(TyModulePageActivity.this);
+                overlay.setBackgroundColor(0x66000000);
+                overlay.setOnClickListener(v -> back());
+                LinearLayout sheetBox = new LinearLayout(TyModulePageActivity.this);
+                sheetBox.setOrientation(LinearLayout.VERTICAL);
+                sheetBox.setBackground(widgets.rounded(widgets.card, 18));
+                sheetBox.setOnClickListener(v -> { });
+                sheetBox.addView(pageView, new LinearLayout.LayoutParams(-1, -2));
+                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2);
+                lp.gravity = Gravity.BOTTOM;
+                lp.setMargins(widgets.dp(10), widgets.dp(48), widgets.dp(10), widgets.dp(10));
+                overlay.addView(sheetBox, lp);
+                column.addView(overlay, new LinearLayout.LayoutParams(-1, 0, 1));
+            } else {
+                column.addView(pageView, new LinearLayout.LayoutParams(-1, 0, 1));
+            }
+            return column;
+        }
+
+        private View toolbar() {
+            LinearLayout bar = new LinearLayout(TyModulePageActivity.this);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setBackgroundColor(widgets.card);
+            bar.setPadding(widgets.dp(8), widgets.dp(10), widgets.dp(12), widgets.dp(10));
+            TextView back = widgets.text("‹", PageWidgets.Text.TITLE);
+            back.setGravity(Gravity.CENTER);
+            back.setPadding(widgets.dp(10), 0, widgets.dp(10), 0);
+            back.setOnClickListener(v -> onBackPressed());
+            bar.addView(back, new LinearLayout.LayoutParams(-2, -2));
+            String title = page.title();
+            TextView titleView = widgets.text(
+                    TextUtils.isEmpty(title) ? item.name : title, PageWidgets.Text.HEADING);
+            titleView.setSingleLine(true);
+            titleView.setEllipsize(TextUtils.TruncateAt.END);
+            bar.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+            toolbarActions = new LinearLayout(TyModulePageActivity.this);
+            toolbarActions.setOrientation(LinearLayout.HORIZONTAL);
+            toolbarActions.setGravity(Gravity.CENTER_VERTICAL);
+            bar.addView(toolbarActions, new LinearLayout.LayoutParams(-2, -2));
+            return bar;
+        }
+
+        void restore() {
+            if (root != null) {
+                getWindow().getDecorView().setFitsSystemWindows(!page.edgeToEdge());
+                setContentView(root);
+            }
+        }
+
+        void show() {
+            if (destroyed || shown) return;
+            shown = true;
+            try {
+                page.onVisible();
+            } catch (Throwable e) {
+                fail(e);
+            }
+        }
+
+        void hide() {
+            if (!shown) return;
+            shown = false;
+            restoreSystemBars();
+            try {
+                page.onHidden();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        void destroy() {
+            if (destroyed) return;
+            hide();
+            destroyed = true;
+            insetsListeners.clear();
+            executor.shutdownNow();
+            try {
+                page.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // ---- PageHost ----
+        @Override public android.content.Context context() {
+            return TyModulePageActivity.this;
+        }
+
+        @Override public ModuleEnvironment environment() { return env; }
+        @Override public String instanceId() { return instance; }
+
+        @Override
+        public Map<String, Integer> themeColors() {
+            Map<String, Integer> colors = new HashMap<>();
+            colors.put("primary", ModuleWidgets.RED);
+            colors.put("onPrimary", Color.WHITE);
+            colors.put("secondary", widgets.chip);
+            colors.put("onSecondary", widgets.fg);
+            colors.put("background", widgets.bg);
+            colors.put("onBackground", widgets.fg);
+            colors.put("surface", widgets.card);
+            colors.put("onSurface", widgets.fg);
+            colors.put("surfaceVariant", widgets.chip);
+            colors.put("onSurfaceVariant", widgets.fg2);
+            return colors;
+        }
+
+        @Override
+        public Rect safeInsets() {
+            return page.edgeToEdge() ? new Rect(insets) : new Rect();
+        }
+
+        @Override
+        public AutoCloseable onSafeInsetsChanged(Consumer<Rect> listener) {
+            insetsListeners.add(listener);
+            listener.accept(safeInsets());
+            return () -> insetsListeners.remove(listener);
+        }
+
+        @Override
+        public boolean setToolbarActions(View actions) {
+            if (toolbarActions == null || actions == null) return false;
+            if (actions.getParent() instanceof ViewGroup parent) parent.removeView(actions);
+            toolbarActions.removeAllViews();
+            toolbarActions.addView(actions, new LinearLayout.LayoutParams(-2, -2));
+            return true;
+        }
+
+        @Override
+        public void openPage(String route, String instanceId) {
+            if (!destroyed) push(route == null ? "" : route, instanceId, false, null);
+        }
+
+        @Override
+        public void openSheet(String route, String instanceId) {
+            if (!destroyed) push(route == null ? "" : route, instanceId, true, null);
+        }
+
+        @Override
+        public void back() {
+            if (stack.size() > 1) pop();
+            else finish();
+        }
+
+        /** 直达宿主详情/播放页；sourceKey 为站 key（含 module: 键）。 */
+        @Override
+        public void openDetail(String sourceKey, String mediaId, String title, String poster) {
+            VideoActivity.start(TyModulePageActivity.this, sourceKey, mediaId, title, poster);
+        }
+
+        /** 直接链接走宿主推送播放（标题由链接解析，宿主推送入口不单独收标题）。 */
+        @Override
+        public void play(String url, String title) {
+            if (TextUtils.isEmpty(url)) {
+                message("播放地址为空");
+                return;
+            }
+            VideoActivity.start(TyModulePageActivity.this, url);
+        }
+
+        @Override
+        public boolean systemBars(int status, int navigation, boolean darkIcons) {
+            if (destroyed || !shown) return false;
+            getWindow().setStatusBarColor(status);
+            getWindow().setNavigationBarColor(navigation);
+            int visibility = getWindow().getDecorView().getSystemUiVisibility();
+            if (darkIcons) visibility |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            else visibility &= ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                    | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            getWindow().getDecorView().setSystemUiVisibility(visibility);
+            return true;
+        }
+
+        @Override
+        public void message(String text) {
+            if (!destroyed && text != null)
+                Toast.makeText(TyModulePageActivity.this, text, Toast.LENGTH_SHORT).show();
+        }
+
+        @Override
+        public void image(String url, ImageView target) {
+            if (target == null || TextUtils.isEmpty(url)) return;
+            ImgUtil.load("", url, target);
+        }
+
+        /** 给模块控件套天扬应用主题：文字色、ModuleUi 的 theme: 标签底色。 */
+        @Override
+        public void style(View view) {
+            if (view == null) return;
+            Object tag = view.getTag();
+            if (tag instanceof String name) {
+                switch (name) {
+                    case "theme:surface" -> view.setBackground(widgets.rounded(widgets.card, 12));
+                    case "theme:action_primary" -> view.setBackground(widgets.rounded(ModuleWidgets.RED, 12));
+                    case "theme:control_row" -> view.setBackground(widgets.rounded(widgets.chip, 12));
+                    case "theme:text_action" -> view.setBackgroundColor(Color.TRANSPARENT);
+                    default -> { }
+                }
+            }
+            if (view instanceof TextView text) {
+                boolean primary = "theme:action_primary".equals(tag);
+                text.setTextColor(primary ? Color.WHITE : widgets.fg);
+            }
+            if (view instanceof ViewGroup group) {
+                for (int i = 0; i < group.getChildCount(); i++) style(group.getChildAt(i));
+            }
+        }
+
+        @Override
+        public PageWidgets widgets() { return widgets; }
+
+        @Override
+        public VpnControl vpn() {
+            throw new UnsupportedOperationException("VPN 不接");
+        }
+
+        @Override
+        public void launch(Intent intent, Consumer<ExternalResult> result) {
+            int code = nextRequestCode++;
+            pendingLaunch.put(code, value -> {
+                if (!destroyed && result != null) result.accept(value);
+            });
+            try {
+                startActivityForResult(intent, code);
+            } catch (Throwable e) {
+                pendingLaunch.remove(code);
+                throw e instanceof RuntimeException runtime ? runtime
+                        : new IllegalStateException(e);
+            }
+        }
+
+        @Override
+        public void permissions(String[] permissions, Consumer<Map<String, Boolean>> result) {
+            int code = nextRequestCode++;
+            pendingPerm.put(code, value -> {
+                if (!destroyed && result != null) result.accept(value);
+            });
+            requestPermissions(permissions, code);
+        }
+
+        @Override
+        public void dialog(String title, View content, String action, Runnable confirm) {
+            AlertDialog.Builder builder = new AlertDialog.Builder(TyModulePageActivity.this)
+                    .setTitle(title);
+            if (content != null) {
+                if (content.getParent() instanceof ViewGroup parent) parent.removeView(content);
+                builder.setView(content);
+            }
+            if (confirm == null) {
+                builder.setPositiveButton("关闭", null);
+            } else {
+                builder.setNegativeButton("取消", null);
+                builder.setPositiveButton(TextUtils.isEmpty(action) ? "确定" : action,
+                        (d, w) -> confirm.run());
+            }
+            builder.show();
+        }
+
+        @Override
+        public void choose(String title, String[] items, IntConsumer result) {
+            new AlertDialog.Builder(TyModulePageActivity.this)
+                    .setTitle(title)
+                    .setItems(items, (d, w) -> {
+                        if (result != null) result.accept(w);
+                    })
+                    .show();
+        }
+
+        @Override
+        public void actions(String title, String[] items, Drawable[] icons, IntConsumer result) {
+            // 图标菜单用列表行呈现，顺序与回调下标一致；无图标时等同 choose。
+            if (icons == null) {
+                choose(title, items, result);
+                return;
+            }
+            android.widget.ArrayAdapter<String> adapter =
+                    new android.widget.ArrayAdapter<>(TyModulePageActivity.this,
+                            android.R.layout.simple_list_item_1, items);
+            new AlertDialog.Builder(TyModulePageActivity.this)
+                    .setTitle(title)
+                    .setAdapter(adapter, (d, w) -> {
+                        if (result != null) result.accept(w);
+                    })
+                    .show();
+        }
+
+        @Override
+        public <T> void request(Callable<T> action, Consumer<T> success,
+                                Consumer<Throwable> failure) {
+            if (destroyed) return;
+            executor.execute(() -> {
+                try {
+                    T value = action.call();
+                    runOnUiThread(() -> {
+                        if (!destroyed && success != null) success.accept(value);
+                    });
+                } catch (Throwable e) {
+                    runOnUiThread(() -> {
+                        if (!destroyed && failure != null) failure.accept(e);
+                    });
+                }
+            });
+        }
+    }
 }
