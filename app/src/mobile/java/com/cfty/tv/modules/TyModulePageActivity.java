@@ -52,9 +52,11 @@ import java.util.function.IntConsumer;
  * launch/permissions 多请求按请求码分发且销毁后不回调。
  * 第一百零二刀：selection 静态注入（详情插槽底板）、openContent 先问
  * ModuleContent 分发未接住才降级详情、sheet/inline 由 intent extra 决定。
- * 未接：slots/navigation/openMedia/listen/showDialog 面板/
- * showCategories/showFilters/musicPlayer/playTrailer/桌面快捷方式/VPN，
- * 保持 SDK 默认抛错或返回 false，不假装。
+ * 第一百零三刀：navigation（官方五入口+模块标签/showAll 回官方/
+ * 默认首页）、vpn（真 VpnService 授权与会话）、requestDesktopShortcut、
+ * moduleViewContext（bundled 独立资源）真接。
+ * 未接：slots/openMedia/listen/showDialog 面板/showCategories/
+ * showFilters/musicPlayer/playTrailer，保持 SDK 默认抛错或返回 false。
  */
 public final class TyModulePageActivity extends Activity {
 
@@ -93,6 +95,7 @@ public final class TyModulePageActivity extends Activity {
         boolean sheet = getIntent().getBooleanExtra("sheet", false)
                 || "sheet".equals(getIntent().getStringExtra("presentation"));
         reg = new ModuleRegistry(this);
+        ModuleHost103.ensure(this, reg);
         widgets = new ModuleWidgets(this);
         defaultStatusColor = getWindow().getStatusBarColor();
         defaultNavColor = getWindow().getNavigationBarColor();
@@ -135,7 +138,7 @@ public final class TyModulePageActivity extends Activity {
             }
             ModulePage page = provider.create(route, instance == null ? "" : instance);
             if (page == null) throw new IllegalStateException("模块页面为空 route=" + route);
-            pushSession(page, instance, sheet, state);
+            pushSession(page, route, instance, sheet, state);
         } catch (RuntimeException | LinkageError e) {
             fail(e);
         }
@@ -145,16 +148,17 @@ public final class TyModulePageActivity extends Activity {
     private void pushPage(ModulePage page, String instance, Bundle state) {
         try {
             if (page == null) throw new IllegalStateException("模块内容页面为空");
-            pushSession(page, instance, false, state);
+            pushSession(page, "", instance, false, state);
         } catch (RuntimeException | LinkageError e) {
             fail(e);
         }
     }
 
-    private void pushSession(ModulePage page, String instance, boolean sheet, Bundle state) {
+    private void pushSession(ModulePage page, String route, String instance,
+                             boolean sheet, Bundle state) {
         Session current = stack.peek();
         if (current != null) current.hide();
-        Session session = new Session(page, instance, sheet);
+        Session session = new Session(page, route, instance, sheet);
         if (pending != null && page == pending.page) session.contentHost = pending.content;
         stack.push(session);
         session.build(state);
@@ -236,6 +240,8 @@ public final class TyModulePageActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // 第一百零三刀：VPN 系统授权结果先分发，取消回调 false 不启动。
+        if (ModuleVpnService.onPrepareResult(this, requestCode, resultCode)) return;
         Consumer<ExternalResult> callback = pendingLaunch.remove(requestCode);
         if (callback != null) callback.accept(new ExternalResult(resultCode, data));
     }
@@ -271,6 +277,7 @@ public final class TyModulePageActivity extends Activity {
     /** 一个页面会话：视图、工具栏、安全区、请求与回调随页面销毁一起释放。 */
     private final class Session implements PageHost {
         final ModulePage page;
+        final String route;
         final String instance;
         ContentHost contentHost;
         final boolean sheet;
@@ -284,8 +291,9 @@ public final class TyModulePageActivity extends Activity {
         boolean destroyed;
         Rect insets = new Rect();
 
-        Session(ModulePage page, String instance, boolean sheet) {
+        Session(ModulePage page, String route, String instance, boolean sheet) {
             this.page = page;
+            this.route = route == null ? "" : route;
             this.instance = instance == null ? "" : instance;
             this.sheet = sheet;
         }
@@ -568,9 +576,76 @@ public final class TyModulePageActivity extends Activity {
         @Override
         public PageWidgets widgets() { return widgets; }
 
+        /** 第一百零三刀：真 VpnService，授权/会话/通知断开见 ModuleVpnService。 */
         @Override
         public VpnControl vpn() {
-            throw new UnsupportedOperationException("VPN 不接");
+            return ModuleVpnService.control(TyModulePageActivity.this, item, () -> shown);
+        }
+
+        /** 第一百零三刀：官方入口+已启用模块标签，showAll 回官方首页。 */
+        @Override
+        public com.fongmi.vodplus.module.navigation.NavigationHost navigation() {
+            return ModuleHost103.navigation(TyModulePageActivity.this, item, route);
+        }
+
+        /** 第一百零三刀：桌面快捷，route 取 desktopRoute/tabs 首个/空。 */
+        @Override
+        public void requestDesktopShortcut() {
+            ModuleHost103.requestDesktopShortcut(TyModulePageActivity.this, reg, item);
+        }
+
+        private android.content.Context moduleViewContext;
+
+        /**
+         * 第一百零三刀 ui.bundled：独立运行库资源上下文。模块包内
+         * assets/runtime-resources.apk 用 AssetManager.addAssetPath 挂载，
+         * 控件 LayoutInflater/R 引用走模块自己的资源表；宿主控件仍用
+         * context()。无 bundled 资源时退回宿主上下文。
+         */
+        @Override
+        public android.content.Context moduleViewContext() {
+            if (moduleViewContext != null) return moduleViewContext;
+            moduleViewContext = TyModulePageActivity.this;
+            try {
+                java.io.File resources = new java.io.File(
+                        env.rootDir(), "assets/runtime-resources.apk");
+                if (resources.isFile()) {
+                    android.content.res.AssetManager assets =
+                            android.content.res.AssetManager.class
+                                    .getDeclaredConstructor().newInstance();
+                    java.lang.reflect.Method addAssetPath =
+                            android.content.res.AssetManager.class
+                                    .getMethod("addAssetPath", String.class);
+                    int cookie = (Integer) addAssetPath.invoke(assets, resources.getPath());
+                    if (cookie != 0) {
+                        android.content.res.Resources moduleResources =
+                                new android.content.res.Resources(assets,
+                                        getResources().getDisplayMetrics(),
+                                        getResources().getConfiguration());
+                        moduleViewContext = new android.content.ContextWrapper(
+                                TyModulePageActivity.this) {
+                            @Override
+                            public android.content.res.Resources getResources() {
+                                return moduleResources;
+                            }
+
+                            @Override
+                            public android.content.res.AssetManager getAssets() {
+                                return assets;
+                            }
+
+                            @Override
+                            public ClassLoader getClassLoader() {
+                                return entry.getClass().getClassLoader();
+                            }
+                        };
+                    }
+                }
+            } catch (Throwable e) {
+                android.util.Log.w("TyModule", item.id + " moduleViewContext failed", e);
+                moduleViewContext = TyModulePageActivity.this;
+            }
+            return moduleViewContext;
         }
 
         @Override

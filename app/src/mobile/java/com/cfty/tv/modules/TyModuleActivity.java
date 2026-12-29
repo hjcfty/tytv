@@ -6,8 +6,25 @@ import java.io.*;import java.net.*;import java.util.*;
 public final class TyModuleActivity extends Activity {
     private static final int RED=0xFFEC4141;
     private int BG,CARD,FG,FG2,CHIP,STROKE;private ModuleRegistry reg;private LinearLayout list;
-    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);palette();build();handleInstallIntent(getIntent());}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleInstallIntent(intent);}
+    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);ModuleHost103.ensure(this,reg);palette();build();if(handleOpenModule(getIntent()))return;handleInstallIntent(getIntent());}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(handleOpenModule(intent))return;handleInstallIntent(intent);}
+    /** 第一百零三刀：桌面快捷中转。页面 Activity 不对外导出，快捷方式先到这里，
+     *  模块已卸载/停用提示不崩，正常则直达对应 route 后退出中转页。 */
+    private boolean handleOpenModule(Intent intent){
+        if(intent==null||!intent.hasExtra("open_module_id"))return false;
+        String id=intent.getStringExtra("open_module_id");
+        String route=intent.getStringExtra("open_module_route");
+        intent.removeExtra("open_module_id");intent.removeExtra("open_module_route");
+        ModuleRegistry.Item item=reg.find(id);
+        if(item==null||!item.enabled){
+            ModuleErrors.show(this,"模块打开失败",
+                item==null?"这个模块已卸载，桌面快捷方式已失效，可以长按删除它。"
+                    :"模块「"+item.name+"」已停用，先在模块插件页启用。",this::finish);
+            return true;}
+        Intent page=new Intent(this,TyModulePageActivity.class);
+        page.putExtra("id",item.id);page.putExtra("route",route==null?"":route);page.putExtra("instance","");
+        startActivity(page);finish();return true;
+    }
     /** 第一百刀：接 vodplus://module?url=… 交接。只认 http/https 下载地址，
      *  下载到私有 cache 后走与手动导入同一条验签→信任确认→安装链，不绕过。 */
     private void handleInstallIntent(Intent intent){
@@ -66,7 +83,9 @@ public final class TyModuleActivity extends Activity {
             LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setBackground(bg(CARD,14));card.setPadding(dp(16),dp(14),dp(16),dp(14));
             // 第一百零一刀：列表只留看得懂的，id/类型/指纹收进长按详情。
             card.addView(text(item.name,17,FG,true));
-            card.addView(text("版本 "+item.version+" · "+(item.enabled?"已启用":"已停用"),13,FG2,false));
+            String mark=item.skinExclusive?" · 皮肤":"";
+            if(item.id.equals(ModuleHost103.defaultHomeId(this)))mark+=" · 默认首页";
+            card.addView(text("版本 "+item.version+" · "+(item.enabled?"已启用":"已停用")+mark,13,FG2,false));
             card.setOnLongClickListener(v->{showDetail(item);return true;});
             LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
             Button open=btn("打开",RED,Color.WHITE);open.setEnabled(item.enabled);
@@ -80,21 +99,101 @@ public final class TyModuleActivity extends Activity {
         }
     }
     private Button btn(String t,int color,int fg){Button b=new Button(this);b.setText(t);b.setTextColor(fg);b.setBackground(bg(color,10));return b;}
+    /** 第一百零三刀：长按详情加操作——皮肤设/取消默认首页、添加到桌面、
+     *  底栏标签开关（文案写清长按底栏「应用」打开，底栏五格已满不加第 6 格）。 */
     private void showDetail(ModuleRegistry.Item item){
+        ModuleHost103.ensure(this,reg);
         String msg="版本 "+item.version+" · "+(item.enabled?"已启用":"已停用")
+            +(item.skinExclusive?"\n完整皮肤（首页路由 "+item.homeRoute+"）":"")
             +"\n\n模块 ID\n"+item.id
             +"\n\n类型\n"+item.kind
             +"\n\n发布者指纹\n"+item.signer;
-        new AlertDialog.Builder(this).setTitle(item.name).setMessage(msg)
-            .setPositiveButton("知道了",null).show();
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20),dp(8),dp(20),dp(8));scroll.addView(box);
+        box.addView(text(msg,14,FG,false));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(item.name).setView(scroll)
+            .setPositiveButton("关闭",null).create();
+        if(item.skinExclusive){
+            boolean isDefault=item.id.equals(ModuleHost103.defaultHomeId(this));
+            Button home=btn(isDefault?"取消默认首页（恢复官方首页）":"设为默认首页",CHIP,FG);
+            home.setEnabled(item.enabled||isDefault);
+            home.setOnClickListener(v->{ModuleHost103.setDefaultHomeId(this,isDefault?"":item.id);
+                toast(isDefault?"已恢复官方首页":"已设为默认首页，冷启动进入皮肤页；桌面长按图标「原始首页」可临时恢复");
+                dialog.dismiss();render();});
+            LinearLayout.LayoutParams hlp=new LinearLayout.LayoutParams(-1,dp(48));hlp.topMargin=dp(14);
+            box.addView(home,hlp);
+            if(!item.enabled&&!isDefault)box.addView(text("皮肤已停用，先启用再设为默认首页。",12,FG2,false));
+        }
+        Button desktop=btn("添加到桌面",CHIP,FG);
+        desktop.setOnClickListener(v->{dialog.dismiss();
+            // tabs 声明未持久化时先后台加载补抓，再取 desktopRoute/tabs 首个 route。
+            new Thread(()->{if(ModuleHost103.tabsOf(item).isEmpty()&&item.enabled){
+                    try{ModuleRuntime.load(this,reg,item);}catch(Exception|LinkageError ignored){}}
+                runOnUiThread(()->ModuleHost103.requestDesktopShortcut(this,reg,item));}).start();});
+        LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-1,dp(48));dlp.topMargin=dp(10);
+        box.addView(desktop,dlp);
+        Button tabs=btn("底栏标签："+(item.tabsEnabled?"已开启":"已关闭")
+            +"（长按底栏「应用」打开）",CHIP,FG);
+        tabs.setOnClickListener(v->{dialog.dismiss();toggleTabs(item);});
+        LinearLayout.LayoutParams tlp=new LinearLayout.LayoutParams(-1,dp(48));tlp.topMargin=dp(10);
+        box.addView(tabs,tlp);
+        box.addView(text("底栏五格已满，模块标签不占底栏格子；开启后长按底栏「应用」弹出标签列表。",12,FG2,false));
+        dialog.show();
+    }
+    private void toggleTabs(ModuleRegistry.Item item){
+        if(item.tabsEnabled){item.tabsEnabled=false;reg.save();toast("已关闭底栏标签");return;}
+        if(!item.enabled){toast("模块已停用，先启用再开底栏标签");return;}
+        new Thread(()->{try{ModuleRuntime.load(this,reg,item);
+                if(ModuleHost103.tabsOf(item).isEmpty()){
+                    runOnUiThread(()->toast("这个模块没有声明底栏标签，开关保持关闭"));return;}
+                item.tabsEnabled=true;reg.save();
+                runOnUiThread(()->toast("已开启底栏标签，长按底栏「应用」打开"));}
+            catch(Exception|LinkageError ex){runOnUiThread(()->ModuleErrors.show(this,"开启失败",
+                "模块「"+item.name+"」加载失败，底栏标签未开启。",ex));}}).start();
     }
     private void toggle(ModuleRegistry.Item item){
-        new Thread(()->{try{ModuleEntry e=ModuleRuntime.load(this,reg,item);
-            if(item.enabled){e.onDisable();item.enabled=false;reg.save();
+        ModuleHost103.ensure(this,reg);
+        // 第一百零三刀皮肤互斥：启用第二套皮肤先确认切换并停用旧皮肤。
+        if(!item.enabled&&item.skinExclusive){
+            ModuleRegistry.Item other=ModuleHost103.enabledSkinOther(reg,item.id);
+            if(other!=null){
+                new AlertDialog.Builder(this).setTitle("切换皮肤")
+                    .setMessage("完整皮肤同时只能启用一套。启用「"+item.name
+                        +"」将停用当前皮肤「"+other.name+"」"
+                        +(other.id.equals(ModuleHost103.defaultHomeId(this))
+                            ?"，默认首页随之转移到新皮肤。":"，默认首页保持不变。"))
+                    .setNegativeButton("取消",null)
+                    .setPositiveButton("切换并启用",(d,w)->doToggle(item,other))
+                    .show();
+                return;
+            }
+        }
+        doToggle(item,null);
+    }
+    private void doToggle(ModuleRegistry.Item item,ModuleRegistry.Item disableOther){
+        new Thread(()->{try{
+            if(disableOther!=null){
+                try{ModuleRuntime.load(this,reg,disableOther).onDisable();}
+                catch(Exception|LinkageError ignored){}
+                disableOther.enabled=false;
+                ModuleVpnService.stopIfOwner(this,disableOther.id);
+                ModuleProxy.clearIfOwner(disableOther.id);
+                ModuleRuntime.clearReady(disableOther.id);ModuleEngines.evictModule(disableOther.id);
+                if(disableOther.id.equals(ModuleHost103.defaultHomeId(this)))
+                    ModuleHost103.setDefaultHomeId(this,item.id);
+            }
+            ModuleEntry e=ModuleRuntime.load(this,reg,item);
+            if(item.enabled){try{e.stopProxy();}catch(Throwable ignored){}
+                e.onDisable();item.enabled=false;reg.save();
+                ModuleVpnService.stopIfOwner(this,item.id);
+                ModuleProxy.clearIfOwner(item.id);
                 ModuleRuntime.clearReady(item.id);ModuleEngines.evictModule(item.id);
                 ModuleSources.syncSites(this);}
             else{e.onEnable();item.enabled=true;reg.save();ModuleSources.syncSites(this);
+                try{e.onProxyEnabled();}catch(Throwable ignored){}
                 if(ModuleRuntime.markReady(item))e.onHostReady();}
+            ModuleHost103.refreshShortcuts(this);
             runOnUiThread(this::render);}
             catch(Exception|LinkageError ex){runOnUiThread(()->ModuleErrors.show(this,"启停失败",
                 "模块「"+item.name+"」"+(item.enabled?"停用":"启用")+"失败，状态未改变。",ex));}}).start();
@@ -106,7 +205,12 @@ public final class TyModuleActivity extends Activity {
                     try{ModuleEntry e=ModuleRuntime.load(this,reg,item);
                         if(item.enabled)e.onDisable();e.onUninstall();e.close();}
                     catch(Exception|LinkageError ex){error=ex;}
+                    ModuleVpnService.stopIfOwner(this,item.id);
+                    ModuleProxy.clearIfOwner(item.id);
+                    if(item.id.equals(ModuleHost103.defaultHomeId(this)))
+                        ModuleHost103.setDefaultHomeId(this,"");
                     ModuleRuntime.evict(item.id);ModuleSources.removeModule(this,item.id);
+                    ModuleHost103.refreshShortcuts(this);
                     reg.remove(item);ModuleSources.syncSites(this);Throwable shown=error;
                     runOnUiThread(()->{render();if(shown!=null)ModuleErrors.show(this,"卸载回调失败",
                         "模块「"+item.name+"」已卸载并删除数据，但它的卸载回调执行失败。",shown);});}).start();
@@ -147,6 +251,18 @@ public final class TyModuleActivity extends Activity {
             item.entry=m.entry;item.desktopRoute=m.desktopRoute;item.signer=pack.signer;item.digest=pack.digest;
             item.enabled=old==null||old.enabled;item.lifecycle=m.lifecycle;
             item.declarations=declarationsOf(m);
+            // 第一百零三刀：皮肤/图标/sdk 落盘；旧版的用户开关（底栏标签）保留。
+            item.homeRoute=m.homeRoute;item.skinExclusive=m.skin.exclusive();
+            item.icon=m.icon;item.sdk=m.sdk;item.host103=true;
+            item.tabsEnabled=old!=null&&old.tabsEnabled;
+            item.tabsJson=old==null?"":old.tabsJson;
+            // 新安装的第二套完整皮肤保持停用，用户启用时再确认切换。
+            boolean skinHeld=false;
+            if(item.enabled&&item.skinExclusive){
+                ModuleHost103.ensure(this,reg);
+                ModuleRegistry.Item other=ModuleHost103.enabledSkinOther(reg,item.id);
+                if(other!=null){item.enabled=false;skinHeld=true;}
+            }
             File archive=reg.archive(item);File root=reg.root(item);
             try{
                 archive.getParentFile().mkdirs();
@@ -164,6 +280,8 @@ public final class TyModuleActivity extends Activity {
                     throw new SecurityException("模块包复制后校验不一致");
                 // 每次安装都解包覆盖，不因 classes.dex 存在跳过，半成品重装能修回。
                 installed.extract(root);
+                ModuleVpnService.stopIfOwner(this,item.id);
+                ModuleProxy.clearIfOwner(item.id);
                 ModuleRuntime.evict(item.id);
                 // 第九十九刀：先注册再回调，attach 里 registerSource 同步站表时
                 // 能查到本模块启停状态；回调失败在 catch 回滚注册表。
@@ -175,7 +293,11 @@ public final class TyModuleActivity extends Activity {
                     if(item.enabled&&ModuleRuntime.markReady(item))e.onHostReady();
                 }
                 ModuleSources.syncSites(this);
-                runOnUiThread(()->{setResult(RESULT_OK);toast("已安装 "+m.name);render();});
+                ModuleHost103.refreshShortcuts(this);
+                boolean held=skinHeld;
+                runOnUiThread(()->{setResult(RESULT_OK);
+                    toast(held?"已安装 "+m.name+"（已有皮肤在用，新皮肤先停用，启用时确认切换）"
+                        :"已安装 "+m.name);render();});
             }catch(Exception|LinkageError ex){
                 ModuleRuntime.evict(item.id);
                 // 回滚注册表：全新安装移除条目，换版恢复旧条目，站表随之同步。

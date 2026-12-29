@@ -596,6 +596,28 @@ public class LiveActivity extends PlaybackActivity implements CustomKeyDown.List
         for (Group group : live.getGroups()) (group.isHidden() ? mHides : items).add(group);
         mGroupAdapter.addAll(items);
         setPosition(LiveConfig.get().findKeepPosition(items));
+        // 第一百零三刀：模块 navigation.openLive(group, channel) 深链，
+        // 按名称找分组与频道直接选台；找不到保持原有恢复位置行为。
+        String wantGroup = getIntent().getStringExtra("ty_group");
+        String wantChannel = getIntent().getStringExtra("ty_channel");
+        if (wantGroup != null || wantChannel != null) {
+            getIntent().removeExtra("ty_group");
+            getIntent().removeExtra("ty_channel");
+            for (Group group : items) {
+                if (wantGroup != null && !wantGroup.isEmpty()
+                        && !wantGroup.equals(group.getName())
+                        && !wantGroup.equals(group.getDisplayName())) continue;
+                for (Channel channel : group.getChannel()) {
+                    if (wantChannel == null || wantChannel.isEmpty()
+                            || wantChannel.equals(channel.getName())) {
+                        onItemClick(group);
+                        selectChannel(channel, true);
+                        return;
+                    }
+                }
+                if (wantGroup != null && !wantGroup.isEmpty()) return;
+            }
+        }
     }
 
     private void setWidth(Live live) {

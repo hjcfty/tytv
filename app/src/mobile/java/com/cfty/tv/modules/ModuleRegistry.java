@@ -10,12 +10,25 @@ import java.util.*;
 
 /** 第九十七刀：模块注册表，已装索引/指纹/启停/数据目录，存应用私有目录。
  *  第九十九刀：持久化 lifecycle 声明；卸载连同隔离偏好一起删（数据语义不变）。
- *  第一百零二刀：持久化 declarations（detailSlots+handlers），内容分发免读包。 */
+ *  第一百零二刀：持久化 declarations（detailSlots+handlers），内容分发免读包。
+ *  第一百零三刀：持久化 homeRoute/skinExclusive/icon/sdk/tabs 开关与
+ *  tabs 声明，旧装模块由 ModuleHost103.ensure 读包 manifest 兜底回填。 */
 final class ModuleRegistry {
     static final class Item {
         String id, name, version, kind, entry, desktopRoute, signer, digest;
         /** 第一百零二刀：清单 detailSlots+handlers 声明的 JSON 字符串，安装时写入。 */
         String declarations = "";
+        /** 第一百零三刀：完整皮肤首页路由与互斥标记（homeRoute 非空占名额）。 */
+        String homeRoute = "";
+        boolean skinExclusive;
+        /** 第一百零三刀：模块图标（包内 assets 路径或 URL），桌面快捷用。 */
+        String icon = "";
+        int sdk;
+        /** 第一百零三刀：用户在详情开启的底栏标签开关与 tabs() 声明缓存。 */
+        boolean tabsEnabled;
+        String tabsJson = "";
+        /** 第一百零三刀字段是否已回填/写入，旧注册表为 false 触发兜底。 */
+        boolean host103;
         int versionCode;
         boolean enabled = true;
         boolean lifecycle;
@@ -33,6 +46,13 @@ final class ModuleRegistry {
             o.put("desktopRoute", desktopRoute); o.put("signer", signer);
             o.put("digest", digest); o.put("enabled", enabled); o.put("lifecycle", lifecycle);
             o.put("declarations", declarations == null ? "" : declarations);
+            o.put("homeRoute", homeRoute == null ? "" : homeRoute);
+            o.put("skinExclusive", skinExclusive);
+            o.put("icon", icon == null ? "" : icon);
+            o.put("sdk", sdk);
+            o.put("tabsEnabled", tabsEnabled);
+            o.put("tabsJson", tabsJson == null ? "" : tabsJson);
+            o.put("host103", host103);
             return o;
         }
 
@@ -45,6 +65,13 @@ final class ModuleRegistry {
             i.digest = o.optString("digest"); i.enabled = o.optBoolean("enabled", true);
             i.lifecycle = o.optBoolean("lifecycle", false);
             i.declarations = o.optString("declarations");
+            i.homeRoute = o.optString("homeRoute");
+            i.skinExclusive = o.optBoolean("skinExclusive", false);
+            i.icon = o.optString("icon");
+            i.sdk = o.optInt("sdk");
+            i.tabsEnabled = o.optBoolean("tabsEnabled", false);
+            i.tabsJson = o.optString("tabsJson");
+            i.host103 = o.optBoolean("host103", false);
             return i;
         }
     }

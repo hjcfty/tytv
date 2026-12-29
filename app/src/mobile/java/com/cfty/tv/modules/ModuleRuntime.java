@@ -74,6 +74,8 @@ final class ModuleRuntime {
             entry.attach(env);
             loaded = new Loaded(entry, env, item);
             CACHE.put(cacheKey, loaded);
+            // 第一百零三刀：tabs() 声明落盘，导航/长按「应用」列表免再加载。
+            ModuleHost103.captureTabs(reg, item, entry);
             return loaded;
         }
     }
@@ -134,14 +136,37 @@ final class ModuleRuntime {
         /** 第一百零二刀：内容目录只读（见 ModuleCatalog），写操作与直播未接入。 */
         public CatalogHost catalog() { return new ModuleCatalog(); }
 
+        /** 第一百零三刀：kind 含 proxy 才给代理宿主，其余明确抛错。 */
+        public com.fongmi.vodplus.module.ProxyHost proxy() {
+            if (!ModuleProxy.kindHasProxy(item))
+                throw new UnsupportedOperationException("模块未声明 proxy 能力");
+            return new ModuleProxy(app, item);
+        }
+
+        /** 第一百零三刀：kind 含 vpn 才给恢复入口，其余明确抛错。 */
+        public com.fongmi.vodplus.module.VpnRestore vpn() {
+            if (!ModuleVpnService.kindHasVpn(item))
+                throw new UnsupportedOperationException("模块未声明 vpn 能力");
+            return ModuleVpnService.restoreControl(app, item);
+        }
+
+        /** 第一百零三刀：页面容器取模块根目录（bundled 资源/图标）。 */
+        File rootDir() { return root; }
+
+        ModuleRegistry.Item item() { return item; }
+
         /**
          * 只声明真做完的：lifecycle（启停/安装/卸载/hostReady）、engine 分发、
          * page.toolbar、page.edgeToEdge、ui.themeColors，
          * 以及 catalog/history/favorites 只读（写操作与 catalog.live 未接，
          * 对应方法抛 UnsupportedOperationException，不声明 catalog.live）。
-         * tasks/network.events/vpn.restore/slots/content.handlers/dialogs/
-         * skin.exclusive/ui.bundled/config.module/content.music/player.* 等未接，
-         * 一律 false，对应 SDK 方法保持默认抛错/false，不假装。
+         * 第一百零三刀新增真实现：skin.exclusive（互斥+默认首页）、
+         * ui.bundled（独立类加载器+moduleViewContext 资源）、navigation/home
+         * （NavigationHost+默认首页）、vpn.restore（真 VpnService 恢复）、
+         * proxy（ProxyHost，集成包未给能力名，宿主用 "proxy"，只覆盖
+         * Env.request 不覆盖播放取流）。
+         * tasks/network.events/slots/dialogs/config.module/content.music/
+         * player.* 等未接，一律 false，不假装。
          */
         public boolean supports(String feature) {
             if (feature == null) return false;
@@ -149,7 +174,9 @@ final class ModuleRuntime {
                 case "lifecycle", "engine", "page.toolbar", "page.edgeToEdge",
                         "ui.themeColors", "catalog", "history", "favorites",
                         "detail.slots", "detail.comment.actions",
-                        "detail.recommendations", "content.handlers" -> true;
+                        "detail.recommendations", "content.handlers",
+                        "skin.exclusive", "ui.bundled", "navigation", "home",
+                        "vpn.restore", "proxy" -> true;
                 default -> false;
             };
         }
@@ -160,7 +187,9 @@ final class ModuleRuntime {
 
         public String request(String method, String url, Map<String, String> headers,
                               String body) throws Exception {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            // 第一百零三刀：代理模块 connected 后，宿主代模块的请求经
+            // 127.0.0.1:port（excluded 域名直连）；播放/catalog 不走这里。
+            HttpURLConnection c = (HttpURLConnection) ModuleProxy.open(new URL(url));
             c.setConnectTimeout(15000);
             c.setReadTimeout(30000);
             c.setRequestMethod(method == null ? "GET" : method);

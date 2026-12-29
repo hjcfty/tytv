@@ -12,6 +12,9 @@
     <!-- 落雪本地音乐扫描（Android 13+；低版本系统忽略此权限，走 READ_EXTERNAL_STORAGE） -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- 第一百零三刀模块 VPN 前台类型 systemExempted（API 34+ 权限，
+         低版本系统忽略；壳子 targetSdk=28 不触发 14 的类型强制） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <!-- 落雪下载到根目录 /sdcard/天扬影视音乐（或自定义目录）：
          主 Manifest 已声明 READ/WRITE/MANAGE_EXTERNAL_STORAGE 及
          requestLegacyExternalStorage=true，此处 mobile flavor 重复声明
@@ -251,6 +254,18 @@
                 <data android:scheme="vodplus" android:host="module" />
             </intent-filter>
         </activity>
+
+        <!-- 第一百零三刀：模块 VPN 服务，BIND_VPN_SERVICE 保护，
+             系统授权后才启动；通知带断开按钮，停用/卸载模块即断开。 -->
+        <service
+            android:name="com.cfty.tv.modules.ModuleVpnService"
+            android:exported="false"
+            android:foregroundServiceType="systemExempted"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
 
         <activity
             android:name="com.cfty.tv.modules.TyModulePageActivity"

@@ -111,6 +111,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
         setNavigation();
         PermissionUtil.requestFile(this, allGranted -> PermissionUtil.requestNotify(this));
         initFragment(savedInstanceState);
+        // 第一百零三刀：动态快捷方式（原始首页/扩展模块）+ 冷启动默认皮肤
+        // 每进程只跳一次；原始首页入口/导入/分享等非普通启动不跳。
+        com.cfty.tv.modules.ModuleHost103.refreshShortcuts(this);
+        if (savedInstanceState == null)
+            com.cfty.tv.modules.ModuleHost103.maybeJumpToSkin(this, getIntent());
         // 第七十一刀：冷启动立刻处理导入单，源文件不等点播配置加载；
         // 非源 VIEW/SEND/搜索仍等配置回调再处理（handleAction 内按 configSettled 分流）。
         if (savedInstanceState == null) checkAction(getIntent());
@@ -133,6 +138,11 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     @Override
     protected void initEvent() {
         mBinding.navigation.findViewById(R.id.live).setOnLongClickListener(this::addShortcut);
+        // 第一百零三刀：底栏五格已满，模块标签长按「应用」弹出列表点开。
+        mBinding.navigation.findViewById(R.id.app).setOnLongClickListener(view -> {
+            com.cfty.tv.modules.ModuleHost103.showModuleTabs(this);
+            return true;
+        });
     }
 
     private void checkAction(Intent intent) {

@@ -11,7 +11,7 @@ import java.util.Map;
 
 public final class ModuleManifest {
     public final String id, name, version, abi, entry, kind, icon;
-    public final String description, developer, desktopRoute;
+    public final String description, developer, desktopRoute, homeRoute;
     public final Uri website;
     public final int versionCode, sdk, minSdk;
     public final Map<String, String> files = new LinkedHashMap<>();
@@ -67,9 +67,10 @@ public final class ModuleManifest {
         if (sdk >= 10) validateFonts();
         handlers = ModuleHandlers.parse(this);
         lifecycle = sdk >= 11 && !entry.isEmpty() && json.optBoolean("lifecycle", false);
+        homeRoute = text("homeRoute");
         JSONObject spec = json.optJSONObject("skin");
         String runtime = json.optString("runtime", "shared");
-        skin = ModuleSkin.resolve(sdk, entry, text("homeRoute"), spec != null && spec.optBoolean("enabled", true),
+        skin = ModuleSkin.resolve(sdk, entry, homeRoute, spec != null && spec.optBoolean("enabled", true),
                 spec == null ? runtime : spec.optString("runtime", runtime));
         if (skin.bundled() && !files.containsKey("assets/runtime-resources.apk"))
             throw new IllegalArgumentException("独立运行库缺少已链接的资源，请使用独立运行库打包脚本");
