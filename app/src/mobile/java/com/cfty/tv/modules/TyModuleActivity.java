@@ -50,7 +50,7 @@ public final class TyModuleActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(dp(18),dp(36),dp(18),dp(28));scroll.addView(root);
         TextView title=text("模块插件",26,FG,true);title.setGravity(Gravity.CENTER);root.addView(title);
-        TextView sub=text("导入 .vpm 模块，验签通过后确认发布者指纹再安装。模块与应用同权限，只装可信来源。",13,FG2,false);
+        TextView sub=text("导入 .vpm 模块，验签通过后确认发布者指纹再安装。模块与应用同权限，只装可信来源。长按模块可查看详情。",13,FG2,false);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.topMargin=dp(8);lp.bottomMargin=dp(16);root.addView(sub,lp);
         Button install=new Button(this);install.setText("导入模块 .vpm");install.setTextColor(Color.WHITE);install.setBackground(bg(RED,12));
         install.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,9701);});
@@ -64,9 +64,10 @@ public final class TyModuleActivity extends Activity {
         if(reg.items().isEmpty()){list.addView(text("还没有安装模块",15,FG2,false));return;}
         for(ModuleRegistry.Item item:new ArrayList<>(reg.items())){
             LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setBackground(bg(CARD,14));card.setPadding(dp(16),dp(14),dp(16),dp(14));
-            card.addView(text(item.name+"  "+item.version,17,FG,true));
-            card.addView(text(item.id+" · "+item.kind+(item.enabled?" · 已启用":" · 已停用"),13,FG2,false));
-            card.addView(text("发布者 "+item.signer.substring(0,Math.min(16,item.signer.length()))+"…",12,FG2,false));
+            // 第一百零一刀：列表只留看得懂的，id/类型/指纹收进长按详情。
+            card.addView(text(item.name,17,FG,true));
+            card.addView(text("版本 "+item.version+" · "+(item.enabled?"已启用":"已停用"),13,FG2,false));
+            card.setOnLongClickListener(v->{showDetail(item);return true;});
             LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);
             Button open=btn("打开",RED,Color.WHITE);open.setEnabled(item.enabled);
             open.setOnClickListener(v->{Intent i=new Intent(this,TyModulePageActivity.class);i.putExtra("id",item.id);i.putExtra("route",item.desktopRoute==null?"":item.desktopRoute);startActivity(i);});
@@ -79,6 +80,14 @@ public final class TyModuleActivity extends Activity {
         }
     }
     private Button btn(String t,int color,int fg){Button b=new Button(this);b.setText(t);b.setTextColor(fg);b.setBackground(bg(color,10));return b;}
+    private void showDetail(ModuleRegistry.Item item){
+        String msg="版本 "+item.version+" · "+(item.enabled?"已启用":"已停用")
+            +"\n\n模块 ID\n"+item.id
+            +"\n\n类型\n"+item.kind
+            +"\n\n发布者指纹\n"+item.signer;
+        new AlertDialog.Builder(this).setTitle(item.name).setMessage(msg)
+            .setPositiveButton("知道了",null).show();
+    }
     private void toggle(ModuleRegistry.Item item){
         new Thread(()->{try{ModuleEntry e=ModuleRuntime.load(this,reg,item);
             if(item.enabled){e.onDisable();item.enabled=false;reg.save();
