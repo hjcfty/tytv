@@ -107,6 +107,7 @@ public final class TyModulePageActivity extends Activity {
         else defaultUiVisibility &= ~(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                 | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         restoreSystemBars();
+        registerBackCallback();
         item = reg.find(getIntent().getStringExtra("id"));
         if (item == null || !item.enabled) {
             ModuleErrors.show(this, "模块打开失败",
@@ -230,8 +231,25 @@ public final class TyModulePageActivity extends Activity {
         super.onDestroy();
     }
 
+    /**
+     * 第一百零九刀：Manifest 开了预测性返回（enableOnBackInvokedCallback），
+     * Android 13+ 导航键/手势返回绕过 onBackPressed 直接 finish 整页，
+     * 模块内子页（如插件市场详情）一按就回主界面。注册回调统一走
+     * handleBack：先问当前页 onBack，再退子页，根页才关整页回应用页。
+     */
+    private void registerBackCallback() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return;
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                this::handleBack);
+    }
+
     @Override
     public void onBackPressed() {
+        handleBack();
+    }
+
+    private void handleBack() {
         Session current = stack.peek();
         if (current != null && current.page != null) {
             try {
@@ -242,7 +260,7 @@ public final class TyModulePageActivity extends Activity {
             }
         }
         if (stack.size() > 1) pop();
-        else super.onBackPressed();
+        else finish();
     }
 
     @Override
