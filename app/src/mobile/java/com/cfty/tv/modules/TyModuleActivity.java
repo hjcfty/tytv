@@ -59,19 +59,28 @@ public final class TyModuleActivity extends Activity {
         startActivity(page);finish();return true;
     }
     /** 第一百刀：接 vodplus://module?url=… 交接。只认 http/https 下载地址，
-     *  下载到私有 cache 后走与手动导入同一条验签→信任确认→安装链，不绕过。 */
+     *  下载到私有 cache 后走与手动导入同一条验签→信任确认→安装链，不绕过。
+     *  第一百零八刀：仓库交接新开的独立列表页只是中转，安装成功/取消/失败
+     *  后自动关掉它直接回仓库详情，不再停在重复列表页逐层返回；手动导入
+     *  （文件/粘贴链接，repoHandoff=false）不自动关，装完留在列表页。 */
     private void handleInstallIntent(Intent intent){
         if(intent==null||intent.getData()==null)return;
         Uri data=intent.getData();
         if(!"vodplus".equals(data.getScheme())||!"module".equals(data.getHost()))return;
         String url=data.getQueryParameter("url");
         if(url==null||!(url.startsWith("https://")||url.startsWith("http://"))){
-            ModuleErrors.show(ctx(),"安装链接无效","模块安装链接缺少有效的下载地址，未安装。",(Runnable)null);return;}
-        downloadAndTrust(url,"仓库下载");
+            ModuleErrors.show(ctx(),"安装链接无效","模块安装链接缺少有效的下载地址，未安装。",
+                ()->closeRepoHandoff(true));return;}
+        downloadAndTrust(url,"仓库下载",true);
+    }
+    /** 第一百零八刀：仅仓库 vodplus 交接进来的安装收尾时关独立页回仓库；
+     *  嵌入应用页 tab（host!=null）与手动导入永不关。 */
+    private void closeRepoHandoff(boolean repoHandoff){
+        if(repoHandoff&&host==null&&alive())finish();
     }
     /** 第一百零五刀：下载链接与仓库交接共用——下载到私有 cache 后
      *  走同一条验签→信任确认→安装链，不绕过。 */
-    private void downloadAndTrust(String url,String source){
+    private void downloadAndTrust(String url,String source,boolean repoHandoff){
         pendingSource=source;
         toast("正在下载模块…");
         new Thread(()->{
@@ -90,9 +99,10 @@ public final class TyModuleActivity extends Activity {
                         if(total>200L*1024*1024)throw new IOException("模块包超过 200MB，已停止下载");
                         out.write(b,0,n);}}
                 ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
-                uiThread(()->{if(alive())trust(tmp,pack);else tmp.delete();});
+                uiThread(()->{if(alive())trust(tmp,pack,repoHandoff);else tmp.delete();});
             }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"下载或验签失败",
-                "模块没有下载成功或没有通过校验，未安装。可以检查网络后在仓库里重新点安装。",ex));}
+                ModuleErrors.describe("模块没有下载成功或没有通过校验，未安装。可以检查网络后在仓库里重新点安装。",ex),
+                ()->closeRepoHandoff(repoHandoff)));}
         }).start();
     }
     @Override protected void onResume(){super.onResume();if(list!=null){renderChips();render();}}
@@ -369,7 +379,7 @@ public final class TyModuleActivity extends Activity {
                 if(!(url.startsWith("https://")||url.startsWith("http://"))){
                     ModuleErrors.show(ctx(),"链接无效",
                         "只认 http/https 下载链接，未安装。",(Runnable)null);return;}
-                downloadAndTrust(url,"下载链接");
+                downloadAndTrust(url,"下载链接",false);
             }).show();
     }
     private void addAction(LinearLayout box,String label,Runnable action){
@@ -565,23 +575,25 @@ public final class TyModuleActivity extends Activity {
                 try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
                     byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
                 ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
-                uiThread(()->{if(alive())trust(tmp,pack);else tmp.delete();});
+                uiThread(()->{if(alive())trust(tmp,pack,false);else tmp.delete();});
             }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"验签失败",
                 "模块包没有通过校验，未安装。文件可能已损坏，或不是有效的 .vpm 模块包。",ex));}
         }).start();
     }
-    private void trust(File tmp,ModulePackage pack){if(!alive()){tmp.delete();return;}
+    private void trust(File tmp,ModulePackage pack,boolean repoHandoff){if(!alive()){tmp.delete();return;}
         ModuleManifest m=pack.manifest;ModuleRegistry.Item old=reg.find(m.id);
         String msg=m.name+" "+m.version+"\n"+m.id+" · "+m.kind+"\n发布者指纹\n"+pack.signer+"\n\n模块与应用同权限运行，只装可信来源。";
         if(old!=null&&!old.signer.equals(pack.signer)&&!pack.signer.equals(pack.previousSigner))msg+="\n\n警告：与已安装版发布者不同！";
         if(old!=null&&m.versionCode<old.versionCode){tmp.delete();
             ModuleErrors.show(ctx(),"拒绝降级安装","已安装版本 "+old.version+"（"+old.versionCode+"），"
-                +"导入版本 "+m.version+"（"+m.versionCode+"）更低，未安装。",(Runnable)null);return;}
+                +"导入版本 "+m.version+"（"+m.versionCode+"）更低，未安装。",
+                ()->closeRepoHandoff(repoHandoff));return;}
         new AlertDialog.Builder(ctx()).setTitle("确认安装模块").setMessage(msg)
-            .setNegativeButton("取消",(d,w)->tmp.delete())
-            .setPositiveButton("信任并安装",(d,w)->install(tmp,pack)).show();
+            .setNegativeButton("取消",(d,w)->{tmp.delete();closeRepoHandoff(repoHandoff);})
+            .setOnCancelListener(d->{tmp.delete();closeRepoHandoff(repoHandoff);})
+            .setPositiveButton("信任并安装",(d,w)->install(tmp,pack,repoHandoff)).show();
     }
-    private void install(File tmp,ModulePackage pack){
+    private void install(File tmp,ModulePackage pack,boolean repoHandoff){
         new Thread(()->{
             ModuleManifest m=pack.manifest;ModuleRegistry.Item old=reg.find(m.id);
             boolean sameDigest=old!=null&&pack.digest.equals(old.digest);
@@ -642,7 +654,8 @@ public final class TyModuleActivity extends Activity {
                 boolean held=skinHeld;
                 ui(()->{setResult(RESULT_OK);
                     toast(held?"已安装 "+m.name+"（已有皮肤在用，新皮肤先停用，启用时确认切换）"
-                        :"已安装 "+m.name);renderChips();render();});
+                        :"已安装 "+m.name);renderChips();render();
+                    closeRepoHandoff(repoHandoff);});
             }catch(Exception|LinkageError ex){
                 ModuleRuntime.evict(item.id);
                 // 回滚注册表：全新安装移除条目，换版恢复旧条目，站表随之同步。
@@ -657,7 +670,8 @@ public final class TyModuleActivity extends Activity {
                 String stage=sameDigest?"模块「"+m.name+"」重装失败。重新导入同一个 .vpm 即可重试。"
                     :old!=null?"模块「"+m.name+"」安装失败，已保留原来的版本。可以重新导入重试。"
                     :"模块「"+m.name+"」安装失败，未留下半成品。可以重新导入重试。";
-                ui(()->{render();ModuleErrors.show(ctx(),"安装失败",stage,ex);});
+                ui(()->{render();ModuleErrors.show(ctx(),"安装失败",
+                    ModuleErrors.describe(stage,ex),()->closeRepoHandoff(repoHandoff));});
             }finally{tmp.setWritable(true);tmp.delete();}
         }).start();
     }
