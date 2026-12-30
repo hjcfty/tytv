@@ -243,8 +243,10 @@
              进来仍走下载→验签→信任确认，不绕过。 -->
         <activity
             android:name="com.cfty.tv.modules.TyModuleActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTop"
+            android:taskAffinity=""
             android:label="模块插件"
             android:parentActivityName="com.cfty.tv.app.TyAppActivity">
             <intent-filter>
@@ -254,6 +256,100 @@
                 <data android:scheme="vodplus" android:host="module" />
             </intent-filter>
         </activity>
+
+
+        <!-- 第一百一十二刀：.vpm 打开方式/分享方式安装入口，覆盖面照影视➕
+             ModuleInstallActivity（标签「安装扩展模块」）：SEND 四种 mime、
+             VIEW content/file 按 .vpm/.VPM 后缀（无 mime 与 */* 两组）、
+             VIEW content/file 按 octet-stream/zip/专用 mime、https github
+             vodplus-plugins 链接；另补 SEND_MULTIPLE 多文件分享逐个装。
+             标签加天扬前缀与影视➕区分。进来走同一验签→信任确认→拒绝
+             降级，装完进应用页模块插件 tab。不碰 py/html 导入令牌。 -->
+        <activity-alias
+            android:name="com.cfty.tv.modules.TyModuleInstallActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="天扬安装扩展模块"
+            android:targetActivity="com.cfty.tv.modules.TyModuleActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/vnd.vodplus.module" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/vnd.vodplus.module" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:host="*" />
+                <data android:scheme="file" android:host="*" />
+                <data android:pathSuffix=".vpm" />
+                <data android:pathPattern="/.*\.vpm" />
+                <data android:pathPattern="/.*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\..*\..*\.vpm" />
+                <data android:pathSuffix=".VPM" />
+                <data android:pathPattern="/.*\.VPM" />
+                <data android:pathPattern="/.*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\..*\..*\.VPM" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:host="*" />
+                <data android:scheme="file" android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathSuffix=".vpm" />
+                <data android:pathPattern="/.*\.vpm" />
+                <data android:pathPattern="/.*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\..*\.vpm" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\..*\..*\.vpm" />
+                <data android:pathSuffix=".VPM" />
+                <data android:pathPattern="/.*\.VPM" />
+                <data android:pathPattern="/.*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\..*\.VPM" />
+                <data android:pathPattern="/.*\..*\..*\..*\..*\..*\..*\.VPM" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/vnd.vodplus.module" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="github.com"
+                    android:pathPattern="/.*/vodplus-plugins-.*" />
+            </intent-filter>
+        </activity-alias>
 
         <!-- 第一百零三刀：模块 VPN 服务，BIND_VPN_SERVICE 保护，
              系统授权后才启动；通知带断开按钮，停用/卸载模块即断开。 -->

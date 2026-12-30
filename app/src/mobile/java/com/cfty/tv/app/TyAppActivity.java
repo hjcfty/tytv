@@ -244,6 +244,9 @@ public class TyAppActivity extends Activity {
     private final Handler fabHandler = new Handler(Looper.getMainLooper());
     private final Runnable hideFab = () -> { if (fabBox != null) fabBox.setVisibility(View.GONE); };
 
+    /** 第一百一十二刀：.vpm 打开/分享安装收尾直达模块插件 tab。 */
+    public static final String EXTRA_MODULE_TAB = "ty_open_module_tab";
+
     public static void start(Context context) {
         context.startActivity(new Intent(context, TyAppActivity.class));
     }
@@ -671,6 +674,9 @@ public class TyAppActivity extends Activity {
         registerBackCallback();
         loadTheme();
         applyBarColors();
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_MODULE_TAB, false))
+            getSharedPreferences("ty_app_theme", MODE_PRIVATE).edit()
+                    .putBoolean("module_tab", true).apply();
         buildUi();
         migrateOldInjected();
         handleIncoming(getIntent());
@@ -685,6 +691,12 @@ public class TyAppActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(EXTRA_MODULE_TAB, false)) {
+            moduleTab = true;
+            getSharedPreferences("ty_app_theme", MODE_PRIVATE).edit()
+                    .putBoolean("module_tab", true).apply();
+            applyTab();
+        }
         handleIncoming(intent);
     }
 

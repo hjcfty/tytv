@@ -8,8 +8,11 @@ public final class TyModuleActivity extends Activity {
     private int BG,CARD,FG,FG2,CHIP,STROKE;private ModuleRegistry reg;private LinearLayout list,chips;
     private Activity host;private boolean light=true;
     private String query="",category="全部",pendingSource="本地导入";
+    /** 第一百一十二刀：安装收尾方式——留在列表/关页回仓库/进模块插件 tab。 */
+    private static final int FINISH_STAY=0,FINISH_REPO=1,FINISH_TAB=2;
+    private final java.util.ArrayDeque<Uri> externalQueue=new java.util.ArrayDeque<>();
     private final java.util.Map<String,Bitmap> icons=new java.util.HashMap<>();
-    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);ModuleHost103.ensure(ctx(),reg);palette();applyBarColors();build();if(handleOpenModule(getIntent()))return;handleInstallIntent(getIntent());}
+    @Override protected void onCreate(Bundle s){super.onCreate(s);reg=new ModuleRegistry(this);ModuleHost103.ensure(ctx(),reg);palette();applyBarColors();build();if(handleOpenModule(getIntent()))return;if(handleInstallIntent(getIntent()))return;handleExternalInstall(getIntent());}
     /** 第一百零七刀：嵌入天扬应用页 tab 直接显示，不再点卡片进二级页。
      *  本类仍是独立 Activity（vodplus 交接/桌面快捷中转照旧），嵌入时
      *  attachBaseContext 借宿主 Context，文件选择/回调/存活判断委托宿主。 */
@@ -40,7 +43,7 @@ public final class TyModuleActivity extends Activity {
         else{flags&=~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;flags&=~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;}
         decor.setSystemUiVisibility(flags);
     }
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(handleOpenModule(intent))return;handleInstallIntent(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);if(handleOpenModule(intent))return;if(handleInstallIntent(intent))return;handleExternalInstall(intent);}
     /** 第一百零三刀：桌面快捷中转。页面 Activity 不对外导出，快捷方式先到这里，
      *  模块已卸载/停用提示不崩，正常则直达对应 route 后退出中转页。 */
     private boolean handleOpenModule(Intent intent){
@@ -62,25 +65,112 @@ public final class TyModuleActivity extends Activity {
      *  下载到私有 cache 后走与手动导入同一条验签→信任确认→安装链，不绕过。
      *  第一百零八刀：仓库交接新开的独立列表页只是中转，安装成功/取消/失败
      *  后自动关掉它直接回仓库详情，不再停在重复列表页逐层返回；手动导入
-     *  （文件/粘贴链接，repoHandoff=false）不自动关，装完留在列表页。 */
-    private void handleInstallIntent(Intent intent){
-        if(intent==null||intent.getData()==null)return;
+     *  （文件/粘贴链接，FINISH_STAY）不自动关，装完留在列表页。 */
+    private boolean handleInstallIntent(Intent intent){
+        if(intent==null||intent.getData()==null)return false;
         Uri data=intent.getData();
-        if(!"vodplus".equals(data.getScheme())||!"module".equals(data.getHost()))return;
+        if(!"vodplus".equals(data.getScheme())||!"module".equals(data.getHost()))return false;
         String url=data.getQueryParameter("url");
         if(url==null||!(url.startsWith("https://")||url.startsWith("http://"))){
             ModuleErrors.show(ctx(),"安装链接无效","模块安装链接缺少有效的下载地址，未安装。",
-                ()->closeRepoHandoff(true));return;}
-        downloadAndTrust(url,"仓库下载",true);
+                ()->finishInstall(FINISH_REPO));return true;}
+        downloadAndTrust(url,"仓库下载",FINISH_REPO);return true;
     }
-    /** 第一百零八刀：仅仓库 vodplus 交接进来的安装收尾时关独立页回仓库；
-     *  嵌入应用页 tab（host!=null）与手动导入永不关。 */
-    private void closeRepoHandoff(boolean repoHandoff){
-        if(repoHandoff&&host==null&&alive())finish();
+    /** 第一百零八刀：仓库 vodplus 交接收尾关独立页回仓库；
+     *  第一百一十二刀：打开/分享进来的收尾进应用页模块插件 tab
+     *  （多文件分享逐个装，装完一个再装下一个）；嵌入 tab 与
+     *  手动导入永不关。 */
+    private void finishInstall(int mode){
+        if(host!=null||!alive())return;
+        if(mode==FINISH_REPO)finish();
+        else if(mode==FINISH_TAB){
+            Uri next=externalQueue.poll();
+            if(next!=null)copyAndTrust(next,"分享方式",FINISH_TAB);
+            else openModuleTab();
+        }
+    }
+    private void openModuleTab(){
+        getSharedPreferences("ty_app_theme",0).edit().putBoolean("module_tab",true).apply();
+        Intent app=new Intent(this,com.cfty.tv.app.TyAppActivity.class);
+        app.putExtra(com.cfty.tv.app.TyAppActivity.EXTRA_MODULE_TAB,true);
+        app.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        startActivity(app);finish();
+    }
+    /** 第一百一十二刀：.vpm 打开方式（VIEW content/file/https github）
+     *  与本地文件分享（SEND/SEND_MULTIPLE 文件或下载链接文本）。
+     *  内容立刻复制进私有 cache 再验签，临时授权消失也不丢；
+     *  历史重投单不重复装。验签→信任确认→拒绝降级与手动导入同一条。 */
+    private boolean handleExternalInstall(Intent intent){
+        if(intent==null||host!=null)return false;
+        String action=intent.getAction();
+        boolean view=Intent.ACTION_VIEW.equals(action);
+        boolean send=Intent.ACTION_SEND.equals(action);
+        boolean multi=Intent.ACTION_SEND_MULTIPLE.equals(action);
+        if(!view&&!send&&!multi)return false;
+        if((intent.getFlags()&Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)!=0)return true;
+        java.util.LinkedHashSet<Uri> uris=new java.util.LinkedHashSet<>();
+        String text=null;
+        if(view&&intent.getData()!=null)uris.add(intent.getData());
+        if(send||multi){
+            Object stream=intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if(stream instanceof Uri)uris.add((Uri)stream);
+            else if(stream instanceof java.util.List)
+                for(Object o:(java.util.List<?>)stream)if(o instanceof Uri)uris.add((Uri)o);
+            CharSequence cs=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if(cs!=null)text=cs.toString();
+        }
+        if(intent.getClipData()!=null)
+            for(int i=0;i<intent.getClipData().getItemCount();i++){
+                Uri u=intent.getClipData().getItemAt(i).getUri();
+                if(u!=null)uris.add(u);}
+        setIntent(new Intent());
+        if(uris.isEmpty()){
+            String url=extractHttpUrl(text);
+            if(url!=null){downloadAndTrust(url,"分享链接",FINISH_TAB);return true;}
+            ModuleErrors.show(ctx(),"不是模块包",
+                "分享过来的不是 .vpm 模块文件，也没有 http/https 下载链接，未安装。",
+                ()->finishInstall(FINISH_TAB));
+            return true;
+        }
+        java.util.List<Uri> list=new ArrayList<>(uris);
+        for(int i=1;i<list.size();i++)externalQueue.add(list.get(i));
+        Uri first=list.get(0);
+        String scheme=first.getScheme();
+        if("http".equals(scheme)||"https".equals(scheme))
+            downloadAndTrust(first.toString(),"打开链接",FINISH_TAB);
+        else copyAndTrust(first,view?"打开方式":"分享方式",FINISH_TAB);
+        return true;
+    }
+    private static String extractHttpUrl(String text){
+        if(text==null)return null;
+        java.util.regex.Matcher m=java.util.regex.Pattern
+            .compile("https?://[^\\s\"'<>]+").matcher(text);
+        return m.find()?m.group():null;
+    }
+    /** 打开/分享/文件选择共用：复制进私有 cache（200MB 上限）后验签。 */
+    private void copyAndTrust(Uri uri,String source,int mode){
+        pendingSource=source;
+        new Thread(()->{
+            File tmp=new File(getCacheDir(),"install-"+System.currentTimeMillis()+".vpm");
+            try{
+                long total=0;
+                try(InputStream in=getContentResolver().openInputStream(uri);
+                    FileOutputStream out=new FileOutputStream(tmp)){
+                    if(in==null)throw new IOException("读不到分享过来的文件");
+                    byte[]b=new byte[8192];int n;
+                    while((n=in.read(b))>=0){total+=n;
+                        if(total>200L*1024*1024)throw new IOException("模块包超过 200MB，已停止读取");
+                        out.write(b,0,n);}}
+                ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
+                uiThread(()->{if(alive())trust(tmp,pack,mode);else tmp.delete();});
+            }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"验签失败",
+                ModuleErrors.describe("模块包没有通过校验，未安装。文件可能已损坏，或不是有效的 .vpm 模块包。",ex),
+                ()->finishInstall(mode)));}
+        }).start();
     }
     /** 第一百零五刀：下载链接与仓库交接共用——下载到私有 cache 后
      *  走同一条验签→信任确认→安装链，不绕过。 */
-    private void downloadAndTrust(String url,String source,boolean repoHandoff){
+    private void downloadAndTrust(String url,String source,int mode){
         pendingSource=source;
         toast("正在下载模块…");
         new Thread(()->{
@@ -99,10 +189,10 @@ public final class TyModuleActivity extends Activity {
                         if(total>200L*1024*1024)throw new IOException("模块包超过 200MB，已停止下载");
                         out.write(b,0,n);}}
                 ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
-                uiThread(()->{if(alive())trust(tmp,pack,repoHandoff);else tmp.delete();});
+                uiThread(()->{if(alive())trust(tmp,pack,mode);else tmp.delete();});
             }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"下载或验签失败",
                 ModuleErrors.describe("模块没有下载成功或没有通过校验，未安装。可以检查网络后在仓库里重新点安装。",ex),
-                ()->closeRepoHandoff(repoHandoff)));}
+                ()->finishInstall(mode)));}
         }).start();
     }
     @Override protected void onResume(){super.onResume();if(list!=null){renderChips();render();}}
@@ -379,7 +469,7 @@ public final class TyModuleActivity extends Activity {
                 if(!(url.startsWith("https://")||url.startsWith("http://"))){
                     ModuleErrors.show(ctx(),"链接无效",
                         "只认 http/https 下载链接，未安装。",(Runnable)null);return;}
-                downloadAndTrust(url,"下载链接",false);
+                downloadAndTrust(url,"下载链接",FINISH_STAY);
             }));
     }
     private void addAction(LinearLayout box,String label,Runnable action){
@@ -568,32 +658,22 @@ public final class TyModuleActivity extends Activity {
     @Override protected void onActivityResult(int req,int res,Intent data){
         super.onActivityResult(req,res,data);
         if(req!=9701||res!=RESULT_OK||data==null||data.getData()==null)return;
-        Uri uri=data.getData();
-        new Thread(()->{
-            File tmp=new File(getCacheDir(),"install-"+System.currentTimeMillis()+".vpm");
-            try{
-                try(InputStream in=getContentResolver().openInputStream(uri);FileOutputStream out=new FileOutputStream(tmp)){
-                    byte[]b=new byte[8192];for(int n;(n=in.read(b))>=0;)out.write(b,0,n);}
-                ModulePackage pack=new ModulePackage(tmp);pack.manifest.requireCurrentSdk();
-                uiThread(()->{if(alive())trust(tmp,pack,false);else tmp.delete();});
-            }catch(Exception ex){tmp.delete();ui(()->ModuleErrors.show(ctx(),"验签失败",
-                "模块包没有通过校验，未安装。文件可能已损坏，或不是有效的 .vpm 模块包。",ex));}
-        }).start();
+        copyAndTrust(data.getData(),"本地导入",FINISH_STAY);
     }
-    private void trust(File tmp,ModulePackage pack,boolean repoHandoff){if(!alive()){tmp.delete();return;}
+    private void trust(File tmp,ModulePackage pack,int mode){if(!alive()){tmp.delete();return;}
         ModuleManifest m=pack.manifest;ModuleRegistry.Item old=reg.find(m.id);
         String msg=m.name+" "+m.version+"\n"+m.id+" · "+m.kind+"\n发布者指纹\n"+pack.signer+"\n\n模块与应用同权限运行，只装可信来源。";
         if(old!=null&&!old.signer.equals(pack.signer)&&!pack.signer.equals(pack.previousSigner))msg+="\n\n警告：与已安装版发布者不同！";
         if(old!=null&&m.versionCode<old.versionCode){tmp.delete();
             ModuleErrors.show(ctx(),"拒绝降级安装","已安装版本 "+old.version+"（"+old.versionCode+"），"
                 +"导入版本 "+m.version+"（"+m.versionCode+"）更低，未安装。",
-                ()->closeRepoHandoff(repoHandoff));return;}
+                ()->finishInstall(mode));return;}
         ModuleDialogs.show(new AlertDialog.Builder(ctx()).setTitle("确认安装模块").setMessage(msg)
-            .setNegativeButton("取消",(d,w)->{tmp.delete();closeRepoHandoff(repoHandoff);})
-            .setOnCancelListener(d->{tmp.delete();closeRepoHandoff(repoHandoff);})
-            .setPositiveButton("信任并安装",(d,w)->install(tmp,pack,repoHandoff)));
+            .setNegativeButton("取消",(d,w)->{tmp.delete();finishInstall(mode);})
+            .setOnCancelListener(d->{tmp.delete();finishInstall(mode);})
+            .setPositiveButton("信任并安装",(d,w)->install(tmp,pack,mode)));
     }
-    private void install(File tmp,ModulePackage pack,boolean repoHandoff){
+    private void install(File tmp,ModulePackage pack,int mode){
         new Thread(()->{
             ModuleManifest m=pack.manifest;ModuleRegistry.Item old=reg.find(m.id);
             boolean sameDigest=old!=null&&pack.digest.equals(old.digest);
@@ -655,7 +735,7 @@ public final class TyModuleActivity extends Activity {
                 ui(()->{setResult(RESULT_OK);
                     toast(held?"已安装 "+m.name+"（已有皮肤在用，新皮肤先停用，启用时确认切换）"
                         :"已安装 "+m.name);renderChips();render();
-                    closeRepoHandoff(repoHandoff);});
+                    finishInstall(mode);});
             }catch(Exception|LinkageError ex){
                 ModuleRuntime.evict(item.id);
                 // 回滚注册表：全新安装移除条目，换版恢复旧条目，站表随之同步。
@@ -671,7 +751,7 @@ public final class TyModuleActivity extends Activity {
                     :old!=null?"模块「"+m.name+"」安装失败，已保留原来的版本。可以重新导入重试。"
                     :"模块「"+m.name+"」安装失败，未留下半成品。可以重新导入重试。";
                 ui(()->{render();ModuleErrors.show(ctx(),"安装失败",
-                    ModuleErrors.describe(stage,ex),()->closeRepoHandoff(repoHandoff));});
+                    ModuleErrors.describe(stage,ex),()->finishInstall(mode));});
             }finally{tmp.setWritable(true);tmp.delete();}
         }).start();
     }
